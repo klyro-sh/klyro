@@ -503,7 +503,8 @@ export async function openFilesPull(client: GitHubClient, { owner, repo }: { rea
   } catch (error) {
     const failure = writeFailure(error);
     // GitHub refused it: most often since another machine made the branch after the look above.
-    if (failure === error && !(error instanceof NotSentError) && (await branchThere().catch(() => false))) throw new BranchExistsError(branch);
+    const refused = !(failure instanceof ChangeWriteUnconfirmedError) && !(failure instanceof NotSentError);
+    if (refused && (await branchThere().catch(() => false))) throw new BranchExistsError(branch);
     throw failure;
   }
   signal.throwIfAborted();

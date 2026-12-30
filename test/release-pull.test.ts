@@ -190,7 +190,7 @@ describe("the files", () => {
       }],
       [`${name} is executable`, (remote) => chmod(join(remote, name), 0o755)],
       [`${name} is not JSON`, (remote) => writeFile(join(remote, name), '{ "version": "1.2.3"')],
-      [`${name} has the version twice`, (remote) => writeFile(join(remote, name), (FILES as Record<string, string>)[name]?.replace("{", '{ "version": "1.2.3",') ?? "")],
+      [`${name} has the version twice`, (remote) => writeFile(join(remote, name), `{ "version": "1.2.3",${(FILES as Record<string, string>)[name]?.slice(1)}`)],
       [`${name} has no version`, (remote) => writeFile(join(remote, name), '{ "packages": { "": { "version": "1.2.3" } } }')],
       [`${name} has a version that is no text`, (remote) => writeFile(join(remote, name), '{ "version": 1, "packages": { "": { "version": "1.2.3" } } }')],
       [`${name} is not UTF-8`, (remote) => writeFile(join(remote, name), Buffer.concat([Buffer.from((FILES as Record<string, string>)[name]?.replace("klyro", "kl") ?? ""), Buffer.from([0x20, 0xff])]))],

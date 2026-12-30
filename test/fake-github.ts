@@ -1451,6 +1451,22 @@ export class FakeGitHub {
   }
 
   /** A pull request as the REST list and create calls give it, with the ids of its head and base repos. */
+  private restPull(p: FakePull): Record<string, unknown> {
+    const base = `${p.owner}/${p.repo}`;
+    const head = p.headRepo === undefined ? base : p.headRepo;
+    return {
+      number: p.number,
+      html_url: `https://github.com/${base}/pull/${p.number}`,
+      state: p.state === "OPEN" ? "open" : "closed",
+      title: p.title,
+      draft: p.isDraft,
+      user: p.authorGone === true ? null : { login: p.author },
+      created_at: p.createdAt ?? this.now,
+      head: { ref: p.headRefName, sha: p.headRefOid, repo: head === null ? null : { id: FakeGitHub.repoIdOf(head), full_name: head } },
+      base: { ref: p.baseRefName, repo: { id: FakeGitHub.repoIdOf(base), full_name: base, ...(p.defaultBranch !== null ? { default_branch: p.defaultBranch } : {}) } },
+    };
+  }
+
   /** The commit a made branch is at, with the files of that commit. */
   private headOf(repo: string, branch: string): Partial<Pick<FakePull, "headRefOid" | "files">> {
     const headRefOid = this.branchHeads.get(`${repo}:${branch}`);
@@ -1479,22 +1495,6 @@ export class FakeGitHub {
     this.branches.set(repo, there.add(branch));
     this.branchHeads.set(`${repo}:${branch}`, String(body.sha));
     return json(201, { ref: body.ref, object: { sha: body.sha } });
-  }
-
-  private restPull(p: FakePull): Record<string, unknown> {
-    const base = `${p.owner}/${p.repo}`;
-    const head = p.headRepo === undefined ? base : p.headRepo;
-    return {
-      number: p.number,
-      html_url: `https://github.com/${base}/pull/${p.number}`,
-      state: p.state === "OPEN" ? "open" : "closed",
-      title: p.title,
-      draft: p.isDraft,
-      user: p.authorGone === true ? null : { login: p.author },
-      created_at: p.createdAt ?? this.now,
-      head: { ref: p.headRefName, sha: p.headRefOid, repo: head === null ? null : { id: FakeGitHub.repoIdOf(head), full_name: head } },
-      base: { ref: p.baseRefName, repo: { id: FakeGitHub.repoIdOf(base), full_name: base, ...(p.defaultBranch !== null ? { default_branch: p.defaultBranch } : {}) } },
-    };
   }
 
   private labelsOf(repo: string): Set<string> {
