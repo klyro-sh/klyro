@@ -125,8 +125,7 @@ async function world() {
       store,
       tracks,
       sessions: { stateDir: paths.stateDir, tmux: { list: async () => live }, registry: new SessionRegistry(join(paths.stateDir, "sessions.json")) },
-      workerRuntime: () => runtimeIn(config, config.sessions.worker.runtime ?? "claude-code"),
-      runtimeOf: (id) => runtimeIn(config, id),
+      runtimeOf: runtimeIn,
       readiness: async () => support(true),
       settingLink: link,
       ...own,
@@ -201,7 +200,7 @@ describe("workers that get no secrets", () => {
     const claude = runtimeIn(configOf(), "claude-code");
     const { egressProxy: _none, ...security } = claude.security;
     const other = { ...claude, displayName: "Other", security } as KnownRuntime;
-    const own = { ...noSandbox, ...relativeFolder, workerRuntime: () => other };
+    const own = { ...noSandbox, ...relativeFolder, runtimeOf: () => other };
     expect((await w.run({ proxy: false, sandbox: false }, own)).detail).toBe(`workers of track acme/app#1, repo acme/lib get no secrets: ${CAUSES[0]!.text}`);
     expect((await w.run({ sandbox: false }, own)).detail).toBe("workers of track acme/app#1, repo acme/lib get no secrets: Other cannot use Klyro's egress proxy");
   });
@@ -439,7 +438,7 @@ describe("what cannot be read", () => {
     ["the names in the secret store", { store: { list: fails } }],
     ["whether the sandbox can run here", { readiness: fails }],
     ["the environments", { environments: { snapshot: fails } }],
-    ["the workers' runtime", { workerRuntime: () => { throw new Error(MARKER); } }],
+    ["the workers' runtime", { runtimeOf: () => { throw new Error(MARKER); } }],
   ])("fails without the error's text for %s", async (what, own) => {
     const w = await bound();
     expect(await w.run({}, own)).toEqual({ status: "fail", detail: `could not be checked: ${what}` });
@@ -459,7 +458,7 @@ it("shows no host, header, variable, value, port or control character", async ()
   await w.edit((json) => (json.environments.prod.secrets.old.header = "X-Other-Header"));
   const { egressProxy: _none, ...security } = runtimeIn(configOf(), "claude-code").security;
   const evil = { ...runtimeIn(configOf(), "claude-code"), displayName: "Evil\u001b[31m\u202ex", security } as KnownRuntime;
-  const results = [await w.run({}, { workerRuntime: () => evil }), await w.run({ proxy: false, allow: ["open.example.org:8443"] }), await w.run({}, relativeFolder)];
+  const results = [await w.run({}, { runtimeOf: () => evil }), await w.run({ proxy: false, allow: ["open.example.org:8443"] }), await w.run({}, relativeFolder)];
   const text = JSON.stringify(results.map(({ detail, fixes }) => [detail, fixes]));
   for (const hidden of [HOST, "closed.example.net", "open.example.org", "8443", HEADER, "X-Other-Header", "OPENAI_VAR", "STRIPE_VAR", "OLD_VAR", "DB_VAR", "/opt/fixture", MARKER]) expect(text).not.toContain(hidden);
   for (const { detail } of results) expect(detail).not.toMatch(/[\u0000-\u001f\u202e]/);

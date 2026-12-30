@@ -114,14 +114,15 @@ export async function onSandboxedCodex(stateDir: string, session: string, runtim
   }
 }
 
-export interface Host {
+/** Where to look for the workers that run now. */
+export interface WorkerLookup {
   readonly stateDir: string;
   readonly tmux: Pick<Tmux, "list">;
   readonly registry: Pick<SessionRegistry, "list" | "get">;
 }
 
 /** The first other worker that runs outside the proxy, if any. Throws when that cannot be told. */
-export async function workerOutside({ stateDir, tmux, registry }: Host, self: string, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {
+export async function workerOutside({ stateDir, tmux, registry }: WorkerLookup, self: string, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {
   const records = await registry.list();
   for (const { name, alive } of await tmux.list()) {
     if (!alive || name === self || !name.startsWith(WORKER_PREFIX)) continue;
@@ -136,7 +137,7 @@ export async function workerOutside({ stateDir, tmux, registry }: Host, self: st
  * `found`, without its part while a worker outside the proxy runs, since that
  * one could reach this session's port with a token it read. The caller holds `sessions.lock`.
  */
-export async function withoutWorkersOutside(host: Host, self: string, found: SecretsLookup, runtimeOf: Resolve): Promise<SecretsLookup> {
+export async function withoutWorkersOutside(host: WorkerLookup, self: string, found: SecretsLookup, runtimeOf: Resolve): Promise<SecretsLookup> {
   if (found.secrets === undefined) return found;
   const none = (note: string): SecretsLookup => ({ notes: [...found.notes, note] });
   let outside: Awaited<ReturnType<typeof workerOutside>>;
@@ -158,7 +159,7 @@ export async function withoutWorkersOutside(host: Host, self: string, found: Sec
  * the machine cannot read counts as one. `reachesNone` is asked only then, and
  * spares a worker that can reach no session's port. The caller holds `sessions.lock`.
  */
-export async function refuseBesideSecrets({ stateDir, registry }: Host, self: string, reachesNone: () => Promise<boolean> = async () => false): Promise<void> {
+export async function refuseBesideSecrets({ stateDir, registry }: WorkerLookup, self: string, reachesNone: () => Promise<boolean> = async () => false): Promise<void> {
   const names = await readdir(join(stateDir, "sessions")).catch((error: unknown) => {
     if (isNotFound(error)) return [];
     throw error;

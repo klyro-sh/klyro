@@ -7,11 +7,11 @@ import type { Env } from "./paths.js";
 import { ticketIdentity } from "./refs.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
 import { CLAUDE_CODE_CONFIG_VARIABLE } from "./runtimes/credentials.js";
-import type { KnownRuntime } from "./runtimes/index.js";
+import { type KnownRuntime, roleRuntime } from "./runtimes/index.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { namedFolderProblem } from "./sessions/credential-files.js";
 import { DEFAULT_ALLOWED_DOMAINS, type SandboxSupport } from "./sessions/sandbox.js";
-import { type Host, reaches, workerOutside } from "./sessions/session-secrets.js";
+import { reaches, workerOutside, type WorkerLookup } from "./sessions/session-secrets.js";
 import { safeText } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import type { CheckFix } from "./web/shared-admin.js";
@@ -31,12 +31,10 @@ export interface SecretsCheckDeps {
   readonly store: Pick<SecretStore, "list">;
   readonly tracks: Pick<TrackRegistry, "list">;
   /** Where `workerOutside` looks for running workers. */
-  readonly sessions: Host;
-  /** The runtime new workers start on. */
-  readonly workerRuntime: () => KnownRuntime;
-  readonly runtimeOf: (id: string) => KnownRuntime;
+  readonly sessions: WorkerLookup;
+  readonly runtimeOf: (config: KlyroConfig, id: string) => KnownRuntime;
   /** The kept answer whether the runtime's sandbox can run here. */
-  readonly readiness: (runtime: KnownRuntime) => Promise<SandboxSupport>;
+  readonly readiness: (config: KlyroConfig, runtime: KnownRuntime) => Promise<SandboxSupport>;
   readonly settingLink: (key: string) => CheckFix;
 }
 
@@ -124,7 +122,7 @@ function inOrder(bound: readonly Environment[]): Result {
 /** The finding that names the workers without secrets and the first cause that holds, if one does. */
 async function withoutSecrets(deps: SecretsCheckDeps, config: KlyroConfig, there: readonly { readonly place: string; readonly environment: Environment }[]): Promise<Finding[]> {
   if (there.length === 0) return [];
-  const runtime = await reading("the workers' runtime", deps.workerRuntime);
+  const runtime = await reading("the workers' runtime", () => deps.runtimeOf(config, roleRuntime(config, "worker")));
   const finding = (places: typeof there, cause: string, setting?: string): Finding[] => [
     { text: `workers of ${places.map(({ place }) => place).join(", ")} get no secrets: ${cause}`, ...(setting !== undefined ? { fix: deps.settingLink(setting) } : {}) },
   ];
@@ -142,7 +140,7 @@ async function withoutSecrets(deps: SecretsCheckDeps, config: KlyroConfig, there
   const folder = namedFolderProblem(CLAUDE_CODE_CONFIG_VARIABLE, deps.env[CLAUDE_CODE_CONFIG_VARIABLE]);
   if (folder !== undefined) return finding(withEntry, folder);
   try {
-    const outside = await workerOutside(deps.sessions, "", deps.runtimeOf);
+    const outside = await workerOutside(deps.sessions, "", (id) => deps.runtimeOf(config, id));
     return outside === undefined ? [] : finding(withEntry, `${outside.name} runs, and its network does not go through Klyro's proxy; stop it, then start the others again`);
   } catch {
     return finding(withEntry, "Klyro could not tell whether a worker outside its proxy runs");
@@ -155,7 +153,7 @@ async function sandboxAtStart(deps: SecretsCheckDeps, config: KlyroConfig, runti
   const { enabled, whenUnavailable } = config.sessions.sandbox;
   if (!enabled) return "off";
   if (!runtime.capabilities.has("os-sandbox")) return "cannot run";
-  const support = await reading("whether the sandbox can run here", () => deps.readiness(runtime));
+  const support = await reading("whether the sandbox can run here", () => deps.readiness(config, runtime));
   if (support.ok) return "on";
   return support.cause === "model-server" || runtime.security.sandboxRequired === true || whenUnavailable === "refuse" ? "no start" : "cannot run";
 }
