@@ -257,6 +257,7 @@ async function world(
       if (clerkFail.readResult !== undefined) throw clerkFail.readResult;
       return tracks.readResult(ref);
     },
+    readTrustedConversation: tracks.readTrustedConversation.bind(tracks),
   };
   const clerk = (dryRun = false) =>
     new Clerk({

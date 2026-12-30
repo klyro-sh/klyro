@@ -18,7 +18,7 @@ const issue = z.string().trim().min(1).max(300);
 const session = z.string().trim().min(1).max(120);
 
 export const ownerActionSchema = z
-  .strictObject({ id: z.enum(NEED_ACTIONS), label: z.string(), session: z.string().optional(), role: z.string().optional(), issue: z.string().optional(), track: z.string().optional(), status: z.string().optional(), notice: z.string().optional(), commit: z.string().optional(), seen: z.string().optional() })
+  .strictObject({ id: z.enum(NEED_ACTIONS), label: z.string(), session: z.string().optional(), role: z.string().optional(), issue: z.string().optional(), track: z.string().optional(), status: z.string().optional(), notice: z.string().optional(), commit: z.string().optional(), seen: z.string().optional(), draft: z.string().optional(), number: z.number().int().min(1).optional() })
   .meta({ id: "OwnerAction" });
 
 export const actionResultSchema = z

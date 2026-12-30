@@ -3246,6 +3246,11 @@ describe("quality gate reviewer agents", () => {
       ["what closes the issue", "Only the last one has `Closes <owner/repo#n>` in its body"],
       ["the comments again", "Read the comments again, with `--trusted`, right before that last one leaves draft, and before you close the issue"],
       ["a new cause", "A new cause comes first"],
+      ["both kinds of notice", "nobody works on it, or it names a new cause since you were last told"],
+      ["what a line about a new cause asks", "Read the issue again as in step 1, add the new cause to your list, and fix it in a pull request of its own"],
+      ["a pull request that is ready already", "has `Closes` for this issue and has left draft already, first take that line out of its body, and put it into the last pull request"],
+      ["a pull request of someone else", "Leave a pull request that the triage did not open as it is. Fix the new cause in one of your own, with its own `Closes`"],
+      ["an issue closed too early", "merged already and closed the issue, still fix the new cause"],
       ["a later green run", "A later green run does not settle a test that fails sometimes"],
       ["nothing left to fix", "say so with the evidence in a comment on the issue, and close it with `gh issue close`"],
       ["the owner's part", "post a decision whose `ticket` is the issue"],
@@ -4272,6 +4277,9 @@ describe("the approved plan of a ticket (klyro-sh/klyro#706)", () => {
     const manager = await read("skills", "manager", "SKILL.md");
     const section = manager.slice(manager.indexOf("## A track with an approved plan"), manager.indexOf("## Answering workers"));
     for (const phrase of ["`klyro brief show <ticket> --plan`", "**How the work is done is yours.**", "It never widens it", "**What is done is the owner's.**", "A published draft takes no new revision", '"blocked by" link changes the order, not the scope', "**Never edit an approved section or a published issue's text by hand.**"]) expect(section).toContain(phrase);
+    const followUp = section.split("\n").find((line) => line.startsWith("- **A follow-up ticket inside the approved scope needs no question**")) ?? "";
+    for (const phrase of ["serves the approved objective and contradicts nothing the plan puts out of scope", "takes over a part of an approved ticket, when the brief of that ticket names it, so that the two together deliver what was approved", "Add it with `klyro ticket add`, which marks it", "Anything else is a decision for the owner first. In doubt, ask."]) expect(followUp).toContain(phrase);
+    expect(guardBash("klyro ticket add o/r#1 --title x --body-file f.md", "manager")).toBeUndefined();
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro brief show <ticket> --plan [--save]`");
   });
 });
