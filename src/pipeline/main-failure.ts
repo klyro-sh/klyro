@@ -239,10 +239,17 @@ class MainFailures {
     // First, so that a record that cannot be saved gives nothing.
     const usable = await record.save();
     const newCauses = read.filter((issue) => this.namesNewCause(issue));
-    const toGive = usable && this.deps.triageFixes === "prs" ? read.filter((issue) => (issue.standing === "due" || newCauses.includes(issue)) && this.entry(issue.ref).notices < MAX_FAILURE_NOTICES) : [];
+    const mayGive = usable && this.deps.triageFixes === "prs";
+    const toGive = mayGive ? read.filter((issue) => this.isGivable(issue, newCauses.includes(issue))) : [];
     const given = toGive.length > 0 && (await this.give(toGive)) ? toGive : [];
     this.raise(read.filter((issue) => !given.includes(issue)), newCauses);
     return this.started;
+  }
+
+  /** Whether an issue is due for a notice, for either reason, and has one left (SPEC.md "A failure on `main`", "The notice" and "The limits"). */
+  private isGivable({ ref, standing }: ReadFailure, hasNewCause: boolean): boolean {
+    const isDue = standing === "due" || hasNewCause;
+    return isDue && this.entry(ref).notices < MAX_FAILURE_NOTICES;
   }
 
   /** Reads what an issue names, only where that can matter: a session or a pull request has it after a notice, or it can get a notice now. */
@@ -353,16 +360,23 @@ class MainFailures {
     const before = { ...state.escalated };
     dropItems(state);
     for (const issue of issues) {
-      if (issue.standing === "held") continue;
       const key = mainFailureKey(issue.ref);
-      const last = before[key];
-      const forCause = last?.state === MAIN_FAILURE_CAUSE ? last : undefined;
-      const item =
-        issue.standing === "taken" || (forCause !== undefined && this.causeUnknown(issue))
-          ? this.causeItem(issue, newCauses.includes(issue), forCause)
-          : this.nobodyItem(issue.ref, forCause === undefined ? last : undefined);
+      const item = this.itemOf(issue, newCauses.includes(issue), before[key]);
       if (item !== undefined) state.escalated[key] = item;
     }
+  }
+
+  /** The item an issue gets, if any; `last` is the one that stood under its key (SPEC.md "A failure on `main`", "The owner's item"). */
+  private itemOf(issue: ReadFailure, hasNewCause: boolean, last: Escalation | undefined): Escalation | undefined {
+    // An open track or decision has it, so it needs no item.
+    if (issue.standing === "held") return undefined;
+    const stoodForCause = last?.state === MAIN_FAILURE_CAUSE;
+    // An item for a new cause stays on a run that cannot tell whether the cause still stands.
+    if (stoodForCause && this.causeUnknown(issue)) return last;
+    // In hands: only a new cause with the notices used up needs the owner.
+    if (issue.standing === "taken") return hasNewCause ? this.causeItem(issue.ref, stoodForCause ? last : undefined) : undefined;
+    // Nobody has it. An item for a new cause has other times than this one.
+    return this.nobodyItem(issue.ref, stoodForCause ? undefined : last);
   }
 
   /** Whether this run cannot tell if a new cause still stands. */
@@ -371,11 +385,10 @@ class MainFailures {
   }
 
   /** The item for a new cause once the notices are used up. `stood` is the one that stood, which stays as it was while the cause does. */
-  private causeItem(issue: ReadFailure, isNew: boolean, stood: Escalation | undefined): Escalation | undefined {
-    if (stood !== undefined && this.causeUnknown(issue)) return stood;
-    if (!isNew || this.entry(issue.ref).notices < MAX_FAILURE_NOTICES) return undefined;
+  private causeItem(ref: TicketRef, stood: Escalation | undefined): Escalation | undefined {
+    if (this.entry(ref).notices < MAX_FAILURE_NOTICES) return undefined;
     if (stood !== undefined) return stood;
-    const name = formatTicketRef(issue.ref);
+    const name = formatTicketRef(ref);
     const now = this.deps.clock.now();
     this.run.act(`raise in the inbox that ${name} has a new cause`);
     const text = `${FAILURE_TITLE} with a new cause in ${name}, and the triage was told ${MAX_FAILURE_NOTICES} times. Read the issue, and see whether the open fix covers it.`;
