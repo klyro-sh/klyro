@@ -45,6 +45,7 @@ function view(): ConfigView {
   const base = configView({ runtimes: JSON.stringify(entries) }, passkey);
   const own = Object.entries(entries).flatMap(([id, { kind, ...entry }]) => {
     const key = (setting: string) => `runtimes.${id}.${setting}`;
+    if (kind === "opencode") return [field(key("command"), "string", entry.command ?? "opencode", { default: '"opencode"' }), field(key("provider"), "object", entry.provider)];
     if (kind === "local-pi") return [field(key("local"), "object", entry.local)];
     const command = field(key("command"), "string", entry.command ?? (kind === "codex" ? "codex" : "claude"), { default: kind === "codex" ? '"codex"' : '"claude"' });
     if (kind === "codex") return [command, ...(entry.localModel === undefined ? [] : [field(key("localModel"), "object", entry.localModel)])];
@@ -188,6 +189,23 @@ describe("the runtimes in Safety", () => {
     expect(row.querySelector(".setting-value")?.textContent).toBe(JSON.stringify(localModel));
     expect(within(row).getByText(`klyro config set runtimes.own.localModel '${JSON.stringify(localModel)}'`)).toBeTruthy();
     expect(row.querySelectorAll("input, .k-select, button")).toHaveLength(0);
+  });
+
+  it("shows an opencode runtime's provider as text, with the command that changes it", async () => {
+    const provider = { api: "anthropic", model: "m-1", secret: "opencode-key" };
+    entries = { oc: { kind: "opencode", provider } };
+    await open();
+    expect(input("runtimes.oc.command").value).toBe("opencode");
+    const row = rowOf("runtimes.oc.provider");
+    expect(row.querySelector(".setting-value")?.textContent).toBe(JSON.stringify(provider));
+    expect(within(row).getByText(`klyro config set runtimes.oc.provider '${JSON.stringify(provider)}'`)).toBeTruthy();
+    expect(row.querySelectorAll("input, .k-select, button")).toHaveLength(0);
+  });
+
+  it("offers no OpenCode runtime in the form, and says that one is added in a terminal", async () => {
+    await open();
+    expect(screen.getByText("klyro config set runtimes.<id> '<json>'")).toBeTruthy();
+    expect(optionsOf(formField("kind")).map((o) => o.value)).toEqual(["claude-code", "codex", "local-pi"]);
   });
 
   it("asks before the guard of the second one is turned off, then signs and posts it once", async () => {

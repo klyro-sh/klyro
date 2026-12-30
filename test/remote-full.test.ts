@@ -21,6 +21,7 @@ import { MemoryStore, memoryFile } from "../src/memory.js";
 import { remoteOwnerKeysFile } from "../src/paths.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { dueRelease, releaseReminderFile } from "../src/release-reminder.js";
 import { removeKey } from "../src/remote/keys.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
@@ -122,6 +123,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     config: async () => (await loadConfig(configFile)).config,
     settings,
     clock,
+    dueRelease: () => dueRelease({ stateDir: dir, clock, settings: { repo: "o/r", afterDays: 14 } }),
   });
   const seen: unknown[][] = [];
   const answer = (name: string, args: unknown[], command: string) => {
@@ -567,6 +569,19 @@ describe("old addresses over Tailscale", () => {
       const authorize = await r.call("/oauth/authorize?client_id=c1", { headers });
       expect([authorize.status, authorize.body]).toEqual([page.status, page.body]);
     }
+  });
+});
+
+describe("the item that a release is due", () => {
+  it.each([false, true])("has its details over Tailscale (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    const at = "2026-12-01T00:00:00.000Z";
+    const entries = [{ type: "fix", security: true, by: "#7", text: "A fix." }];
+    const details = { version: "1.2.4", onMain: true, entries, more: 2 };
+    const record = { version: 1, repo: "o/r", commit: "a".repeat(40), release: { tag: "v1.2.3", at }, due: { since: at, why: "security", changes: 3, fixes: ["#7"], details } };
+    await writeFile(releaseReminderFile(r.dir), JSON.stringify(record));
+    const { needsYou } = (await r.call("/api/v1/now")).json();
+    expect(needsYou.find((n: { kind: string }) => n.kind === "release")?.release).toEqual({ version: "1.2.4", sentences: ["package.json on main has version 1.2.4 already."], sinceRelease: true, entries, more: 2 });
   });
 });
 

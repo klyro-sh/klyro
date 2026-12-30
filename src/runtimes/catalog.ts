@@ -8,6 +8,7 @@ import { CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_CATALOG } from "./claude-code/ind
 import { CODEX_CAPABILITIES, CODEX_CATALOG, CODEX_SESSION_ROLES } from "./codex/index.js";
 import { type RoleChoices, SESSION_ROLES, type SessionRole, STARTED_ROLES } from "./choices.js";
 import { LOCAL_PI_CAPABILITIES, LOCAL_PI_CATALOG } from "./local-pi/index.js";
+import { OPENCODE_CAPABILITIES, OPENCODE_CATALOG } from "./opencode/settings.js";
 import { DEFAULT_RUNTIME_ID, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./types.js";
 
 /** Each runtime kind's models and effort levels. */
@@ -15,6 +16,7 @@ export const RUNTIME_CATALOGS: Readonly<Record<RuntimeKind, RuntimeCatalog>> = {
   "claude-code": CLAUDE_CODE_CATALOG,
   codex: CODEX_CATALOG,
   "local-pi": LOCAL_PI_CATALOG,
+  opencode: OPENCODE_CATALOG,
 };
 
 /** Each runtime kind's capabilities, the same set its runtime declares. */
@@ -22,6 +24,7 @@ export const RUNTIME_CAPABILITY_SETS: Readonly<Record<RuntimeKind, ReadonlySet<R
   "claude-code": CLAUDE_CODE_CAPABILITIES,
   codex: CODEX_CAPABILITIES,
   "local-pi": LOCAL_PI_CAPABILITIES,
+  opencode: OPENCODE_CAPABILITIES,
 };
 
 /** The session roles each runtime kind can run, as its runtime's `sessionRoles` says; all of them for a kind whose runtime names none. */
@@ -29,6 +32,7 @@ export const RUNTIME_SESSION_ROLES: Readonly<Record<RuntimeKind, readonly Sessio
   "claude-code": SESSION_ROLES,
   codex: CODEX_SESSION_ROLES,
   "local-pi": SESSION_ROLES,
+  opencode: SESSION_ROLES,
 };
 
 /** What a catalog check needs to know of the runtime under an id. */

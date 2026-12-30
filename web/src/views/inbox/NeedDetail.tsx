@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useId, useRef } from "react";
-import type { NeedItem, NeedParts } from "../../../../src/web/shared";
+import type { NeedItem, NeedParts, NeedRelease } from "../../../../src/web/shared";
 import type { OwnerAction } from "../../../../src/web/shared-actions";
 import { ActionButton } from "../../action-button";
 import { useActions } from "../../action-dialog";
@@ -57,6 +57,7 @@ export function NeedDetail({ item, gone, arriving }: NeedDetailProps) {
             {item.command !== undefined && <Command command={item.command} />}
           </>
         )}
+        {item.kind === "release" && <ReleaseDetails release={item.release} />}
         <p className="status" role="status" aria-live="polite">
           {gone ?? ""}
         </p>
@@ -75,6 +76,36 @@ function Actions({ actions }: { actions: readonly OwnerAction[] }) {
         <ActionButton key={[a.id, a.session, a.issue, a.status, a.notice].join(" ")} action={a} primary={i === main} />
       ))}
     </div>
+  );
+}
+
+const TYPE_WORDS: Record<NeedRelease["entries"][number]["type"], string> = { feature: "New", fix: "Fix", change: "Change" };
+
+/** What the release that is due would bring: the version to use, then the changelog entries, whose texts come from pull requests. */
+function ReleaseDetails({ release }: { release: NeedRelease | undefined }) {
+  if (release === undefined) return <p>What the release would bring is not known yet.</p>;
+  const { version, sentences, sinceRelease, entries, more } = release;
+  return (
+    <>
+      <h3>Version {version}</h3>
+      {sentences.map((sentence) => (
+        <p key={sentence}>{sentence}</p>
+      ))}
+      <h3>{sinceRelease ? "Merged since the last release" : "Merged so far"}</h3>
+      {entries.length === 0 ? (
+        <p>No changelog entry.</p>
+      ) : (
+        <ul className="inbox-need-reason">
+          {entries.map(({ type, security, by, text }, i) => (
+            <li key={i}>
+              {TYPE_WORDS[type]}
+              {security && ", security fix"}, {by.startsWith("#") ? "pull request" : "commit"} {by}: {text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {more > 0 && <p>And {more} more.</p>}
+    </>
   );
 }
 

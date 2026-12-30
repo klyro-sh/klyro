@@ -10,7 +10,7 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
@@ -120,7 +120,7 @@ import {
   trackToolsLine,
   viewWidth,
 } from "./page-checks.ts";
-import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
+import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, RELEASE_ITEM, strayProblems, THUMB } from "./phone.ts";
 import {
   allShots,
   appendSummary,
@@ -1171,6 +1171,34 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
       console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     }
+  }
+  return lines;
+}
+
+/**
+ * `release-open`: the Inbox at 360px with the item open that a release is due, with its 20 entries, must not scroll
+ * sideways, let nothing past its edge, and break no axe rule. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function releaseOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, PHONE_VIEW, theme, 360, async (page) => {
+      const found: Problem[] = [];
+      const entries = page.locator(".inbox-need .inbox-need-reason > li");
+      try {
+        await page.locator(RELEASE_ITEM.row).first().click({ timeout: STEP_MS });
+        await entries.first().waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".inbox-need", detail: "the entries do not show" });
+      }
+      await settle(page);
+      const count = await entries.count();
+      // With fewer, the checks below prove less.
+      if (count !== 20) found.push({ selector: ".inbox-need-reason", detail: `has ${count} entries, not 20` });
+      return [...found, ...(await layoutProblems(page, 360))];
+    });
+    for (const p of problems) lines.push(`/inbox ${theme} 360 release-open ${p.selector} ${p.detail}`);
+    console.log(`release-open /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -2603,6 +2631,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await shippedOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await releaseOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

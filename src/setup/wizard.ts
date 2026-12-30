@@ -59,8 +59,8 @@ export interface WizardDeps {
   readonly stateDir: string;
   /** The Node running the wizard, 26 or newer. */
   readonly node: string;
-  /** Runs a program with its output captured. */
-  run(program: string, args: readonly string[], options?: { readonly cwd?: string; readonly timeoutMs?: number }): Promise<Captured>;
+  /** Runs a program with its output captured. `env` is its whole environment; the wizard's own without it. */
+  run(program: string, args: readonly string[], options?: { readonly cwd?: string; readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv }): Promise<Captured>;
   /** Runs a program on the owner's terminal and returns its exit code; 127 when it was not found. */
   interactive(program: string, args: readonly string[], options?: { readonly cwd?: string }): Promise<number>;
   /** Runs this clone's `klyro` with its output captured. */

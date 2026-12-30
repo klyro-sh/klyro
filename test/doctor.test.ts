@@ -31,6 +31,8 @@ import { runProcess, type RunOptions } from "../src/exec.js";
 import { unwrap } from "../src/markdown-lines.js";
 import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 // A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
 vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
@@ -1203,6 +1205,67 @@ describe("doctor: the AI runtime check", () => {
     await runDoctor(signedOut);
     await runDoctor(signedOut);
     expect(probes(out.calls)).toBe(2);
+  });
+
+  describe("an opencode runtime", () => {
+    const OC = { runtimes: { oc: MINIMAL_ENTRIES.opencode } };
+    const USED = { ...OC, inbox: { blindPickRuntime: "oc" } };
+    interface Scene {
+      readonly config?: unknown;
+      readonly version?: { code?: number; stdout?: string };
+      readonly program?: boolean;
+      readonly names?: readonly string[];
+      readonly managed?: boolean;
+      readonly holds?: boolean;
+    }
+    const ocChecks = async ({ config = USED, version = { stdout: "opencode v2.6.7\n" }, program = true, names = ["opencode-key"], managed = false, holds = true }: Scene = {}) => {
+      const { run } = fakeRunner((name, args) => (name === "/opt/oc/opencode" ? version : allToolsWork(name, args)));
+      const secrets = new FakeSecretStore();
+      for (const name of names) secrets.data.values.set(name, "a made-up value for this test");
+      const d = await deps({
+        run,
+        secretStore: secrets,
+        openCode: {
+          findProgram: async () => (program ? { file: "/opt/oc/opencode" } : { reason: "none" }),
+          refuseManaged: async () => {
+            if (managed) throw new Error("/etc/opencode holds a managed configuration of OpenCode, which Klyro cannot turn off");
+          },
+          sandboxHolds: async () => ({ ok: holds, detail: holds ? "the sandbox holds" : "the sandbox does not hold" }),
+        },
+      });
+      await withConfig(d, config);
+      const results = await runDoctor(d);
+      expect(secrets.data.reads).toBe(0);
+      return results.filter((r) => r.name === "runtime oc");
+    };
+
+    it("is ok in one check with a version, a stored key and a sandbox that holds", async () => {
+      expect(await ocChecks()).toEqual([{ name: "runtime oc", status: "ok", detail: expect.stringContaining("OpenCode 2.6.7") }]);
+    });
+
+    it.each<[string, Scene, string]>([
+      ["there is no program", { program: false }, "opencode not found or not working"],
+      ["the version is 3.0.0", { version: { stdout: "opencode v3.0.0" } }, "Klyro knows OpenCode 2 only"],
+      ["the secret is missing", { names: ["other"] }, "klyro secret set opencode-key"],
+      ["a managed configuration exists", { managed: true }, "holds a managed configuration of OpenCode"],
+      ["the sandbox does not hold", { holds: false }, "the sandbox does not hold"],
+    ])("fails when %s", async (_what, scene, text) => {
+      const checks = await ocChecks(scene);
+      expect(checks).toHaveLength(1);
+      expect(checks[0]).toMatchObject({ status: "fail", detail: expect.stringContaining(text) });
+    });
+
+    it.each<[string, string]>([
+      ["is too old", "opencode v2.6.6"],
+      ["cannot be read", "something else"],
+    ])("warns when the version %s", async (_what, stdout) => {
+      expect(await ocChecks({ version: { stdout } })).toEqual([expect.objectContaining({ status: "warn" })]);
+    });
+
+    it("has no check of it while nothing uses it", async () => {
+      expect(await ocChecks({ config: OC })).toEqual([]);
+      expect(await ocChecks({ config: OC, program: false, managed: true, holds: false })).toEqual([]);
+    });
   });
 
   describe("a local runtime", () => {

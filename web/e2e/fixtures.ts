@@ -1447,6 +1447,19 @@ const phoneNow = {
       link: "/system?tab=updates",
       actions: [{ id: "release-not-now", label: "Not now", commit: "0a1b2c3".padEnd(40, "0") }],
       related: [],
+      release: {
+        version: "1.3.0",
+        sentences: ["First set version 1.3.0 in package.json on main, by a pull request.", "The tag v1.2.9 is in Klyro's clone and not on GitHub, and its number counts as used."],
+        sinceRelease: true,
+        // Every entry is as long as one can be, half of them without a place to break.
+        entries: Array.from({ length: 20 }, (_, i) => ({
+          type: (["fix", "feature", "change"] as const)[i % 3] ?? "fix",
+          security: i < 7,
+          by: i % 2 === 0 ? `#${1071 - i}` : "0a1b2c3",
+          text: (i % 2 === 0 ? "The page shows more of it. ".repeat(8) : "x".repeat(200)).slice(0, 199).padEnd(200, "…"),
+        })),
+        more: 21,
+      },
     },
     {
       id: "misuse:klyro-worker-klyro-sh-klyro-1118-f90d88",

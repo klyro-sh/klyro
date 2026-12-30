@@ -22,7 +22,7 @@ const fails = (raw: Record<string, unknown>) => {
 
 describe("runtime registry", () => {
   it("has the claude-code kind, which declares every capability but helper-confinement", () => {
-    expect(Object.keys(RUNTIMES).sort()).toEqual(["claude-code", "codex", "local-pi"]);
+    expect(Object.keys(RUNTIMES).sort()).toEqual(["claude-code", "codex", "local-pi", "opencode"]);
     expect(RUNTIME_CAPABILITIES).toHaveLength(10);
     const runtime = resolveRuntime(load({}), "claude-code");
     expect(runtime).toMatchObject({ id: "claude-code", kind: "claude-code", command: "claude", permissionMode: null, plugin: true });

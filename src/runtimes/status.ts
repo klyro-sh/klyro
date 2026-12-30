@@ -3,7 +3,6 @@
  * `klyro runtime list` prints it, and `klyro doctor` uses the same texts.
  */
 import { type KlyroConfig, runtimeEntries } from "../config.js";
-import type { KlyroPaths } from "../paths.js";
 import { safeText } from "../text.js";
 import { roleRefusal } from "./capabilities.js";
 import { STARTED_ROLES } from "./choices.js";
@@ -57,9 +56,7 @@ export function probeText(runtime: KnownRuntime, read: RuntimeProbe, needs: Sess
 export const roleRefusals = (config: KlyroConfig, runtime: KnownRuntime): string[] =>
   STARTED_ROLES.filter((role) => roleRuntime(config, role) === runtime.id).flatMap((role) => roleRefusal(role, runtime, config) ?? []);
 
-export interface StatusDeps extends ProbeDeps {
-  readonly paths: Pick<KlyroPaths, "cacheDir" | "stateDir">;
-}
+export type StatusDeps = ProbeDeps;
 
 export interface StatusOptions {
   /** Asks every program again, whatever is kept. */

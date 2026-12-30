@@ -220,6 +220,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "decision list",
   "decision wait",
   "decision verify",
+  "draft approve",
   "inbox url",
   "passkey status",
   "away status",

@@ -14,15 +14,14 @@ const CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
   "claude-code": CLAUDE_CODE_CREDENTIAL_PATHS,
   codex: CODEX_CREDENTIAL_PATHS,
   "local-pi": LOCAL_PI_CREDENTIAL_PATHS,
+  opencode: OPENCODE_CREDENTIAL_PATHS,
 };
 
 /**
  * Every known runtime's credential files: every session denies them, whichever
- * runtime it runs on. OpenCode is not a runtime kind yet, but an owner may use
- * it already, so its paths follow the kinds' own; klyro-sh/klyro#982 moves
- * them into the record above.
+ * runtime it runs on.
  */
-export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set([...Object.values(CREDENTIALS_BY_KIND).flat(), ...OPENCODE_CREDENTIAL_PATHS])];
+export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set(Object.values(CREDENTIALS_BY_KIND).flat())];
 
 /** A variable that names the folder of a runtime's credential file. */
 export type CredentialVariable = (typeof CLAUDE_CODE_ENV_CREDENTIALS | typeof CODEX_ENV_CREDENTIALS)[number]["variable"];
@@ -39,10 +38,11 @@ const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredenti
   "claude-code": CLAUDE_CODE_ENV_CREDENTIALS,
   codex: CODEX_ENV_CREDENTIALS,
   "local-pi": [],
+  opencode: [],
 };
 
 /** Every known runtime's `EnvCredential`s. */
 export const RUNTIME_ENV_CREDENTIALS: readonly EnvCredential[] = Object.values(ENV_CREDENTIALS_BY_KIND).flat();
 
-/** Claude Code's folder of proxy tokens, for src/sessions/, which imports no runtime's own files. It covers no other runtime: one that keeps tokens in files needs its own. */
-export { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv } from "./claude-code/credentials.js";
+/** Claude Code's variable for its config folder and the folder of its proxy tokens, for src/sessions/, which imports no runtime's own files. They cover no other runtime: one that keeps tokens in files needs its own. */
+export { CLAUDE_CODE_CONFIG_VARIABLE, CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv } from "./claude-code/credentials.js";

@@ -2,9 +2,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
+import { rootCertificates } from "node:tls";
 import { afterEach, describe, expect, it } from "vitest";
+import { systemClock } from "../src/clock.js";
+import { createEgressAuthority } from "../src/egress/authority.js";
+import { AuthorityFiles, bundleFile } from "../src/egress/authority-files.js";
 import { startEgressProxy } from "../src/egress/proxy.js";
 import { proxyAnswers } from "../src/egress/ready.js";
 import { prepareShell } from "../src/runtimes/claude-code/shell.js";
@@ -105,5 +110,28 @@ describe.skipIf(noCurl)(`a command with the lines of its session${noCurl ? " (sk
     expect(await curl("b", first, `http://${target}/`)).toBe("407");
     expect(await curl("b", second, `http://${target}/`)).toBe("204");
     expect(seen).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a Node program and a server with a certificate of the session's authority", () => {
+  const HOST = "api.example.com";
+  const PROGRAM = `require("node:https")
+    .get({ host: "127.0.0.1", port: Number(process.argv[1]), servername: "${HOST}", headers: { Host: "${HOST}" } }, (response) => console.log(response.resume().statusCode))
+    .on("error", (error) => console.log(error.code));`;
+
+  it("completes a request with the session's bundle in NODE_EXTRA_CA_CERTS, and fails on the certificate without", async () => {
+    const authority = await createEgressAuthority({ hosts: [HOST], clock: systemClock });
+    const stateDir = await tempDir();
+    await new AuthorityFiles(stateDir, () => {}, (kind) => (kind === "default" ? rootCertificates : [])).write("a", authority.certificate);
+    const port = await listen(createHttpsServer(await authority.credentialsFor(HOST), (_, response) => void response.writeHead(204).end()));
+    const ask = async (env: Record<string, string>): Promise<string> => {
+      const child = spawn(process.execPath, ["-e", PROGRAM, String(port)], { env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "inherit"] });
+      let printed = "";
+      child.stdout.on("data", (data: Buffer) => (printed += data.toString()));
+      await once(child, "close");
+      return printed.trim();
+    };
+    expect(await ask({ NODE_EXTRA_CA_CERTS: bundleFile(stateDir, "a") })).toBe("204");
+    expect(await ask({})).toMatch(/^(UNABLE_TO_|SELF_SIGNED_CERT)/);
   });
 });
