@@ -5,7 +5,8 @@ import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { DeviceKeyStore } from "../identity/device-keys.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, TRIAGE_QUESTION_PREFIX } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isSectionQuestion, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, TRIAGE_QUESTION_PREFIX } from "./model.js";
+import { SECTION_QUESTION_PREFIX } from "./section-question-id.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
@@ -96,7 +97,7 @@ export class Inbox {
   /**
    * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
    * A "trust-folder" decision, and one whose id starts with `accept-` (a
-   * result acceptance), `finding-` (a held review finding), `close-track-` (a finished track) or `merge-triage-` (a pull
+   * result acceptance), `finding-` (a held review finding), `close-track-` (a finished track), `approve-section-` (a changed approved section) or `merge-triage-` (a pull
    * request of the triage, marked `triage`), or whose session is "clerk", such as the merge question, are posted only by Klyro's clerk (`clerk: true`), never by a session.
    */
   async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
@@ -197,8 +198,14 @@ export class Inbox {
 
   /** What an answer that must be signed and is not is told: why it must be, and where to sign it. */
   private unsigned(decision: Decision, by: AnswerRequest["by"], mergeOnPage: boolean, client: string | undefined): DecisionError {
-    const { id, askFirst } = decision.posted;
-    const why = mergeOnPage ? `${id} is a merge question` : `${id} asks before "${askFirst}"`;
+    const { id, askFirst, ticket } = decision.posted;
+    const why = mergeOnPage
+      ? `${id} is a merge question`
+      : isSectionQuestion(decision)
+        ? `${id} asks about the changed approved section of ${ticket ?? "a ticket"}, and only a signed answer counts`
+        : askFirst === undefined
+          ? `${id} needs a signed answer`
+          : `${id} asks before "${askFirst}"`;
     if (client !== undefined) return new DecisionError(`${why}; sign the answer in the app`);
     return new DecisionError(
       by === "remote" ? `${why}; sign the answer with a passkey registered for this page` : `${why}; answer it on the inbox page, where your passkey signs it: ${this.deps.url}`,
@@ -258,7 +265,9 @@ export class Inbox {
               ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}) for the standing folder-trust approval of ${answered.posted.repoTrust?.repo ?? ""}. Klyro's clerk uses it; nothing to do.`
               : isClerkFindingQuestion(answered) || isClerkCloseQuestion(answered)
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
-                : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature === undefined ? "" : client === undefined ? "; signed with the owner's passkey" : "; signed with the key of the owner's Klyro app"}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
+                : isSectionQuestion(answered)
+                  ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's runner acts on it on its next run; nothing to do.`
+                  : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature === undefined ? "" : client === undefined ? "; signed with the owner's passkey" : "; signed with the key of the owner's Klyro app"}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
         ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id, trackSignatureGate(decision, tracks).source) }] : []),
       ]);
@@ -362,6 +371,9 @@ function refuseClerkOnly(input: unknown): void {
   }
   if (claimsReservedPrefix(input, "close-track-")) {
     throw new DecisionError(`only Klyro's clerk asks the owner to close a finished track; a session cannot post a decision whose id starts with "close-track-"`);
+  }
+  if (claimsReservedPrefix(input, SECTION_QUESTION_PREFIX)) {
+    throw new DecisionError(`only Klyro's runner asks the owner to approve a changed section; a session cannot post a decision whose id starts with "${SECTION_QUESTION_PREFIX}"`);
   }
   if (isTriageInput(input)) {
     throw new DecisionError(`only Klyro's clerk asks the owner to merge a pull request of the triage; a session cannot post a decision with "triage", or one whose id starts with "${TRIAGE_QUESTION_PREFIX}"`);

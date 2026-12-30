@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { BRIEF_START, Fences, findBlock } from "../tickets/brief.js";
 import { LINE_END } from "../text.js";
 import { type DraftContent, type DraftRevision, type DraftTicket, LOCAL_ID } from "./model.js";
+import { visible } from "./visible-line.js";
 
 /** The longest title an issue may have, in UTF-16 units as every length here. */
 export const MAX_ISSUE_TITLE = 256;
@@ -139,18 +140,6 @@ function codeSpan(line: string): string {
 /** A title with its hidden characters shown, that names no one and links no issue. */
 function titleText(title: string): string {
   return visible(title).replaceAll("@", "＠").replaceAll("#", "＃");
-}
-
-/** The characters `web/src/visible-text.ts` counts as unseen, and lone surrogates; a test holds the two sets together. */
-const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}\p{Zs}\p{Cs}\u2800\u{16FE4}\u{1D159}\u{13441}\u{13442}]/gu;
-
-/** `line` with each unseen character as its escape, as the approval page shows it; a plain space stays. */
-function visible(line: string): string {
-  return line.replace(UNSEEN, (char) => {
-    if (char === " ") return char;
-    const code = (char.codePointAt(0) ?? 0).toString(16);
-    return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
-  });
 }
 
 const hashOf = (section: readonly string[]): string => bodyHash(section.join("\n"));

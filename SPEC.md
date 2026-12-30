@@ -2483,7 +2483,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1193 | Who changed an approved section, the tickets Klyro published and the hashes approved after publishing, in [After publishing](#after-publishing), as a library. Built |
 | klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and the manager's event, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing). Built |
-| klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1213 | Built: the mark on a follow-up ticket, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
@@ -2822,9 +2822,8 @@ A part with nothing in it, and an empty field, says "None".
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the signed approval of a changed section (`src/pipeline/section-question.ts`), the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
 Built too is the Inbox item for each edit with the owner's login (`src/drafts/section-edits.ts`, klyro-sh/klyro#1212), described below.
-Not built yet: klyro-sh/klyro#1195 adds the signed approval of a changed section.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2858,9 +2857,9 @@ What follows depends on who changed the section:
   When the section is missing or unreadable after the owner's edit, there is no text to approve: the ticket is held as below.
 - **Anyone else, or an editor Klyro cannot tell:** the runner does not claim the ticket until the owner approves the section again.
   The owner does so with a passkey-signed decision over the ticket and the hash of the section as it is now, or by editing the section themselves.
-  The signed decision is klyro-sh/klyro#1195 and not built yet; until then the owner edits the section, or the approved text is put back.
+  Klyro asks for that decision itself, as "The question about a changed section" below says; the approved text put back releases the ticket too.
   When the section is missing or unreadable, the approved text put back between its markers releases the ticket; for another text the owner first makes the section readable, and then edits its text in a second edit.
-  On Linear, where every editor is unknown, only the approved text put back releases it until klyro-sh/klyro#1195.
+  On Linear, where every editor is unknown, only the signed decision or the approved text put back releases it.
   An owner's edit whose time the tracker does not give counts as one by an unknown editor.
 - **Klyro's own writes** to the issue never approve a change that was already there.
   `klyro brief write` refuses a write that would change the section, with nothing written.
@@ -2868,9 +2867,11 @@ What follows depends on who changed the section:
 **The runner's check** comes before the brief is read, in every run and in `klyro runner --ticket` (the page's Start worker on a ready ticket), and no switch turns it off.
 
 - It costs one request for each published ticket it looks at, and none for another.
+  A question it has to post costs one more, once per change.
   `klyro runner --peek` checks the same and writes nothing.
 - A held ticket stays `klyro:ready`, holds no other ticket, and gets no `brief-not-reviewed` event.
   The manager hears with `section-changed` once per ticket and change: who changed the section and when, whether it is missing or unreadable, and what releases the ticket, never a text of the ticket.
+  The event also names the decision the owner was asked with, or says why none was asked, and a second question about the same change is told too.
 - When the history of the body cannot be read, the ticket is not claimed in that run, with a note and no event.
 - **A draft that cannot be read** may have published a ticket that Klyro then does not know.
   So a ticket on no record is held while its track's log has a `track-published` event that names such a draft, and the manager hears once which file it is.
@@ -2878,9 +2879,33 @@ What follows depends on who changed the section:
   Tickets of other tracks go on.
 - A worker started by hand (`klyro session start worker`) is not checked, and neither is an edit made after the claim.
 
+**The question about a changed section.**
+When a ready ticket's section can be read, is not the approved text, and was changed by somebody else or an unknown editor, the runner asks the owner in the decision inbox (`src/pipeline/section-question.ts`).
+
+- **It asks once per ticket and text.**
+  The id is `approve-section-<t>-<s>`: the first 10 hex characters of the sha256 of the ticket's identity, and the whole hash of the section.
+  The options are `approve` and `keep`, and `keep` is recommended, since Klyro cannot judge the change.
+- **It shows every changed line, or is not asked.**
+  The lines from the first that differs to the last stand in the evidence, the old ones behind `Removed: ` and then the new ones behind `Added: `.
+  Hidden characters, backticks, backslashes, spaces at a line's ends and each space after another are escapes such as `\u0020`, so that two different lines never show as the same text.
+  When the lines do not fit the limits of a decision, Klyro asks nothing, and the ticket is held.
+  The approved text comes from the published revision, else from an edit in the body's history; when neither has it, every line shows as added and the question says so.
+- **Only a signed `approve` counts**, whatever `require_signature` and the gates say.
+  On its next run the runner checks the answer and its signature again, writes `section-changed`, records the hash with the decision's id in `sections.json`, marks the decision acted on, and goes on with the ticket's other checks.
+  When the event or the record cannot be written, the ticket is not claimed and the next run tries again; a mark that fails is made up for later.
+  An answer counts once: when its text comes back after another was approved, the owner is asked again.
+- **`keep`, or a question the owner withdrew**, holds the ticket, and Klyro does not ask again about that text.
+  The owner can still change `keep` to `approve`.
+- **Klyro takes it back** when the section is another by then, and when the ticket is closed, `working`, `review` or `done`, or left its track; the same change later is asked about again.
+  An answer of `keep` stays.
+- **A missing or unreadable section** is not asked about: there is no text to sign.
+
+`test/runner-sections.test.ts` proves these, and `web/src/views/inbox/SectionQuestion.test.tsx` what the page shows of a changed line.
+
 **The notice of an edit** (`test/section-edits.test.ts`).
 Each `owner-edit` entry of a draft's `sections.json` that is not settled gives one item in the Inbox, named by the draft and the entry's place in that file, counted from 1.
 
+- An entry of the kind `signed-decision` gives none: the owner answered that question already.
 - It asks whether the owner made the changes.
   One entry can cover several edits, all since the text approved before, so it asks about every edit up to the time of the newest.
 - It names the ticket by its ref alone and holds no text of the ticket, its title included.
@@ -2900,7 +2925,7 @@ Each `owner-edit` entry of a draft's `sections.json` that is not settled gives o
 
 - **Only a published draft has a plan**, and which draft that is comes from Klyro's own record, never from a marker in an issue.
   A ticket names no draft to the command, and it gives nothing of one that is not published.
-- **The section** is printed when it is unchanged, or when the owner changed it, and then a line says when.
+- **The section** is printed when it is unchanged, or when the owner changed it or approved a change with a signed decision, and then a line says which and when.
   The body is judged and printed from one read of its history.
   When somebody else or an unknown editor changed it, or it is missing, the command says so.
 - **Every text of the draft or the issue** stands behind the mark `| `, with control and invisible characters escaped; a line without the mark is Klyro's own.
@@ -4065,6 +4090,9 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 - A `finding-` decision asks the owner whether to accept a held AI review finding (see "Held review findings").
   Only Klyro's clerk posts and acts on one (`Inbox.post` refuses the prefix from anyone else); `klyro decision ask-again` posts the clerk's own question once more after a signed "fix", `klyro decision ask-finding` posts it for the track's manager, and neither does anything else.
   Its answer always needs a passkey signature, whatever `require_signature` says.
+- An `approve-section-` decision asks the owner whether a published ticket may be claimed with its changed section (see "[After publishing](#after-publishing)").
+  Klyro's runner posts it under the session name `clerk`, acts on it and takes it back; `Inbox.post` refuses the prefix from a session, in any letter case, and `klyro decision acted` and `klyro decision withdraw` refuse such a decision.
+  Its answer always needs a passkey signature, whatever `require_signature` says, and its `decision-answered` event tells the manager to do nothing.
 - A `merge-triage-` decision is the clerk's merge question for a pull request of the triage, which belongs to no track and no ticket; "Triage pull requests" says when the clerk asks, withdraws and acts on it.
   It carries `triage: true`, which is allowed only with `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, a `pr`, a `track` that is that pull request's own ref, and no `ticket`; an id with the prefix needs the mark, and the mark needs the prefix.
   `Inbox.post` refuses both from a session, the prefix in any letter case.
@@ -6955,7 +6983,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   A step that opens an issue also has the sha256 of the body sent, when Klyro learned that an attempt may or may not have opened it, and the issue with its link; a ticket's step has the hash of its approved section too.
   It holds no text of the draft but ids and repository names.
   While a run publishes, `drafts/<id>/publish.lock` holds its process id.
-  `drafts/<id>/sections.json` holds the sections the owner approved after publishing (see [After publishing](#after-publishing)), in a list that only grows: the ticket's id in the draft, the sha256 of its section, the time, and how it was approved, today only `owner-edit` with the time of that edit.
+  `drafts/<id>/sections.json` holds the sections the owner approved after publishing (see [After publishing](#after-publishing)), in a list that only grows: the ticket's id in the draft, the sha256 of its section, the time, and how it was approved, `owner-edit` with the time of that edit, or `signed-decision` with the decision's id and the time of its answer.
   `drafts/<id>/section-notices.json` holds which of those entries the owner settled, each with its number, hash and time.
   Beside it stands `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it.
   An id is `dr-` and 8 hex characters.

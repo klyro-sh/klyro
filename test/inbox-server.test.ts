@@ -330,6 +330,9 @@ describe("held-finding questions on the page", () => {
 
     await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
     expect((await withdraw({ store }, "close-track-1-x", "x")).command).toBe("Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)");
+
+    await store.post(sampleDecision({ id: "approve-section-1", session: "clerk", kind: "approval" }));
+    expect((await withdraw({ store }, "approve-section-1", "x")).command).toBe("Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question about a changed approved section)");
   });
 });
 
@@ -765,6 +768,18 @@ describe("trust-folder decisions from the terminal", () => {
     const after = await store.get("close-track-1-x");
     expect(after.acted).toBeUndefined();
     expect(after.status).toBe("answered");
+  });
+
+  it("refuses to mark the question about a changed section acted on, to withdraw it, or to answer it unsigned", async () => {
+    const { klyro, store } = await cli();
+    await store.post(sampleDecision({ id: "approve-section-1", ticket: "o/r#2", session: "clerk", kind: "approval" }));
+    const chosen = (await store.get("approve-section-1")).posted.options[0]?.id ?? "";
+    await expect(klyro("decision", "answer", "approve-section-1", chosen)).rejects.toThrow("approve-section-1 asks about the changed approved section of o/r#2, and only a signed answer counts; answer it on the inbox page");
+    await store.answer("approve-section-1", { chosen, by: "page" });
+    await expect(klyro("decision", "acted", "approve-section-1", chosen)).rejects.toThrow("only Klyro's runner acts on it");
+    await expect(klyro("decision", "withdraw", "approve-section-1", "--reason", "x")).rejects.toThrow("only the owner in the Inbox, or Klyro's runner, withdraws it");
+    const after = await store.get("approve-section-1");
+    expect([after.status, after.acted]).toEqual(["answered", undefined]);
   });
 
   it("refuses an answer from the terminal, even on a track that turned signatures off", async () => {
