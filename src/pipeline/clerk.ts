@@ -44,7 +44,7 @@ import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { REMINDER } from "./reminders.js";
-import { decisiveCheckRun, type FileChecks, filesHold, hasConflicts, isGreen, isStuck, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { decisiveCheckRun, type FileChecks, filesHold, hasConflicts, isApproved, isGreen, isStuck, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
 import { giveMainFailures, isMainFailureKey } from "./main-failure.js";
 import { followTriageChanges } from "./triage-changes.js";
@@ -1370,7 +1370,7 @@ export class TrackRun {
       ticket = { ...ticket, status: "review" };
       if (known !== undefined) known.status = "review";
     }
-    if (open.draft) return this.leave(ticket, open, "draft");
+    if (open.draft) return this.recordStop(ticket, open, "draft");
 
     const pr = formatChangeRef(open.ref);
     if (ticket.status === "working") {
@@ -1380,24 +1380,20 @@ export class TrackRun {
     }
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
-    await this.assess(ticket, open, workerLive && workerActivity !== "idle" && workerActivity !== "stalled", workerName);
+    this.recordStop(ticket, open, await this.assess(ticket, open, workerLive && workerActivity !== "idle" && workerActivity !== "stalled", workerName));
   }
 
   /**
-   * Keeps why this run stops at an open PR, for the signal
+   * Keeps where this run stopped at an open PR, for the signal
    * `approved-not-merged` (./signals.ts); it decides nothing. Only an approved
    * PR counts whose checks are green, or, when it is no draft, do not come by
-   * themselves. A ticket the clerk holds waits for the owner, so it never counts.
+   * themselves. A ticket the clerk holds waits for the owner, so its PR counts
+   * only past their go-ahead, when the merge itself was refused.
    */
-  private leave(ticket: Ticket, pull: LinkedPull, why: NotMergedCode): void {
-    if (ticket.status === "held") return;
-    const { approved, green } = readiness(pull, []);
-    if (!approved || !(green || (!pull.draft && isStuck(pull)))) return;
-    this.setNotMerged(ticket, pull, why);
-  }
-
-  private setNotMerged(ticket: Ticket, pull: LinkedPull, why: NotMergedCode): void {
-    this.notMerged.set(formatTicketRef(ticket.ref).toLowerCase(), { pr: formatChangeRef(pull.ref), why });
+  private recordStop(ticket: Ticket, pull: LinkedPull, stop: Stop): void {
+    if (stop === "merged" || stop === "owner" || (ticket.status === "held" && stop !== "refused")) return;
+    if (!isApproved(pull) || !(isGreen(pull) || (!pull.draft && isStuck(pull)))) return;
+    this.notMerged.set(formatTicketRef(ticket.ref).toLowerCase(), { pr: formatChangeRef(pull.ref), why: stop });
   }
 
   /**
@@ -1467,18 +1463,19 @@ export class TrackRun {
     return WAIT;
   }
 
-  /** `workerBusy`: a live worker that has not ended its turn, so it may still be running the quality gate. `workerName`: its session. */
-  private async assess(ticket: Ticket, pull: LinkedPull, workerBusy: boolean, workerName?: string): Promise<void> {
+  /** `workerBusy`: a live worker that has not ended its turn, so it may still be running the quality gate. `workerName`: its session. Returns where it stopped. */
+  private async assess(ticket: Ticket, pull: LinkedPull, workerBusy: boolean, workerName?: string): Promise<Stop> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     const key = pr.toLowerCase();
     const atHead = `${key}:${pull.headSha}`;
 
     // A blocked PR sends no ci-failed and has no macOS re-run, so a worker's ci wait on it is due once its checks failed.
-    const blocked = () => {
+    const blocked = (stop: Stop): Stop => {
       if (pull.checks === "failure") this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
       settleAfresh(this.state, pull.ref, this.now);
-      return this.notReady(key);
+      this.notReady(key);
+      return stop;
     };
     if (pull.closesCount === undefined || pull.closesCount > 1) {
       this.emit(`merge-blocked:several:${key}`, {
@@ -1487,8 +1484,7 @@ export class TrackRun {
         pr,
         detail: `${pr} closes ${pull.closesCount ?? "an unknown number of"} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
       });
-      this.leave(ticket, pull, "closes-several");
-      return blocked();
+      return blocked("closes-several");
     }
     if (pull.defaultBranch === "" || pull.baseRef !== pull.defaultBranch) {
       this.emit(`merge-blocked:base:${key}:${pull.baseRef}`, {
@@ -1497,8 +1493,7 @@ export class TrackRun {
         pr,
         detail: `${pr} targets ${pull.baseRef}, not the default branch ${pull.defaultBranch || "(unknown)"}; Klyro merges only into the default branch`,
       });
-      this.leave(ticket, pull, "other-base");
-      return blocked();
+      return blocked("other-base");
     }
     // After the early returns: activity seen on a run that leaves before the emit would be stored as seen and never sent.
     const activity = this.reviewActivity(key, pull);
@@ -1568,29 +1563,30 @@ export class TrackRun {
     this.watchReview(t, pr, pull, waitsOnManager, scenario, workerBusy);
 
     if (unmet.length > 0 || !mergeable) {
-      this.leave(ticket, pull, notReadyCode(pull, gateGaps, scenario));
+      const stop = notReadyCode(pull, gateGaps, scenario);
       const wasReady = this.state.readySince[key]?.head === pull.headSha;
       // Only GitHub's merge state is missing. Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
       // `scenario()` has already noted a failed read, and that PR waits for the next run.
       if (notReadyTimer(this.state, pull, { approved, green, mergeable, unmet }, this.now) === "kept") {
         if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
-        return;
+        return stop;
       }
       // A PR that lacks only the gate or the scenario is never stuck: it is green (so its checks are not
       // "none") and mergeable (so not "blocked").
       const stuck = approved && isStuck(pull);
       this.watchStuck(t, pr, pull, stuck);
       if (wasReady) this.note(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
-      return this.notReady(key, stuck);
+      this.notReady(key, stuck);
+      return stop;
     }
     delete this.state.blockedSince[key];
     // Not read this run, so nothing is known: wait for the next one.
-    if (scenario.state === "unread") return this.leave(ticket, pull, "unread");
+    if (scenario.state === "unread") return "unread";
 
     const settle = settled(this.state, pull, this.now);
     if (!settle.settled) {
       this.note(settle.note);
-      return this.leave(ticket, pull, "settling");
+      return "settling";
     }
 
     // A ticket that ships nothing never merges a PR, whatever path it would take.
@@ -1599,7 +1595,7 @@ export class TrackRun {
       shipsRead = await this.readBrief(ticket.ref);
     } catch (error) {
       this.note(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
-      return this.leave(ticket, pull, "unread");
+      return "unread";
     }
     if (shipsRead.brief?.ships === "none") {
       this.emit(`merge-blocked:ships-none:${key}`, {
@@ -1608,19 +1604,19 @@ export class TrackRun {
         pr,
         detail: `${pr} is open for ${t}, whose brief says ships: none; Klyro does not merge it. Close the PR, or remove the line with klyro brief write`,
       });
-      this.leave(ticket, pull, "ships-none");
       settleAfresh(this.state, pull.ref, this.now);
-      return this.notReady(key);
+      this.notReady(key);
+      return "ships-none";
     }
 
     const files = await this.fileChecks(ticket, pull);
-    if (files === undefined) return this.leave(ticket, pull, "unread");
+    if (files === undefined) return "unread";
     // The scenario is checked against this run's read of the brief right before
     // the question, or, for a held ticket whose head was asked about already,
     // only once the answer lets it merge.
     const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
     const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
-    if (!letsMerge(beforeQuestion)) return this.leave(ticket, pull, beforeQuestion.state === "missing" ? "scenario" : "unread");
+    if (!letsMerge(beforeQuestion)) return scenarioCode(beforeQuestion);
     // The gate this merge skips, for its record: nobody is asked with autoMerge on, unless something else holds the PR.
     let skipped: SkippedGate | undefined = "autoMerge";
     if (!this.switches.autoMerge || ticket.askBeforeMerge || filesHold(files) || (await this.waitsForAnswer(ticket, pull))) {
@@ -1631,14 +1627,20 @@ export class TrackRun {
         // Without an inbox no answer can be signed, so there is no signature to skip.
         skipped = this.deps.inbox === undefined ? undefined : "requireSignature";
       } else {
-        if (this.deps.inbox === undefined) return this.askOwner(ticket, pull, undefined, files);
+        if (this.deps.inbox === undefined) {
+          await this.askOwner(ticket, pull, undefined, files);
+          return "owner";
+        }
         const answer = await this.askInbox(ticket, pull, files, beforeQuestion.state === "passed");
-        if (answer === undefined) return;
+        if (answer === "owner" || answer === "unread") return answer;
         skipped = answer === "signed" ? undefined : "requireSignature";
       }
     }
-    if (asked && !letsMerge(await this.recheckScenario(ticket, pull, workerBusy))) return;
-    await this.merge(ticket, pull, skipped, files.excepted);
+    if (asked) {
+      const beforeMerge = await this.recheckScenario(ticket, pull, workerBusy);
+      if (!letsMerge(beforeMerge)) return scenarioCode(beforeMerge);
+    }
+    return this.merge(ticket, pull, skipped, files.excepted);
   }
 
   /**
@@ -1743,13 +1745,14 @@ export class TrackRun {
    * Asks the owner in the inbox whether to merge this PR at this head, and
    * reads the answer. Returns whether the answer is signed when a settled one
    * says merge (always signed where the track requires it); otherwise
-   * undefined, and the ticket is held and waits.
+   * "owner", and the ticket is held and waits, or "unread" when the brief's
+   * risk could not be read and nothing was asked.
    * A question the inbox refuses is raised to the owner (the Now page) and to
    * the manager, and is asked again next run; the ticket is then not held.
    */
-  private async askInbox(ticket: Ticket, pull: LinkedPull, files: FileChecks, scenarioPassed: boolean): Promise<"signed" | "unsigned" | undefined> {
+  private async askInbox(ticket: Ticket, pull: LinkedPull, files: FileChecks, scenarioPassed: boolean): Promise<"signed" | "unsigned" | "owner" | "unread"> {
     const inbox = this.deps.inbox;
-    if (inbox === undefined) return undefined;
+    if (inbox === undefined) return "owner";
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     const base = mergeQuestionId(pull);
@@ -1771,7 +1774,7 @@ export class TrackRun {
         if (view.signature.state !== "signed" && this.switches.requireSignature) {
           // The inbox read a gate loosened after this run read it: the next run reads it again and records its source.
           this.note(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
-          return undefined;
+          return "owner";
         }
         // Marked before the merge: a merge that fails is tried again on the same answer.
         if (!this.dry && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "merge");
@@ -1782,7 +1785,7 @@ export class TrackRun {
       } else if (ticket.status === "held") {
         // A hold from before questions were recorded learns its own here, so the Now page knows the owner answered it.
         if (decision.posted.id === base) await this.recordQuestion(t, base);
-        return undefined;
+        return "owner";
       } else {
         // The owner set a held ticket back to review: ask again.
         askAgain = true;
@@ -1795,10 +1798,7 @@ export class TrackRun {
       let risk: RiskOutcome;
       if (!this.dry) {
         const read = await this.readRisk(ticket, pull);
-        if (read === "unread") {
-          this.leave(ticket, pull, "unread");
-          return undefined;
-        }
+        if (read === "unread") return "unread";
         risk = read;
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
@@ -1810,7 +1810,7 @@ export class TrackRun {
         }
       } catch (error) {
         this.questionFailed(t, pr, pull, errorReason(error));
-        return undefined;
+        return "owner";
       }
     }
     // Held because of a "Hold it" given while the ticket was in review: the hold counts from that answer, so it is one of this hold (saidHold).
@@ -1818,7 +1818,7 @@ export class TrackRun {
     await this.askOwner(ticket, pull, decision?.posted.id, files, question, answer?.chosen === "hold" ? Date.parse(answer.at) : undefined);
     // Only now: marked before a move that fails, it would read as a hold the owner has since ended.
     if (toMark !== undefined && !this.dry) await inbox.store.acted(toMark.id, toMark.chosen);
-    return undefined;
+    return "owner";
   }
 
   /**
@@ -2299,7 +2299,7 @@ export class TrackRun {
   }
 
   /** `skipped`: the loosened gate that lets this merge go ahead, which leaves a record; `excepted`: its files that `gates.sensitiveExcept` took off the sensitive list. */
-  private async merge(ticket: Ticket, pull: LinkedPull, skipped: SkippedGate | undefined, excepted: number): Promise<void> {
+  private async merge(ticket: Ticket, pull: LinkedPull, skipped: SkippedGate | undefined, excepted: number): Promise<"merged" | "refused"> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     if (skipped !== undefined && !this.dry) {
@@ -2311,15 +2311,13 @@ export class TrackRun {
       } catch (error) {
         delete records[pr.toLowerCase()];
         this.note(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
-        // Past the owner's go-ahead, so a held ticket's PR counts too.
-        this.setNotMerged(ticket, pull, "refused");
-        return;
+        return "refused";
       }
     }
     this.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
     if (this.dry) {
       this.merged.set(t.toLowerCase(), pr);
-      return;
+      return "merged";
     }
     try {
       await this.deps.pulls.merge(pull.ref, pull.headSha);
@@ -2332,10 +2330,10 @@ export class TrackRun {
       });
       delete this.state.readySince[pr.toLowerCase()];
       await this.recheckRecord(ticket, pr.toLowerCase());
-      this.setNotMerged(ticket, pull, "refused");
-      return;
+      return "refused";
     }
     await this.finishMerged(ticket, { ...pull, state: "merged" });
+    return "merged";
   }
 
   /**
@@ -2457,6 +2455,18 @@ type ScenarioCheck =
 
 function letsMerge(scenario: ScenarioCheck): boolean {
   return scenario.state === "passed" || scenario.state === "not-needed";
+}
+
+/**
+ * Where a run stopped at an open PR: it merged it, waits for the owner, or left
+ * it for one of the signal's reasons. `assess` returns it at every exit, so an
+ * exit that does not say is a type error.
+ */
+type Stop = NotMergedCode | "merged" | "owner";
+
+/** The reason of a scenario that does not let its PR merge. */
+function scenarioCode(scenario: ScenarioCheck): NotMergedCode {
+  return scenario.state === "missing" ? "scenario" : "unread";
 }
 
 /** Why an approved PR is not ready, the first that applies: what someone must put right comes before what GitHub still has to say. */

@@ -86,6 +86,11 @@ export interface Readiness {
   readonly unmet: readonly UnmetReason[];
 }
 
+/** Whether the PR's reviews let it merge. */
+export function isApproved(pull: LinkedPull): boolean {
+  return reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
+}
+
 /** Whether the PR's checks passed on its head. */
 export function isGreen(pull: LinkedPull): boolean {
   return pull.checks === "success";
@@ -119,7 +124,7 @@ export function hasConflicts(pull: LinkedPull): boolean {
  * caller's own reasons, which come last.
  */
 export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): Readiness {
-  const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
+  const approved = isApproved(pull);
   const green = isGreen(pull);
   return {
     approved,
