@@ -1,8 +1,9 @@
 /**
- * The sign-ins to AI runtimes that the localhost page started (SPEC "API",
- * Sign-in terminal): one object for the life of the server. The signed route
- * keeps a run here, and the WebSocket takes it. What runs is the plan
- * `signInPlan` built for the route: nothing a later request says changes it.
+ * The sign-ins that the localhost page started, to an AI runtime or to the
+ * code host (SPEC "API", Sign-in terminal): one object for the life of the
+ * server. A signed route keeps a run here, and the WebSocket takes it. What
+ * runs is the plan `signInPlan` or `githubSignInPlan` built for the route:
+ * nothing a later request says changes it.
  */
 import { randomBytes } from "node:crypto";
 import type { KlyroConfig } from "../config.js";
@@ -19,6 +20,15 @@ export interface RuntimeSignInRequest {
   readonly sessions: boolean;
 }
 
+/** What a sign-in is to. The kind keeps a runtime with the id `github` apart from GitHub. */
+export interface SignInTarget {
+  readonly kind: "runtime" | "code-host";
+  readonly id: string;
+}
+
+/** GitHub, the only code host Klyro has. */
+export const GITHUB_TARGET: SignInTarget = { kind: "code-host", id: "github" };
+
 /** Shows a taken run on its page. */
 export type OpenSignIn = (size: TerminalSize, page: SignInPage) => SignInScreen;
 
@@ -31,7 +41,7 @@ export interface RuntimeSignInsDeps {
 
 /** A sign-in that waits for its terminal or runs. */
 interface HeldSignIn {
-  readonly runtime: string;
+  readonly target: SignInTarget;
   readonly folder: string | null;
 }
 
@@ -64,13 +74,14 @@ export class RuntimeSignIns {
     this.clearing ??= this.deps.tmux.clear().then(this.setReady);
   }
 
-  /** Throws when a sign-in of this runtime is open, its own and its sessions' counted together. */
-  refuseOpen(runtime: string): void {
+  /** Throws when a sign-in to this target is open, a runtime's own and its sessions' counted together. */
+  refuseOpen({ kind, id }: SignInTarget): void {
     if (this.closed) throw new Refusal("Klyro's web server is stopping");
-    if ([...this.held].some((held) => held.runtime === runtime)) throw new Refusal(`a sign-in of ${runtime} is already open`);
+    if (![...this.held].some(({ target }) => target.kind === kind && target.id === id)) return;
+    throw new Refusal(kind === "runtime" ? `a sign-in of ${id} is already open` : "a sign-in to GitHub is already open");
   }
 
-  /** What would run, from the saved config. Throws a `Refusal` when it could not work or its folder is in use. */
+  /** What would run for a runtime, from the saved config. Throws a `Refusal` when it could not work or its folder is in use. */
   async plan({ runtime, sessions }: RuntimeSignInRequest): Promise<SignInPlan> {
     const plan = await signInPlan(this.deps.signIn, await this.deps.config(), runtime, sessions ? "sessions" : "own");
     // tmux hands a program with no argument to a shell.
@@ -80,11 +91,11 @@ export class RuntimeSignIns {
   }
 
   /** Keeps the plan until a terminal takes it. It checks and keeps in one synchronous step, so of two at once only one is kept. */
-  keep(runtime: string, plan: SignInPlan): string {
-    this.refuseOpen(runtime);
+  keep(target: SignInTarget, plan: SignInPlan): string {
+    this.refuseOpen(target);
     this.refuseFolder(plan.folder);
     const run = randomBytes(32).toString("hex");
-    const held: HeldSignIn = { runtime, folder: plan.folder };
+    const held: HeldSignIn = { target, folder: plan.folder };
     this.held.add(held);
     this.waiting.set(run, { held, plan, cancel: this.deps.tmux.after(SIGN_IN_WAIT_MS, () => this.drop(run)) });
     return run;
@@ -98,7 +109,7 @@ export class RuntimeSignIns {
     this.waiting.delete(run);
     const { held, plan } = waiting;
     return (size, page) => {
-      const screen = this.deps.tmux.open({ id: held.runtime, session: `sign-in-${run.slice(0, 16)}`, plan, size }, page);
+      const screen = this.deps.tmux.open({ id: loggedId(held.target), session: `sign-in-${run.slice(0, 16)}`, plan, size }, page);
       this.screens.add(screen);
       void screen.done.then(() => {
         this.screens.delete(screen);
@@ -136,3 +147,6 @@ export class RuntimeSignIns {
     if (folder !== null && [...this.held].some((held) => held.folder === folder)) throw new Refusal("a sign-in to the same folder is already open");
   }
 }
+
+/** What the log calls a sign-in. */
+const loggedId = ({ kind, id }: SignInTarget): string => (kind === "runtime" ? id : `${id} (code host)`);

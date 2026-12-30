@@ -3646,6 +3646,46 @@
         }
       }
     },
+    "/admin/code-host-sign-in": {
+      "post": {
+        "operationId": "postCodeHostSignIn",
+        "summary": "Start one sign-in to GitHub, as the command `GET /admin/code-host` names does, which runs once its terminal opens (`GET /admin/runtime-sign-in/{run}/terminal`); needs a passkey registered first and its signature; 409 while one is open or when no command would repair the sign-in",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeHostSignInRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSignInResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/runtime-sign-in/{run}/terminal": {
       "get": {
         "operationId": "getRuntimeSignInTerminal",
@@ -3686,7 +3726,7 @@
         ],
         "responses": {
           "101": {
-            "description": "Switching Protocols. A WebSocket (RFC 6455), served on the localhost page only. The browser sends `Origin`, which must be the page's own. The first message is text, a TerminalSize, within 10 seconds; while `identity.signIn` is on, it must hold the `token` of a sign-in session of that page. It starts the sign-in; a run is taken once. Later text messages resize. Binary messages are keys typed into the sign-in (at most 1 MiB each); those sent before its first screen are dropped. The server sends the screen, then everything the program writes, as binary messages. When the program ends it sends one text message `{\"ended\": <exit code, or null>}` and closes with 1000, which does not say whether the owner is signed in: GET /admin/runtimes?refresh=1 does. On a refusal or a failure it sends one text message `{\"error\": \"…\"}` and closes: 4404 for a run that is unknown, taken or dropped, 1011 when no size came, otherwise 1008, also for such a run while `identity.signIn` is on. Closing the socket ends the sign-in, and so do 10 minutes."
+            "description": "Switching Protocols. A WebSocket (RFC 6455), served on the localhost page only. The browser sends `Origin`, which must be the page's own. The first message is text, a TerminalSize, within 10 seconds; while `identity.signIn` is on, it must hold the `token` of a sign-in session of that page. It starts the sign-in; a run is taken once. Later text messages resize. Binary messages are keys typed into the sign-in (at most 1 MiB each); those sent before its first screen are dropped. The server sends the screen, then everything the program writes, as binary messages. When the program ends it sends one text message `{\"ended\": <exit code, or null>}` and closes with 1000, which does not say whether the owner is signed in: GET /admin/runtimes?refresh=1 does, and for GitHub GET /admin/code-host. On a refusal or a failure it sends one text message `{\"error\": \"…\"}` and closes: 4404 for a run that is unknown, taken or dropped, 1011 when no size came, otherwise 1008, also for such a run while `identity.signIn` is on. Closing the socket ends the sign-in, and so do 10 minutes."
           },
           "default": {
             "description": "An error",
@@ -4461,6 +4501,25 @@
               "id",
               "runtime",
               "sessions"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "code-host-sign-in"
+              },
+              "provider": {
+                "type": "string",
+                "const": "github",
+                "description": "The code host to sign in to"
+              }
+            },
+            "required": [
+              "id",
+              "provider"
             ],
             "additionalProperties": false
           }
@@ -5365,6 +5424,27 @@
           "command",
           "sentence",
           "installHint"
+        ],
+        "additionalProperties": false
+      },
+      "CodeHostSignInRequest": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "github",
+            "description": "The code host to sign in to"
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "provider"
         ],
         "additionalProperties": false
       },

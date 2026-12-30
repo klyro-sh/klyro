@@ -6,8 +6,9 @@ import { createAdminService } from "../src/commands/admin.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
 import type { RunOptions, RunResult } from "../src/exec.js";
 import { obtainCredentials } from "../src/github/codehost.js";
-import { githubSignIn } from "../src/github/sign-in.js";
+import { githubSignIn, githubSignInPlan } from "../src/github/sign-in.js";
 import type { Env } from "../src/paths.js";
+import { Refusal } from "../src/refusal.js";
 import { codeHostViewSchema } from "../src/web/schemas-admin.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
@@ -100,20 +101,34 @@ const GH_UNCLEAR = row({ uses: "gh-cli", state: "cannot-say", sessions: "yes", s
 const SIGNED_OUT = row({ state: "signed-out", sessions: "no", command: LOGIN, sentence: "gh is signed out, so neither Klyro nor its sessions can use GitHub." });
 const NO_ANSWER = row({ state: "cannot-say", sessions: "unknown", sentence: "gh did not answer in time. Check again." });
 
+/** What the page may start for an answer: the whole plan, or the text of the refusal. */
+function planOf(answer: CodeHostSignIn): unknown {
+  try {
+    return githubSignInPlan(answer);
+  } catch (error) {
+    expect(error).toBeInstanceOf(Refusal);
+    return (error as Error).message;
+  }
+}
+const signsIn = (sentence: string) => ({ program: "gh", args: ["auth", "login"], env: {}, folder: null, sentence });
+const FOR_BOTH = signsIn("This signs gh in to GitHub, for Klyro's sessions and for Klyro itself.");
+const refusal = (sentence: string, hint = "") => `there is no sign-in to run: ${sentence}${hint}`;
+
 describe("without a token variable", () => {
-  const ROWS: ReadonlyArray<readonly [string, Gh, GitHub, CodeHostSignIn, number]> = [
-    ["gh signed in, GitHub takes it", "signed in", takes, row({ uses: "gh-cli", state: "ok", account: "octo-owner", sessions: "yes", sentence: "Klyro and its sessions use the sign-in of gh." }), 1],
-    ["gh signed in, 401", "signed in", failed(401), row({ uses: "gh-cli", state: "refused", sessions: "no", command: LOGIN, sentence: "GitHub refuses the sign-in of gh. Sign in again." }), 1],
-    ...UNCLEAR.map(([name, github]) => [`gh signed in, ${name}`, "signed in", github, GH_UNCLEAR, 1] as const),
-    ["gh signed out", "signed out", takes, SIGNED_OUT, 0],
-    ["gh not installed", "not installed", takes, row({ state: "missing", sessions: "no", installHint: HINT, sentence: "gh is not installed, so neither Klyro nor its sessions can use GitHub." }), 0],
-    ["no answer of gh in time", "no answer", takes, NO_ANSWER, 0],
-    ["a run that throws", "throws", takes, NO_ANSWER, 0],
+  const ROWS: ReadonlyArray<readonly [string, Gh, GitHub, CodeHostSignIn, number, unknown]> = [
+    ["gh signed in, GitHub takes it", "signed in", takes, row({ uses: "gh-cli", state: "ok", account: "octo-owner", sessions: "yes", sentence: "Klyro and its sessions use the sign-in of gh." }), 1, refusal("Klyro and its sessions use the sign-in of gh.")],
+    ["gh signed in, 401", "signed in", failed(401), row({ uses: "gh-cli", state: "refused", sessions: "no", command: LOGIN, sentence: "GitHub refuses the sign-in of gh. Sign in again." }), 1, FOR_BOTH],
+    ...UNCLEAR.map(([name, github]) => [`gh signed in, ${name}`, "signed in", github, GH_UNCLEAR, 1, refusal("gh is signed in, but GitHub gave no clear answer. Check again.")] as const),
+    ["gh signed out", "signed out", takes, SIGNED_OUT, 0, FOR_BOTH],
+    ["gh not installed", "not installed", takes, row({ state: "missing", sessions: "no", installHint: HINT, sentence: "gh is not installed, so neither Klyro nor its sessions can use GitHub." }), 0, refusal("gh is not installed, so neither Klyro nor its sessions can use GitHub.", ` To get it: ${HINT}`)],
+    ["no answer of gh in time", "no answer", takes, NO_ANSWER, 0, refusal("gh did not answer in time. Check again.")],
+    ["a run that throws", "throws", takes, NO_ANSWER, 0, refusal("gh did not answer in time. Check again.")],
   ];
 
-  it.each(ROWS)("%s", async (_name, gh, github, expected, asked) => {
+  it.each(ROWS)("%s", async (_name, gh, github, expected, asked, plan) => {
     const { answer, requests, timers } = await judge({ PATH: "/bin" }, [gh], github);
     expect(await answer).toEqual(expected);
+    expect(planOf(await answer)).toEqual(plan);
     expect(requests).toHaveLength(asked);
     expect(timers.map((t) => [t.ms, t.cancelled])).toEqual(asked === 0 ? [] : [[10_000, true]]);
     for (const { authorization } of requests) expect(authorization).toContain(IN_STDOUT);
@@ -161,6 +176,8 @@ describe("with a token variable", () => {
   it.each(cases)("$set set, gh $gh, GitHub: $said", async ({ env, name, gh, sessions, second, github, taken, first }) => {
     const { answer, starts, requests } = await judge({ PATH: "/bin", GITHUB_ENTERPRISE_TOKEN: IN_VARIABLE, GH_ENTERPRISE_TOKEN: IN_VARIABLE, ...env }, [gh], github);
     expect(await answer).toEqual({ provider: "github", uses: name, ...taken, ...sessions, sentence: `${first(name)} ${second(name)}` });
+    const refused = refusal(`${first(name)} ${second(name)}`, gh === "not installed" ? ` To get it: ${HINT}` : "");
+    expect(planOf(await answer)).toEqual(gh === "signed out" ? signsIn(`This signs gh in to GitHub for Klyro's sessions. Klyro itself keeps using ${name}.`) : refused);
     // gh sees none of the four variables, and GitHub gets the variable's token, once.
     expect(starts).toEqual([{ line: "gh auth token", env: { PATH: "/bin" } }]);
     expect(requests.map((r) => r.authorization)).toEqual([expect.stringContaining(IN_VARIABLE)]);

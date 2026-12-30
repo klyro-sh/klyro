@@ -69,7 +69,7 @@ export interface SessionTerminalsDeps {
   readonly authorize: (token: string, host: string) => Promise<boolean>;
   /** What is open on both pages; a terminal here lives only as long as its session. */
   readonly openSessions: Pick<OpenSessions, "open">;
-  /** The sign-ins to AI runtimes the localhost page started; absent, their terminal answers 404. */
+  /** The sign-ins to AI runtimes and the code host the localhost page started; absent, their terminal answers 404. */
   readonly signIns?: Pick<RuntimeSignIns, "ready" | "take">;
   /** Starts the tmux control client; tests pass a fake. */
   readonly spawn?: ControlSpawn;
@@ -86,7 +86,8 @@ export interface SessionTerminalsDeps {
  * WebSocket that streams a session's pane to the localhost page and types
  * the page's keys into it, through tmux control mode (no pseudo-terminal).
  * On the localhost listener alone, a second WebSocket does the same for an AI
- * runtime's own sign-in that the page started (runtime-sign-ins.ts).
+ * runtime's or the code host's own sign-in that the page started
+ * (runtime-sign-ins.ts).
  */
 export class SessionTerminals {
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_INPUT_BYTES, perMessageDeflate: false });

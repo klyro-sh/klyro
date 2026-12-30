@@ -112,6 +112,7 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  codeHostSignInBody,
   runtimeSignInBody,
   runtimeSignInResultSchema,
   runtimesViewSchema,
@@ -380,13 +381,22 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: linearConnectionResultSchema,
     remote: "local-always",
   },
-  // A runtime's own sign-in (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
+  // A runtime's own sign-in, or the code host's (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
   {
     id: "postRuntimeSignIn",
     method: "POST",
     path: "/admin/runtime-sign-in",
     summary: "Start one sign-in to a configured AI runtime (`klyro runtime sign-in`), which runs once its terminal opens; needs a passkey registered first and its signature; 409 while one of that runtime or to the same folder is open",
     body: runtimeSignInBody,
+    response: runtimeSignInResultSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postCodeHostSignIn",
+    method: "POST",
+    path: "/admin/code-host-sign-in",
+    summary: "Start one sign-in to GitHub, as the command `GET /admin/code-host` names does, which runs once its terminal opens (`GET /admin/runtime-sign-in/{run}/terminal`); needs a passkey registered first and its signature; 409 while one is open or when no command would repair the sign-in",
+    body: codeHostSignInBody,
     response: runtimeSignInResultSchema,
     remote: "local-always",
   },

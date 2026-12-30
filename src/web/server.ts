@@ -16,6 +16,7 @@ import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
+import { githubSignInPlan } from "../github/sign-in.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { safeText, withoutPaths } from "../text.js";
 import { RegistryError } from "../tracks/registry.js";
@@ -33,7 +34,7 @@ import { movedPage } from "./pages.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, type releaseNotNowBody, roleSetBody, settingsBody } from "./schemas.js";
 import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
-import type { RuntimeSignIns } from "./runtime-sign-ins.js";
+import { GITHUB_TARGET, type RuntimeSignIns } from "./runtime-sign-ins.js";
 import { TERMINAL_PAGES } from "./shared-terminal-pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
@@ -74,6 +75,7 @@ import type { AdminService, RulingSigner } from "./admin.js";
 import type {
   adminActionBody,
   adminChallengeBody,
+  codeHostSignInBody,
   configSetBody,
   devicesBody,
   healthActionBody,
@@ -132,7 +134,7 @@ export interface InboxServerDeps {
   readonly feed?: LiveFeed;
   /** The web terminal: sessions' screens and their WebSocket; absent, its routes answer 404. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "upgrade" | "close">;
-  /** The sign-ins to AI runtimes, the same object the terminal has; absent, their routes answer 404. */
+  /** The sign-ins to AI runtimes and the code host, the same object the terminal has; absent, their routes answer 404. */
   readonly signIns?: RuntimeSignIns;
   /** The owner's actions (tracks, sessions, tickets, jobs); absent, their routes answer 404. */
   readonly actions?: PortalActions;
@@ -1241,12 +1243,28 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       // Every refusal but the signature's own comes before it, so none uses up a challenge; and no program starts for a request with no assertion.
       await needPasskey(what);
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
-      signIns.refuseOpen(request.runtime);
+      const target = { kind: "runtime", id: request.runtime } as const;
+      signIns.refuseOpen(target);
       const plan = await signIns.plan(request);
       const action = { id: "runtime-sign-in", ...request } as const;
       // As for the Linear key: false means that the passkey went after the first look.
       if (!(await signedAdmin({ kind: "admin", action }, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
-      return { run: signIns.keep(request.runtime, plan), command: adminCommand(action), sentence: plan.sentence };
+      return { run: signIns.keep(target, plan), command: adminCommand(action), sentence: plan.sentence };
+    },
+    postCodeHostSignIn: async ({ body }) => {
+      const { signIns } = deps;
+      if (signIns === undefined) throw new HttpError(404, "not found");
+      await signIns.ready;
+      const { assertion, provider } = body as z.infer<typeof codeHostSignInBody>;
+      const what = "signing in to GitHub";
+      // In the order of postRuntimeSignIn, for its reasons; here GitHub too is asked nothing without an assertion.
+      await needPasskey(what);
+      if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
+      signIns.refuseOpen(GITHUB_TARGET);
+      const { signIn } = await admin.codeHost();
+      const plan = githubSignInPlan(signIn);
+      await signedStrictly({ kind: "admin", action: { id: "code-host-sign-in", provider } }, assertion, what);
+      return { run: signIns.keep(GITHUB_TARGET, plan), command: signIn.command, sentence: plan.sentence };
     },
     getRuntimeSignInTerminal: async () => {
       if (deps.signIns === undefined) throw new HttpError(404, "not found");
