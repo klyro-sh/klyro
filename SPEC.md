@@ -1800,7 +1800,7 @@ Then the pull request is read fresh, never from the clerk's cached read, and ref
 The clerk does nothing with the two results yet.
 
 - **Scan (code only).**
-  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` finding for each file it read only in part (see **Record** below).
+  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), cve-lite over the JavaScript and Python ones among them (see **CVE Lite** below), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` finding for each file it read only in part (see **Record** below).
   Klyro's own code then looks for the values of the secret store (see **Stored secrets** below).
   Each scanner runs through the Runner with a timeout.
   The scan accepts only a worktree of Klyro's own clone (see **Git** below).
@@ -1849,12 +1849,43 @@ The clerk does nothing with the two results yet.
     It does not look at issues, comments, releases, the wiki, logs of Actions, names of branches and tags, submodules or files in Git LFS, and its last line says so.
     A commit that no ref of GitHub reaches any more is not found either.
     A long history takes long, about a minute for some thousand commits, since each needs a few calls of git one after another; there is no limit on the whole, a terminal shows the count, and Ctrl-C ends it with nothing to clean up.
+- **CVE Lite.**
+  `cve-lite` (OWASP's CVE Lite CLI, `cve-lite-cli`) adds npm's own advisories, CVEs that OSV does not list yet, and a fix command where it changes the found package itself.
+  It is optional: `qualityGate.requiredScanners` does not hold it by default.
+  It scans each changed `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `Pipfile.lock` and `requirements.txt`, one after another, at most 20 of them and 10 minutes for all together.
+  Klyro takes version 1.51.0 or newer.
+  An incomplete scan is an error, never a pass: a gap the tool reports, no package read, or output that does not parse, whose error names the version.
+  Requirements files are copied without the comments they start with: these can hold the command that made the file, and the tool would read every file that command names, outside the sandbox and wherever it is, to plan a fix.
+  So a finding in a `requirements.txt` has no fix command.
+  A JavaScript lockfile whose workspaces can name a folder outside its own is an error, since the tool would read the manifests there.
+  Of `pnpm-workspace.yaml` the tool gets only the plain entries of `packages`, written anew.
+  One lockfile that fails makes the whole tool an error.
+  All severities are recorded, and a package known to be malicious (a `MAL-` id) is critical whatever its label.
+  - *One vulnerability, one finding.*
+    Where osv-scanner reports the same lockfile, package and version with an id or alias in common, only osv-scanner's finding stays, with its rule, the higher severity of the two, and the fix command, where there is one, in its message.
+    The detail of `cve-lite` says how many were left out.
+    Klyro prints a fix command only when it is made of the npm, pnpm, yarn or bun commands that add or update dependencies, in the forms the tool writes, with names and versions from the registry: nothing a shell can read as something else, no command that runs a package, no address, git source or file as a package, and no npm alias, which reads as one package and installs another.
+    It shows one only when it changes the finding's own package, by its registry name, and no other: the tool can also name a parent that brings the package in, and whoever wrote the lockfile chose that name.
+    It shows none without a version, such as `npm update a`: that takes what the lockfile calls `a`, which can be an alias of another package.
+    So a finding in a package that only another one brings in mostly has no fix command.
+    It leaves out one of more than 200 characters, because a cut one can name another package.
+    A finding of which the tool could load only the id gets none, since nothing says that the package's fix command covers it.
+    It never runs a fix command, and never starts the tool with an option that changes files or opens a pull request.
+  - *What it sends out.*
+    The names and versions of every package in the lockfile, private ones included, go to OSV (`api.osv.dev`), and for npm also to `registry.npmjs.org`.
+    For requirements files, names go to PyPI (`pypi.org`).
+    CVE ids go to FIRST (`api.first.org`).
+    The feed of early CVEs is downloaded from `raw.githubusercontent.com`.
+    The owner decides this by installing the tool.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
   `SEMGREP_APP_TOKEN` stays: it is the owner's sign-in, which `qualityGate.semgrepConfig` may need.
   It is removed too when `SEMGREP_URL` or `SEMGREP_APP_URL` names another server, since semgrep would then send it to semgrep.dev; rules from such a server are not supported.
-  `PATH` and the rest of the caller's environment are accepted: they decide which programs run, as for every other Klyro command.
+  cve-lite also reads settings from the folder it scans, from the user's home and from the package managers' variables.
+  So it gets an empty home and a new cache folder, and of the caller's environment only `PATH`, `TMPDIR`, `VOLTA_HOME`, the language and time zone, and the variables for proxies and certificates: no setting of a package manager and no token, though a proxy's address can hold its own sign-in.
+  A pull request that adds or changes a scanner's config or ignore file, `.cve-lite/config.json` and `.cve-lite/baseline*.json` in any folder included, gets a high `scanner-config` finding.
+  For the other scanners, `PATH` and the rest of the caller's environment are accepted: they decide which programs run, as for every other Klyro command.
 - **Checked copy.**
   A worker's sandbox can write its clone's objects, shallow list and commit-graph, and its worktree's index and files.
   With them it can make git show other content, or leave commits out, under the same sha, hide an edited file from `git status` (skip-worktree, assume-unchanged), or add a scanner config or ignore file the scan's diff never shows.
@@ -1863,6 +1894,8 @@ The clerk does nothing with the two results yet.
   `klyro secret search` uses the same copy, and fetches the tags into `refs/klyro-history/tags/*` and the head of every pull request into `refs/klyro-history/pull/*` too, in one fetch of at most 30 minutes; they stay there.
   So the base of a scan is looked up only as `refs/remotes/origin/<branch>`: no such ref, and no commit id, can be named with `--base`.
   The scan takes the diff and gitleaks' history from the copy, and runs semgrep and osv-scanner in a new owner-only folder holding the commit's files, written by `git checkout-index` from a private index with no attributes applied (the commit's `.gitattributes` files are left out of that index, so on any git version they neither drop a file nor change one), removed after the scan.
+  cve-lite never starts in those files: for each lockfile it gets another owner-only folder beside them, with a copy of the lockfile and of the manifests it needs (`package.json` files and `pnpm-workspace.yaml`, or `pyproject.toml`, `Pipfile` and, for `requirements.txt`, the `*.txt` and `*.in` files), regular files only and never links.
+  So no `.npmrc`, `.yarnrc`, `.yarnrc.yml` or `.cve-lite` folder of the pull request reaches it.
   The report reads its history from the copy too; a reviewed head that a rebase left behind and GitHub no longer has makes it ask for that review again.
   The copy's first fetch costs one clone; later ones fetch what is new.
   A copy stays, one per scanned repo, about the size of Klyro's clone of it (which the disk check does not count either); deleting `<state>/checked` is safe, since the next scan or report fetches again.

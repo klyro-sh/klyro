@@ -823,6 +823,9 @@ describe("runDoctor", () => {
     // Installing a program is the owner's to do: shown as commands to copy, with why.
     expect(result?.fixes?.map((f) => (f.kind === "command" ? f.command : f.kind))).toEqual(["brew install gitleaks", "pipx install semgrep"]);
     expect(result?.fixes?.[1]).toMatchObject({ kind: "command", why: expect.stringContaining("(or `brew install semgrep`)") });
+    const noCveLite = fakeRunner((program, args) => (program === "cve-lite" ? undefined : allToolsWork(program, args))).run;
+    const optional = (await runDoctor(await deps({ run: noCveLite }))).find((r) => r.name === "scanners");
+    expect(optional).toMatchObject({ status: "warn", detail: "not installed: cve-lite (optional)", fixes: [{ command: "brew install cve-lite-cli", why: expect.stringContaining("(or `npm install -g cve-lite-cli`)") }] });
   });
 
   it("warns when the API points are nearly used up", async () => {

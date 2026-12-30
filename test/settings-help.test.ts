@@ -296,6 +296,12 @@ describe("settings help catalogue", () => {
     for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);
   });
 
+  it("says what cve-lite sends out, and what it blocks as a required scanner", () => {
+    const { what } = entry("qualityGate.requiredScanners");
+    expect(what).toContain("cve-lite sends the names and versions of all packages in a changed lockfile, private ones included, to OSV and npm.");
+    expect(what).toContain("As a required scanner it blocks a pull request whose requirements.txt has no exact versions, because it cannot check them.");
+  });
+
   it("names everything the watchdog does, not only its messages", () => {
     for (const key of ["watchdog.autoFix", "watchdog.capPerHour", "watchdog.stopAfter"]) {
       expect(entry(key).what, key).toMatch(/message/);

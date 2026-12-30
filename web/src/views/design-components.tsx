@@ -98,6 +98,7 @@ const SCANNERS = [
   { value: "gitleaks", label: "gitleaks" },
   { value: "osv-scanner", label: "osv-scanner" },
   { value: "semgrep", label: "semgrep" },
+  { value: "cve-lite", label: "cve-lite" },
 ];
 const noSpaces = (item: string) => (item.includes(" ") ? "Must be a host, with no spaces." : undefined);
 
