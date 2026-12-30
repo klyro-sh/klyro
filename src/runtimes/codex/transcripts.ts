@@ -31,7 +31,7 @@ const READ_CHUNK_BYTES = 64 * 1024;
 /** The longest working folder kept: no system opens a longer path. */
 const MAX_CWD = 4096;
 
-const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+export const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 /** What a counted file's first line says. */
 interface Meta {
@@ -54,7 +54,7 @@ const FIRST_LINES_LIMIT = 10_000;
 
 type Json = Readonly<Record<string, unknown>>;
 
-function parseObject(text: string): Json | undefined {
+export function parseObject(text: string): Json | undefined {
   try {
     const value: unknown = JSON.parse(text);
     return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : undefined;
@@ -63,7 +63,7 @@ function parseObject(text: string): Json | undefined {
   }
 }
 
-const payloadOf = (line: Json): Json =>
+export const payloadOf = (line: Json): Json =>
   typeof line.payload === "object" && line.payload !== null ? (line.payload as Json) : {};
 
 /** The thread id in a session file's name. */
@@ -127,7 +127,7 @@ interface Candidate {
 }
 
 /** Every candidate under `sessions`. No folder or file that is a link is one. */
-async function candidatesIn(sessions: string, onError: (error: unknown) => void): Promise<Candidate[]> {
+export async function candidatesIn(sessions: string, onError: (error: unknown) => void): Promise<Candidate[]> {
   const listed = (folder: string) =>
     readdir(folder, { withFileTypes: true }).catch((error: unknown): Dirent[] => {
       onError(error);
@@ -160,7 +160,7 @@ interface Counted extends Candidate {
 }
 
 /** The candidates whose first line fits their name. `onError` hears of each file that could not be read, but not of one that is gone. */
-async function countedOf(candidates: readonly Candidate[], fs: TranscriptFileSystem, onError: (error: unknown) => void): Promise<Counted[]> {
+export async function countedOf(candidates: readonly Candidate[], fs: TranscriptFileSystem, onError: (error: unknown) => void): Promise<Counted[]> {
   const counted: Counted[] = [];
   for (const candidate of candidates) {
     try {

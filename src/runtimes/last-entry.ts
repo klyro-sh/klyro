@@ -83,8 +83,8 @@ export function lastEntryReader<Line extends { readonly timestamp?: unknown }>(
   };
 }
 
-/** The time `workAt` gives for the last line that has one, reading back from `size` in chunks, at most TRANSCRIPT_SCAN_BYTES in all. */
-async function scanBack(handle: TranscriptFileHandle, size: number, workAt: (text: string) => number | undefined): Promise<number | undefined> {
+/** What `take` gives for the last line it takes, reading back from `size` in chunks, at most TRANSCRIPT_SCAN_BYTES in all. */
+export async function scanBack<T>(handle: TranscriptFileHandle, size: number, take: (text: string) => T | undefined): Promise<T | undefined> {
   let end = size;
   let scanned = 0;
   // The start of a line whose beginning lies in a chunk not read yet.
@@ -113,8 +113,8 @@ async function scanBack(handle: TranscriptFileHandle, size: number, workAt: (tex
     for (let i = lines.length - 1; i >= 0; i--) {
       const text = lines[i] ?? "";
       if (text.trim() === "") continue;
-      const at = workAt(text);
-      if (at !== undefined) return at;
+      const taken = take(text);
+      if (taken !== undefined) return taken;
     }
   }
   return undefined;

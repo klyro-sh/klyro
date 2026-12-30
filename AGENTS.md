@@ -410,10 +410,11 @@ flowchart LR
     - `session-settings.ts`: the sessions' permission profile, with `session-profile.ts`.
     - `session-sign-in.ts`: the check of the sessions' sign-in.
     - `transcripts.ts`: a reader of Codex's session files.
+    - `weekly-usage.ts`: the weekly usage, from the `token_count` events in those files.
   - `credentials.ts`: credential files per kind.
   - `hook-adapters.ts`: the hook adapter per kind, which the hook commands use without loading the config.
   - `index.ts`: the registry and which runtime a role uses.
-  - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`.
+  - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`; `codex/weekly-usage.ts` reads back with it too.
   - `local-pi/`: sends one-shot prompts through Pi to a local model.
   - `local-server.ts`: reads a local server's model list, for `codex/` and `local-pi/`.
   - `opencode/`: answers the blind pick with the owner's API key; no real OpenCode has run it.
