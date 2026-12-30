@@ -183,6 +183,21 @@ describe("sectionChange", () => {
     expect(await w.change()).toMatchObject(by("owner", "owner"));
   });
 
+  it.each<[string, (body: string) => string, (body: string) => string]>([
+    ["none", (body) => `\`\`\`\n${body}`, (body) => body.replace("```\n", "```\n```\n")],
+    ["unclear", (body) => body.replace(END, ""), (body) => `${body}\n${END}`],
+  ])("does not credit the owner with what somebody else wrote while the section was %s", async (kind, broken, repaired) => {
+    const w = world();
+    await w.owner(broken);
+    expect(await w.change()).toMatchObject({ ...by("owner", "owner"), section: { kind } });
+    await w.mallory(changeText);
+    expect(await w.change()).toMatchObject({ ...by("other", "mallory"), section: { kind } });
+    await w.owner(repaired);
+    expect(await w.change()).toMatchObject({ ...by("other", "mallory"), section: { kind: "found" } });
+    await w.owner(rewrite);
+    expect(await w.change()).toMatchObject(by("owner", "owner"));
+  });
+
   it("holds the owner's recorded change as approved, and the first text put back by somebody else as a change", async () => {
     const w = world();
     await w.owner(changeText);

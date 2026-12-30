@@ -2615,6 +2615,7 @@ A track with no draft behind it works as it does today.
   An owner's edit elsewhere in the body never approves an earlier change to the section by someone else.
   Klyro goes back from the newest edit to the last body whose section it can read and which is another than now, and every edit on that way that changed the section counts: the change is the owner's only when all of them are.
   So an owner who only makes the section readable again, by repairing a marker or closing a code fence, does not approve what somebody else put into it; their next edit of the section's text does.
+  While the section is missing or unreadable Klyro cannot compare its text, so every edit made meanwhile counts as one that changed it, wherever in the body it was.
   An app is never the owner, whatever its login.
   When Klyro cannot tell which edit changed the section, the editor counts as unknown.
   On GitHub that is so when the edit has no editor any more, when the text of an edit on that way was deleted or is missing, when the newest edit does not give the body as it is now, and when the way is longer than the newest 50 edits.

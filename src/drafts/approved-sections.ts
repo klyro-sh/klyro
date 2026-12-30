@@ -36,7 +36,8 @@ export function sectionChange(history: BodyHistory, approvedHash: string): Secti
  * Who brought the section to its present state. The way goes back from the
  * newest edit to the first body with another section that Klyro can read, so
  * bodies whose section was none or unclear are passed over: who only repairs a
- * marker is not credited with the text somebody else put between them.
+ * marker is not credited with the text somebody else put between them. An edit
+ * between two such bodies counts as a change: its text cannot be compared.
  */
 function editorOf({ body, viewer, edits }: BodyHistory, now: ApprovedSection): SectionEditor {
   if (edits[0]?.body !== body) return { by: "unknown" };
@@ -45,7 +46,7 @@ function editorOf({ body, viewer, edits }: BodyHistory, now: ApprovedSection): S
   for (const edit of edits) {
     if (edit.body === undefined) return { by: "unknown" };
     const section = approvedSection(edit.body);
-    if (later !== undefined && !sameSection(section, later.section)) changes.push(later.edit);
+    if (later !== undefined && !(section.kind === "found" && sameSection(section, later.section))) changes.push(later.edit);
     if (section.kind === "found" && !sameSection(section, now)) return credit(changes, viewer);
     later = { edit, section };
   }
