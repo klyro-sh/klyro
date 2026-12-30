@@ -29,9 +29,9 @@ export async function signedEnvironments(paths: KlyroPaths) {
       const content = { ...command, environment, at: AT };
       await store.putCommand(content, signed(environmentCommandChallenge(NONCE, content)), await store.version());
     },
-    /** Binds the track of `part()` in egress-serve-fakes.ts. */
-    bind: async (environment: string): Promise<void> => {
-      const content: EnvironmentBindingContent = { kind: "track", target: "acme/app#1", environment, at: AT };
+    /** Binds the track of `part()` in egress-serve-fakes.ts, unless told another. */
+    bind: async (environment: string, to: Pick<EnvironmentBindingContent, "kind" | "target"> = { kind: "track", target: "acme/app#1" }): Promise<void> => {
+      const content: EnvironmentBindingContent = { ...to, environment, at: AT };
       await store.bind(content, signed(environmentBindingChallenge(NONCE, content)), await store.version());
     },
     /** Changes the file by hand. */

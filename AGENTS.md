@@ -290,6 +290,7 @@ flowchart LR
   - `closed-tickets.ts`: how the clerk follows a closed ticket whose tracker does not show its last status.
   - `finding-answers.ts`: which answer about a held review finding counts and whether a "fix" still stands.
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
+  - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
   - `main-failure.ts`: how the clerk gives a failure of CI on `main` to a triage session, which `src/triage-start.ts` starts for it as for pull requests, or to the owner when it cannot (`main-failures.json`).
   - `merge-hold.ts`: the clerk's own hold for a merge answer: when it ends, and the "Hold it" that keeps it.
@@ -448,6 +449,7 @@ flowchart LR
 - `src/terminal-activity.ts`: The activity log's lines of the owner's terminal commands: the lists of commands that leave a line and that leave none, what each line names, the terminal check, and the one place that writes them, which only `buildProgram` in `src/cli.ts` calls.
   A new command goes in one of the two lists, except under `worker` and `hook`; `test/terminal-activity.test.ts` checks it.
 - `src/tickets/`: Ticket refs, statuses, briefs and their review hash.
+  - `brief-secrets.ts`: whether a worker would get the secrets its brief's `secrets:` line names, for `src/tracks/service.ts`; its texts name no other secret.
 - `src/token-cost.ts`: Token cost per role and helper.
   It and the triage cost read transcripts through the role's runtime's `TranscriptSource`; Claude Code's is `src/runtimes/claude-code/transcripts.ts`, with the ratios of its models' tokens in `src/runtimes/claude-code/token-weights.ts`, Codex's `src/runtimes/codex/transcripts.ts`.
 - `src/tracker/`: The `Tracker` interface every ticket read and write goes through.

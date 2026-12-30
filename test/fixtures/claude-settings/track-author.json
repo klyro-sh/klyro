@@ -141,6 +141,7 @@
       "Edit(~/.gitconfig)",
       "Edit(~/.config/git)",
       "Edit(//klyro-test/state/overlaps.json)",
+      "Edit(//klyro-test/state/holds.json)",
       "Edit(//klyro-test/state/triage-changes.json)",
       "Edit(//klyro-test/state/triage-standing.json)",
       "Edit(//klyro-test/state/triage-trouble.json)",

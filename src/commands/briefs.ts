@@ -23,6 +23,7 @@ import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js"
 import { removeHandoff, SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
+import { secretProblemsText } from "../tickets/brief-secrets.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
 import type { CommandIo } from "./io.js";
@@ -150,10 +151,11 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
 
   brief
     .command("check <ticket>")
-    .description("Check that a ticket's brief is complete, as `klyro brief write` checks it, and say whether it was reviewed; exits 1 when it is not complete")
+    .description("Check that a ticket's brief is complete, as `klyro brief write` checks it, and say whether it was reviewed; exits 1 when it is not complete or its worker would not get a secret it names")
     .action(async (ticket: string) => {
       const ref = parseTicketRef(ticket);
-      const result = await (await createTrackService(deps)).readBrief(ref);
+      const tracks = await createTrackService(deps);
+      const result = await tracks.readBrief(ref);
       if (result.brief === undefined) {
         print(result.text === undefined ? `${formatTicketRef(ref)} has no brief.` : `${formatTicketRef(ref)}: ${result.problem}`);
         return io.fail();
@@ -168,6 +170,10 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         return io.fail();
       }
       print(`${formatTicketRef(ref)}: the brief is complete; ${review}.`);
+      const missing = await tracks.secretProblems(ref, result.brief);
+      if (missing.length === 0) return;
+      print(secretProblemsText(missing));
+      io.fail();
     });
 
   brief
@@ -196,6 +202,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         ...(review !== undefined ? { review } : {}),
       });
       print(`${result.affirmed ? "Affirmed, unchanged:" : result.revised ? "Revised" : "Wrote"} the brief of ${formatTicketRef(ref)}${result.readied ? "; it is ready" : ""}.`);
+      if (result.secretProblems.length > 0) print(secretProblemsText(result.secretProblems));
     });
 
   const hook = program.command("hook").description("Hooks for Klyro sessions; the session's runtime runs these");
