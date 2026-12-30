@@ -130,7 +130,8 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
       // The decisions are on this machine, so GitHub is asked only when none names the issue.
       const standing = asked.some((ticket) => sameTicket(ticket, ref)) ? "held" : await standingOf(deps, tracks, run.viewer, ref);
       if (standing === "closed") continue;
-      open.push({ ref, standing: standing === "free" ? (hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) ? "taken" : "due") : standing });
+      if (standing !== "free") open.push({ ref, standing });
+      else open.push({ ref, standing: hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) ? "taken" : "due" });
     }
     return await new MainFailures(deps, run, record, triageIsLive(views)).settle(open);
   } catch (error) {
@@ -252,12 +253,20 @@ class MainFailures {
     return isDue && this.entry(ref).notices < MAX_FAILURE_NOTICES;
   }
 
-  /** Reads what an issue names, only where that can matter: a session or a pull request has it after a notice, or it can get a notice now. */
-  private async readNames({ ref, standing }: OpenFailure): Promise<Pick<ReadFailure, "names" | "unread">> {
+  /** Whether this run needs the names of an issue (SPEC.md "A failure on `main`", "A new cause"). */
+  private needsNames({ ref, standing }: OpenFailure): boolean {
+    if (this.deps.triageFixes !== "prs" || !this.record.readable || standing === "held") return false;
     const { notices, named } = this.entry(ref);
-    // An entry of an older Klyro is read once also with its notices used up, to note its names.
-    const wanted = standing === "due" ? notices < MAX_FAILURE_NOTICES || named === undefined : standing === "taken" && notices > 0;
-    if (!wanted || this.deps.triageFixes !== "prs" || !this.record.readable) return { names: undefined, unread: false };
+    // In hands: only an issue that had a notice can have a new cause.
+    if (standing === "taken") return notices > 0;
+    // Nobody has it: it can get a notice now, or its entry is of an older Klyro, which is read once to note its names.
+    return notices < MAX_FAILURE_NOTICES || named === undefined;
+  }
+
+  /** Reads what an issue names, only where this run needs it. */
+  private async readNames(issue: OpenFailure): Promise<Pick<ReadFailure, "names" | "unread">> {
+    if (!this.needsNames(issue)) return { names: undefined, unread: false };
+    const { ref } = issue;
     try {
       const { conversation } = await this.deps.tracks.readTrustedConversation(ref);
       // The owner's comments are in there too, and one that quotes a report does not count.
@@ -297,7 +306,7 @@ class MainFailures {
       note(`the triage was not told of the failure on main in ${names}: main-failures.json could not be written; tried again next run`);
       return false;
     }
-    const lines = issues.map(({ ref, standing }) => `${formatTicketRef(ref)}: ${FAILURE_TITLE}${standing === "due" ? "" : ", with a cause the issue did not name before"} (notice ${this.entry(ref).notices} of ${MAX_FAILURE_NOTICES})`).join("\n");
+    const lines = issues.map((issue) => this.lineOf(issue)).join("\n");
     const news = issues.some((issue) => issue.standing === "due") ? "CI failed on main, and nobody works on it" : "CI failed on main again, with a new cause";
     const failed = await this.send(names, news, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), noStart: undefined }));
     if (failed !== undefined) {
@@ -319,6 +328,12 @@ class MainFailures {
     }
     if (session === undefined || !(await record.save())) note(`which session was told of ${names} could not be recorded, so the next run may tell the triage again`);
     return true;
+  }
+
+  /** The notice's line for an issue: its ref, Klyro's own words and the number of the notice. */
+  private lineOf({ ref, standing }: ReadFailure): string {
+    const cause = standing === "due" ? "" : ", with a cause the issue did not name before";
+    return `${formatTicketRef(ref)}: ${FAILURE_TITLE}${cause} (notice ${this.entry(ref).notices} of ${MAX_FAILURE_NOTICES})`;
   }
 
   /** Tells the session that is there, or starts one while the limit allows it. Undefined when that went well; throws when a message or a start fails. */
@@ -399,8 +414,9 @@ class MainFailures {
   private nobodyItem(ref: TicketRef, stood: Escalation | undefined): Escalation | undefined {
     const now = this.deps.clock.now();
     const { dueSince } = this.entry(ref);
+    let since = dueSince === undefined ? now : Date.parse(dueSince);
     // A record that cannot be used does not keep the time; the item does.
-    const since = this.record.problem !== undefined && stood !== undefined ? stood.since : dueSince !== undefined ? Date.parse(dueSince) : now;
+    if (this.record.problem !== undefined && stood !== undefined) since = stood.since;
     const why = this.whyNobody(this.entry(ref), now - since);
     if (why === undefined) return undefined;
     const name = formatTicketRef(ref);
