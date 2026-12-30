@@ -504,6 +504,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "github.checksApp",
   "updates.auto",
   "updates.channel",
+  "releaseReminder.versionPullRequest",
   "providers.",
   "sensitivePaths",
 ] as const;

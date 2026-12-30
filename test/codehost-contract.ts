@@ -37,6 +37,8 @@ import { describe, expect, it } from "vitest";
 import {
   ArtifactDownloadError,
   type CiJobRead,
+  BaseMovedError,
+  BranchExistsError,
   BranchNotFoundError,
   type ChangeCheck,
   type ChangeEdit,
@@ -44,6 +46,7 @@ import {
   ChangeWriteUnconfirmedError,
   type ChecksState,
   type CodeHost,
+  type FilesChange,
   type FindingComment,
   type HeadChecks,
   type LinkedPull,
@@ -308,8 +311,11 @@ export interface CodeHostWorld {
   addThread(change: ChangeRef, thread: SeedThread): void;
   /** The ids of the CI runs that were re-run, once per re-run, oldest first. Required when the host has a re-run. */
   reruns?(): readonly number[];
-  /** The host's next write takes effect, but its answer never arrives. Later calls are normal. */
-  loseNextAnswer(): void;
+  /**
+   * The host's next write takes effect, but its answer never arrives. Later calls are normal.
+   * With `to`, the write is the one that makes the branch, or opens the change, of `openFilesChange`.
+   */
+  loseNextAnswer(to?: "branch" | "change"): void;
   /** The host's next write takes no effect, and the host's side gives `reason`. Later calls are normal. */
   refuseNextWrite(reason: string): void;
   /** Runs a call without waiting in real time for the pauses the host's client makes between tries. */
@@ -583,7 +589,101 @@ function rerunByTicket(method: "rerunFailedJobs" | "rerunFailedJobsOnce"): CodeH
   });
 }
 
+const FILES_BRANCH = "version-1.4.0";
+const FILES_CHANGE: FilesChange = {
+  parent: H,
+  branch: FILES_BRANCH,
+  base: "main",
+  files: [{ path: "package.json", text: '{ "version": "1.4.0" }\n' }, { path: "changes/version-1.4.0.md", text: "Ünïcode — kept.\n" }],
+  message: "chore(release): set version 1.4.0",
+  title: "chore: files",
+  body: "Four.",
+};
+
+/** A case of `openFilesChange` on a fresh scene whose repo has `main` at H; it returns at once when the host lacks the method. */
+function filesCase(name: string, run: (world: CodeHostWorld, open: (change?: Partial<FilesChange>, signal?: AbortSignal) => Promise<ChangeRef>, scene: Scene) => Promise<void>): CodeHostCase {
+  return {
+    name: `openFilesChange${name}`,
+    async run(world) {
+      if (world.host.openFilesChange === undefined) return;
+      const scene = seedScene(world);
+      world.putBranch(scene.ticket, "main");
+      const before = await look(world, scene);
+      await run(world, async (change = {}, signal = new AbortController().signal) => (await world.host.openFilesChange?.("Zed/App", { ...FILES_CHANGE, ...change }, signal)) as ChangeRef, scene);
+      expect(await look(world, scene), "the rest of the repo").toEqual(before);
+    },
+  };
+}
+
+/** The open changes from the new branch. */
+const fromFiles = async (world: CodeHostWorld) => (await world.host.openChanges("Zed/App")).changes.filter((c) => c.headRef === FILES_BRANCH);
+
+/** Fails unless the host has the branch: it opens no other change from it then. */
+async function hasFilesBranch(world: CodeHostWorld, open: () => Promise<ChangeRef>): Promise<void> {
+  const error = await failureOf(world, open);
+  expect(error).toBeInstanceOf(BranchExistsError);
+  expect((error as BranchExistsError).branch).toBe(FILES_BRANCH);
+}
+
+const FILES_CASES: readonly CodeHostCase[] = [
+  filesCase("", async (world, open) => {
+    const ref = await given(open());
+    expect(await fromFiles(world)).toEqual([
+      { ref, draft: false, fork: false, author: world.owner, title: "chore: files", headRef: FILES_BRANCH, baseRef: "main", createdAt: expect.any(String) },
+    ]);
+    const { body, headSha, state } = await world.host.readChange(ref);
+    expect({ body, state }).toEqual({ body: "Four.", state: "open" });
+    expect(headSha).not.toBe(H);
+    expect((await world.host.changeFiles(ref)).map((f) => f.filename).sort()).toEqual(["changes/version-1.4.0.md", "package.json"]);
+  }),
+  filesCase(": the branch is there", async (world, open, { ticket }) => {
+    world.putBranch(ticket, FILES_BRANCH);
+    await hasFilesBranch(world, open);
+    expect(await fromFiles(world)).toEqual([]);
+  }),
+  filesCase(": the base moved", async (world, open, { ticket }) => {
+    const moved = async () => {
+      const error = await failureOf(world, () => open({ parent: B }));
+      expect(error).toBeInstanceOf(BaseMovedError);
+      expect((error as BaseMovedError).branch).toBe("main");
+      expect(await fromFiles(world)).toEqual([]);
+    };
+    await moved();
+    // Nothing was made, so the same call works for the commit the base is at.
+    const ref = await given(open());
+    expect((await fromFiles(world)).map((c) => c.ref)).toEqual([ref]);
+    // The base counts first, also with the branch there.
+    world.putBranch(ticket, "version-1.5.0");
+    expect(await failureOf(world, () => open({ parent: B, branch: "version-1.5.0" }))).toBeInstanceOf(BaseMovedError);
+  }),
+  filesCase(": refused", async (world, open) => {
+    world.refuseNextWrite(REASON);
+    const error = await failureOf(world, open);
+    expect(error).not.toBeInstanceOf(ChangeWriteUnconfirmedError);
+    expect(error.message).toContain(REASON);
+    expect(await fromFiles(world)).toEqual([]);
+    await given(open());
+  }),
+  filesCase(": lost answer to the branch", async (world, open) => {
+    world.loseNextAnswer("branch");
+    expect(await failureOf(world, open)).toBeInstanceOf(ChangeWriteUnconfirmedError);
+    expect(await fromFiles(world)).toEqual([]);
+    await hasFilesBranch(world, open);
+  }),
+  filesCase(": lost answer to the change", async (world, open) => {
+    world.loseNextAnswer("change");
+    expect(await failureOf(world, open)).toBeInstanceOf(ChangeWriteUnconfirmedError);
+    expect(await fromFiles(world)).toHaveLength(1);
+  }),
+  filesCase(": aborted", async (world, open) => {
+    await failureOf(world, () => open({}, AbortSignal.abort()));
+    expect(await fromFiles(world)).toEqual([]);
+    await given(open());
+  }),
+];
+
 const WRITE_CASES: readonly CodeHostCase[] = [
+  ...FILES_CASES,
   ...PLAIN_WRITES.flatMap((w) => [doneCase(w), refusedCase(w)]),
   ...ONCE_WRITES.flatMap((w) => [doneCase(w), lostCase(w), refusedCase(w)]),
   rerunByTicket("rerunFailedJobs"),
