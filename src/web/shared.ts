@@ -125,6 +125,8 @@ export interface TicketCard {
   readonly activity?: ActivityJson;
   /** For a held ticket: why it is held, when Klyro knows. */
   readonly heldReason?: string;
+  /** For a held ticket without a `heldReason`: what its manager said of the hold, at least one of the two. The time only informs. */
+  readonly hold?: { readonly reason?: string; readonly until?: string };
   /** Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look during a hold. */
   readonly readyPull?: true;
   /** What this ticket links to; the Now view always sets it. */

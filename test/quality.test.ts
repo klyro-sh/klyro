@@ -260,7 +260,7 @@ function fakeWorktree(run: Runner): OpenWorktree {
 
 /** Klyro's copy, whose git is the runner's too, with the commit's files in `/files`. */
 function fakeChecked(run: Runner): () => CheckedRepo {
-  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, historyEnv: {}, withFiles: (_commit, use) => use("/files") });
+  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, fetchHistory: async () => ({ branches: 0, tags: 0, pulls: 0 }), historyEnv: {}, withFiles: (_commit, use) => use("/files") });
 }
 
 /** Ticket o/r#2's worktree and its record in Klyro's clone, as git writes them. */
@@ -291,8 +291,8 @@ function scanRunner(
       if (rest.startsWith("init --quiet --bare") || rest.startsWith("cat-file -e") || rest.startsWith("read-tree") || rest === "ls-files -z" || rest === "checkout-index --all") return {};
       if (rest === "symbolic-ref --short refs/remotes/origin/HEAD") return { stdout: "origin/main\n" };
       if (rest === "rev-parse HEAD") return { stdout: `${HEAD}\n` };
-      if (rest === "rev-parse --verify --quiet --end-of-options origin/main^{commit}") return { stdout: `${MB}\n` };
-      if (rest.startsWith("rev-parse --verify --quiet")) return { code: 1 };
+      if (rest === "show-ref --verify --quiet refs/remotes/origin/main") return {};
+      if (rest.startsWith("show-ref --verify --quiet")) return { code: 1 };
       if (rest === "status --porcelain --untracked-files=no --ignore-submodules=dirty") return { stdout: options.dirty ?? "" };
       if (rest === `merge-base origin/main ${HEAD}`) return { stdout: `${MB}\n` };
       if (rest.startsWith("diff --name-only")) return { stdout: files.map((f) => `${f}\0`).join("") };

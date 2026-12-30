@@ -134,6 +134,7 @@ const WITH_TEXT: Readonly<Record<string, (text: string) => readonly string[]>> =
   "decision withdraw": (t) => ["decision", "withdraw", "d1", "--reason", t],
   "overlaps accept": (t) => ["overlaps", "accept", "o/r#2", "o/r#3", "--reason", t],
   "track name": (t) => ["track", "name", "o/r#1", t],
+  "ticket status": (t) => ["ticket", "status", "o/r#2", "held", "--reason", t],
   "config set": (t) => ["config", "set", "timeZone", t],
   "session start": (t) => ["session", "start", "worker", "o/r#2", "--prompt", t],
   "session send": (t) => ["session", "send", S, t],

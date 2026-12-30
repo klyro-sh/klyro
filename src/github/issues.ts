@@ -11,7 +11,7 @@ import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, PER_PAGE, readE
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers.js";
 import { NotSentError } from "../secret-store/outgoing.js";
-import { type FollowUpOptions, type OpenedFollowUp, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
+import { type BodyEdit, type BodyEditor, type BodyHistory, type FollowUpOptions, type OpenedFollowUp, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -404,6 +404,70 @@ function toIssueBrief(issue: GqlIssueBrief, viewer: string): IssueBrief {
     ...(issue.author !== null ? { author: issue.author.login } : {}),
     viewer,
   };
+}
+
+/** How many of the newest edits of a body are read. */
+const BODY_EDITS = 50;
+
+const BODY_HISTORY_QUERY = `
+query KlyroBodyHistory($owner: String!, $repo: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      body createdAt lastEditedAt
+      author { __typename login }
+      userContentEdits(first: ${BODY_EDITS}) { nodes { editedAt deletedAt diff editor { __typename login } } }
+    }
+  }
+}`;
+
+const actorSchema = z.object({ __typename: z.string(), login: z.string() }).nullable();
+const bodyEditSchema = z.object({ editedAt: z.string(), deletedAt: z.string().nullable(), diff: z.string().nullable(), editor: actorSchema });
+const bodyHistorySchema = z.object({
+  viewer: z.object({ login: z.string() }),
+  repository: z
+    .object({
+      issue: z
+        .object({
+          body: z.string(),
+          createdAt: z.string(),
+          lastEditedAt: z.string().nullable(),
+          author: actorSchema,
+          userContentEdits: z.object({ nodes: z.array(bodyEditSchema.nullable()).nullable() }).nullable(),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+
+/**
+ * An issue's body and its newest edits, in one GraphQL request. `diff` holds
+ * the whole body after the edit, not a difference, and the first text of an
+ * edited issue is an entry too. An issue never edited has no entries, so its
+ * one entry is made here. No entry is left out: one without its text keeps its
+ * place, so that nobody takes the edits around it for neighbours.
+ */
+export async function fetchBodyHistory(client: GitHubClient, ref: TicketRef): Promise<BodyHistory> {
+  const answer = bodyHistorySchema.safeParse(await query<unknown>(client, ref, BODY_HISTORY_QUERY, { ...githubParts(ref) }));
+  if (!answer.success) throw unexpectedShape("body history", formatTicketRef(ref));
+  const { viewer, repository } = answer.data;
+  const issue = repository?.issue;
+  if (issue === null || issue === undefined) throw new TicketNotFoundError(ref);
+  const nodes = issue.userContentEdits?.nodes ?? [];
+  const neverEdited = issue.lastEditedAt === null && nodes.length === 0;
+  const edits = neverEdited ? [{ body: issue.body, at: issue.createdAt, ...byActor(issue.author) }] : nodes.map(toBodyEdit);
+  return { body: issue.body, viewer: viewer.login, edits };
+}
+
+function toBodyEdit(node: z.infer<typeof bodyEditSchema> | null): BodyEdit {
+  if (node === null) return {};
+  const { editedAt, deletedAt, diff, editor } = node;
+  return { at: editedAt, ...byActor(editor), ...(deletedAt === null && diff !== null ? { body: diff } : {}) };
+}
+
+/** Nobody for a deleted account. */
+function byActor(actor: z.infer<typeof actorSchema>): { editor?: BodyEditor } {
+  return actor === null ? {} : { editor: { login: actor.login, isUser: actor.__typename === "User" } };
 }
 
 /** How many of an issue's newest comments are searched for a result. */

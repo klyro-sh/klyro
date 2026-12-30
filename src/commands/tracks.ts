@@ -18,6 +18,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { setTicketStatus } from "../pipeline/actions.js";
+import { holdNoteLines } from "../pipeline/holds.js";
 import { openTriageIssue } from "../sessions/triage-issue.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { waitingCounts } from "../tracks/claim-order.js";
@@ -268,9 +269,12 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: E
   ticket
     .command("status <issue> <status>")
     .description(`Set a ticket's status label: ${STATUSES.join(", ")}`)
-    .action(async (issue: string, status: string) => {
+    .option("--reason <text>", "with held: what the hold waits for, one line of at most 200 characters, shown on the Board")
+    .option("--until <time>", "with held: when it should be over, such as 2026-12-29T13:24Z, at most 30 days ahead; it only informs and ends nothing")
+    .action(async (issue: string, status: string, options: { reason?: string; until?: string }) => {
       const ref = parseTicketRef(issue);
-      await setTicketStatus(deps, ref, status);
+      const note = await setTicketStatus(deps, ref, status, options);
       print(`${formatTicketRef(ref)} is now ${status}.`);
+      for (const line of holdNoteLines(note ?? {})) print(line);
     });
 }
