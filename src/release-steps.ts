@@ -447,7 +447,7 @@ function toTagSentences(toTag: ToTag | undefined): string[] {
       return ["GitHub could not be read, so the commit to tag is not known."];
     case "none":
       return [
-        toTag.limited ? "Only the newest ones were looked at, so an older commit may be one to tag." : "No commit on main can be tagged now.",
+        toTag.limited ? "Only the newest commits were looked at, so an older one may be one to tag." : "No commit on main can be tagged now.",
         `On ${short}, the newest commit on main, the full check on Ubuntu ${STATE_WORDS[toTag.ubuntu]} and the one on macOS ${STATE_WORDS[toTag.macos]}.`,
         ...(toTag.other !== undefined ? [OTHER_WORDS[toTag.other]] : []),
       ];

@@ -18,7 +18,7 @@ const setFirst = (version: string) => `First set version ${version} in package.j
 const onMain = (version: string) => `package.json on main has version ${version} already.`;
 const checks = (commit: string, ubuntu: string, macos: string) => `On ${commit.slice(0, 7)}, the newest commit on main, the full check on Ubuntu ${ubuntu} and the one on macOS ${macos}.`;
 const NONE = "No commit on main can be tagged now.";
-const LIMITED = "Only the newest ones were looked at, so an older commit may be one to tag.";
+const LIMITED = "Only the newest commits were looked at, so an older one may be one to tag.";
 const NOT_KNOWN = "The commit to tag is not known yet.";
 const UNREAD = "GitHub could not be read, so the commit to tag is not known.";
 const noRun = (commit: string) => [NONE, checks(commit, "did not run", "did not run")];
