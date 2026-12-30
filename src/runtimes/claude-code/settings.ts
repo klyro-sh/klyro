@@ -1,3 +1,4 @@
+import { confinedRole } from "../capabilities.js";
 import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
 
 /**
@@ -183,8 +184,8 @@ function mcpServerUrl(address: McpAddress): string {
   return address.kind === "localhost" ? `*://localhost:${address.port}/*` : `*://*.${address.domain}${address.path}`;
 }
 
-/** What keeps the owner's own setup, and a repository's, out of a track author's session, beside its command line. */
-const AUTHOR_SETTINGS = { disableClaudeAiConnectors: true, disableBundledSkills: true, claudeMdExcludes: ["**"] } as const;
+/** What keeps the owner's own setup, and a repository's, out of a confined session, beside its command line. */
+const CONFINED_SETTINGS = { disableClaudeAiConnectors: true, disableBundledSkills: true, claudeMdExcludes: ["**"] } as const;
 
 /**
  * The Claude Code settings every session gets, sandbox or not: what its role
@@ -194,7 +195,7 @@ const AUTHOR_SETTINGS = { disableClaudeAiConnectors: true, disableBundledSkills:
  * second one then starts for the same track or ticket.
  */
 function baseSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses }: SecurityPolicy): Record<string, unknown> {
-  const author = role === "track-author";
+  const confined = confinedRole(role);
   return {
     disableAgentView: true,
     promptSuggestionEnabled: false,
@@ -202,9 +203,9 @@ function baseSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses
     env: {
       CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
       ...(autoCompactPercent !== null ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } : {}),
-      ...(author ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" } : {}),
+      ...(confined ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" } : {}),
     },
-    ...(author ? AUTHOR_SETTINGS : {}),
+    ...(confined ? CONFINED_SETTINGS : {}),
     ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
   };
 }

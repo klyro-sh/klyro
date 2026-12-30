@@ -231,6 +231,23 @@ describe("what a track author may read", () => {
   /** The names a source joins directly to the state folder as a text. */
   const joined = (source: string) => [...source.matchAll(/\bjoin\(\s*(?:[\w.]+\.)?stateDir,\s*"([^"]+)"/g)].map((match) => nameOf(match[1] ?? ""));
 
+  /** What a source joins directly to the state folder that is no text in quotes: a constant, a template or a spread. */
+  const built = (source: string) => [...source.matchAll(/\bjoin\(\s*(?:[\w.]+\.)?(?:s|realS)tateDir,(?!\s*")\s*(`[^`]*`|[^,()]+)/g)].map((match) => (match[1] ?? "").trim());
+  /** Each of those in src/, with the names it stands for; a lock file, a probe that is removed at once and a path below a name that is decided have none. */
+  const BUILT: Readonly<Record<string, readonly string[]>> = {
+    BUDGET_DIR: ["github-budget"],
+    JOBS_DIR: ["admin"],
+    REMOTE_KEYS_NAME: ["remote-keys.json"],
+    REMOTE_OWNER_KEYS_NAME: ["memory"],
+    "`findings-promote-${id}.lock`": [],
+    "`trust-${name}.lock`": [],
+    "`.doctor-${randomBytes(4).toString(\"hex\")}`": [],
+    // src/pipeline/trust.ts: `repos/<owner>/<repo>`; src/snapshot.ts: what is in `managers/`.
+    "...below": ["repos"],
+    folder: ["managers"],
+    path: ["managers"],
+  };
+
   /**
    * Whether a read rule covers a path. This file's own matcher, not Claude
    * Code's: `**` is any text, `*` any text without a slash, `~` the home
@@ -277,6 +294,16 @@ describe("what a track author may read", () => {
     expect(undecided(names)).toEqual([]);
     const sample = 'join(stateDir, "new-a"); join(this.stateDir, "new-b", x); join(deps.stateDir, "new-c"); join(this.deps.stateDir, "new-d.lock"); join(\n  deps.paths.stateDir,\n  "new-e",\n)';
     expect(undecided(joined(sample))).toEqual(["new-a", "new-b", "new-c", "new-e"]);
+  });
+
+  it("is decided for every name src/ builds from a constant or a template and joins to the state folder", async () => {
+    const root = join(import.meta.dirname, "..", "src");
+    const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file));
+    const found = (await Promise.all(files.map(async (file) => built(await readFile(join(root, file), "utf8"))))).flat();
+    // One that is new here goes in BUILT with the names it stands for, and one that is gone leaves it.
+    expect([...new Set(found)].sort()).toEqual(Object.keys(BUILT).sort());
+    expect(undecided(Object.values(BUILT).flat())).toEqual([]);
+    expect(built('join(stateDir, NEW_DIR, "x"); join(this.deps.stateDir, `new-${id}.json`); join(stateDir, "text")')).toEqual(["NEW_DIR", "`new-${id}.json`"]);
   });
 
   it("is decided for the names that src/ builds another way or SPEC.md lists", () => {
