@@ -216,7 +216,9 @@ describe("doctor's push check", () => {
     vi.stubGlobal("fetch", network);
     expect(await check(w)).toEqual({ name: "push", status: "ok", detail: "keys set: Google; `klyro push status` checks them, and `klyro push test` tries them with Apple and Google" });
     vi.unstubAllGlobals();
-    for (const spy of [read, w.readAll, network]) expect(spy).not.toHaveBeenCalled();
+    for (const spy of [read, network]) expect(spy).not.toHaveBeenCalled();
+    // The `secret store` check of the same run opens the store once; the push check never does.
+    expect(w.readAll).toHaveBeenCalledTimes(1);
     expect(w.run.mock.calls.filter(([program]: unknown[]) => /sops|age|secret/.test(String(program)))).toEqual([]);
     expect(w.services.asked).toEqual([]);
   });

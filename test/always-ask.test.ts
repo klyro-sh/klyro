@@ -329,6 +329,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/web/schemas-environments.ts",
       "src/doctor.ts",
       "src/doctor-secrets.ts",
+      "src/doctor-store.ts",
       "src/activity-log.ts",
       "src/terminal-activity.ts",
       "src/web/activity.ts",

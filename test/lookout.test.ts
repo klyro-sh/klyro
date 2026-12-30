@@ -29,6 +29,7 @@ const TRACK = "o/r#1";
 
 const signal = (n: number, over: Partial<Signal> = {}): Signal => ({ kind: "many-review-rounds", ticket: `o/r#${n}`, track: TRACK, pr: `o/r#${n + 100}`, count: 5, level: 5, since: NOW - 5 * HOUR, raisedAt: NOW - 5 * HOUR, ...over });
 const holdsUp = (n: number, over: Partial<Signal> = {}): Signal => ({ kind: "holds-up-many", ticket: `o/r#${n}`, count: 3, level: 3, since: NOW - 30 * HOUR, raisedAt: NOW - 6 * HOUR, ...over });
+const notMerged = (n: number, over: Partial<Signal> = {}): Signal => signal(n, { kind: "approved-not-merged", count: 3, level: 3, why: "conflicts", since: NOW - 8 * HOUR, ...over });
 const track = (ref = TRACK, paused = false) => ({ ref: parseTicketRef(ref), switches: { ...DEFAULT_SWITCHES, paused } }) as TrackEntry;
 const stall = (cause: StallEntry["cause"]): StallEntry => ({ cause, ownerOnly: true, track: TRACK, since: NOW, fixes: 0 });
 const view = (role: "manager" | "worker", ref: string, state: SessionView["state"] = "running", over: Partial<SessionView> = {}): SessionView =>
@@ -149,6 +150,19 @@ describe("when the lookout asks", () => {
     await w.run();
     expect((await w.file()).signals).toEqual([{ kind: "many-review-rounds", ticket: "o/r#2", pr: "o/r#102", state: worseAt, tries: 1 }]);
     expect(w.prompts).toHaveLength(2);
+  });
+
+  it("asks about an approved pull request that does not merge once it is raised, and not again when only its reason changed", async () => {
+    const { level: _level, raisedAt: _raisedAt, ...early } = notMerged(2, { count: 1 });
+    const w = await world([early]);
+    expect(await w.run()).toBe("lookout: nothing new");
+    w.signals = [notMerged(2)];
+    expect(await w.run()).toBe("lookout: explained 1 of 1 signal");
+    expect(w.prompts[0]).toContain("Signal 1: o/r#102 has been approved for at least 3 hours and has not merged: it has merge conflicts\n");
+    w.signals = [notMerged(2, { why: "quality-gate", count: 4 })];
+    expect(await w.run()).toBe("lookout: nothing new");
+    expect(w.prompts).toHaveLength(1);
+    expect((await w.file()).signals).toMatchObject([{ kind: "approved-not-merged", pr: "o/r#102", tries: 1, finding: { step: "wait" } }]);
   });
 
   it("asks about at most five signals, the newest first, and leaves the others for the next run", async () => {
@@ -314,6 +328,15 @@ describe("the steps", () => {
     await w.run();
     const always: LookoutStep[] = ["split-ticket", "wait", "look"];
     expect(offered(w.prompts[0])).toEqual(LOOKOUT_STEPS.filter((step) => [...extra, ...always].includes(step)));
+  });
+
+  it("offers no split and no order for an approved pull request that does not merge, but its worker, its hold and its question", async () => {
+    const w = await world([notMerged(2)]);
+    w.clerk.tickets["o/r#2"] = ticketState({ status: "held" });
+    w.sessions.push(view("worker", "o/r#2"));
+    await new DecisionStore({ dir: join(w.stateDir, "decisions"), clock: w.clock }).post(sampleDecision({ track: TRACK, ticket: "o/r#2" }));
+    await w.run();
+    expect(offered(w.prompts[0])).toEqual(["answer-question", "check-hold", "ask-worker", "wait", "look"]);
   });
 
   it("offers neither a split nor a manager for a ticket that holds up others on no track", async () => {

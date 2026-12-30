@@ -420,7 +420,7 @@ const CONFIG_HELP: SettingsHelp = {
   runtimes: {
     title: "Runtimes",
     what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, local-pi for a model on this machine, or opencode) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. An opencode runtime takes provider and command, and answers the blind pick with your own API key of Anthropic or OpenAI: ${NO_REAL_OPENCODE}. The id claude-code exists without an entry, with Claude Code's defaults.`,
-    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
+    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, a local model, or OpenCode for the blind pick with your own API key. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
