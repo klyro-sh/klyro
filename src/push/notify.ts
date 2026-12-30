@@ -1,14 +1,15 @@
 import { inWindow } from "../away.js";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
-import { fileExists } from "../identity/common.js";
+import { fileExists, IdentityStoreError } from "../identity/common.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { formatTicketRef } from "../refs.js";
+import { Refusal } from "../refusal.js";
 import type { StoredSecretCheck } from "../secret-store/outgoing.js";
-import { safeText } from "../text.js";
+import { safeText, withoutPaths } from "../text.js";
 import { PUSH_PLATFORM_WORDS, type PushPlatform } from "../web/shared-push.js";
 import type { PushCredentials } from "./credentials.js";
-import type { CountingPhones, PushPhone } from "./phones.js";
+import { type CountingPhones, type PushPhone, PushPhonesUnreadableError } from "./phones.js";
 import { countOf, keptPushes, type MadePush, MAX_ITEMS, newPushId, type PushItem, type PushQueue, PushQueueDamagedError, type PushQueueStore, queueText } from "./queue.js";
 import { endText, InvalidPushError, type PushResult, type PushSender, waitAfter } from "./send.js";
 import { AGAIN_MS, isOf, keyOf, type LogEvent, passed, PushSources, type PushSourcesDeps, type Standing } from "./sources.js";
@@ -43,7 +44,7 @@ const SETTING: Readonly<Record<PushKind, Exclude<keyof KlyroConfig["push"], "qui
   "failed-checks": "failedChecks",
 };
 
-const HOLD_LINE = `push notifications: a push was not tried, since the phones, their sign-ins or the secret store could not be read; the next try is in ${HOLD_MS / MINUTE} minutes`;
+const HOLD_LINE = `push notifications: a push could not be sent; Klyro waits ${HOLD_MS / MINUTE} minutes before the next try`;
 const DAMAGED_LINE = "push notifications: the list of what waits was damaged, so it starts anew; what waited is not sent";
 
 type Settings = Pick<KlyroConfig, "push" | "awayHours" | "timeZone">;
@@ -366,7 +367,7 @@ export class PushNotifier {
 
   /** Makes all tries at the same time and saves each result as it comes, so that no phone waits for another. */
   private async tryAll(tries: readonly DueTry[], save: () => Promise<void>): Promise<void> {
-    let rejected = false;
+    const rejected: unknown[] = [];
     let answered = false;
     const once = async ({ push, client, phone, title }: DueTry): Promise<void> => {
       if (this.stopping) return;
@@ -376,7 +377,7 @@ export class PushNotifier {
       } catch (error) {
         if (error instanceof InvalidPushError) result = { state: "failed", reason: error.message };
         else {
-          rejected = true;
+          rejected.push(error);
           return;
         }
       }
@@ -387,9 +388,9 @@ export class PushNotifier {
       await save();
     };
     const done = await Promise.allSettled(tries.map(once));
-    if (rejected && !this.stopping) {
+    if (rejected.length > 0 && !this.stopping) {
       this.hold = this.deps.clock.now();
-      if (!this.outage) this.deps.log(HOLD_LINE);
+      if (!this.outage) this.deps.log(`${HOLD_LINE}: ${causeOf(rejected[0])}`);
       this.outage = true;
     } else if (answered) this.outage = false;
     for (const one of done) if (one.status === "rejected") throw one.reason;
@@ -409,6 +410,20 @@ export class PushNotifier {
       return [];
     });
   }
+}
+
+/**
+ * Why `send` rejected, for the log. The phones', the clients' and the secret
+ * store's own errors, and the system's, hold no key, push token or title. Any
+ * other error can quote what it was given, as a `SyntaxError` does, so only its
+ * name is told.
+ */
+function causeOf(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error";
+  const { errno, syscall } = error as NodeJS.ErrnoException;
+  const known = error instanceof Refusal || error instanceof IdentityStoreError || error instanceof PushPhonesUnreadableError || (typeof errno === "number" && typeof syscall === "string");
+  if (known) return safeText(withoutPaths(error.message));
+  return /^[A-Za-z]{1,60}$/.test(error.name) ? error.name : "unknown error";
 }
 
 /** The counts without the kinds whose setting is off. */

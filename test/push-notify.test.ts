@@ -8,6 +8,7 @@ import type { NewEvent } from "../src/events/bus.js";
 import { withLock } from "../src/lock.js";
 import { type AppleCredential, appleValue, type GoogleCredential, googleValue, PUSH_SECRETS } from "../src/push/credentials.js";
 import type { PushNotifier } from "../src/push/notify.js";
+import { Refusal } from "../src/refusal.js";
 import { InvalidPushError, PushSender } from "../src/push/send.js";
 import { keptPushes, type MadePush, type PushQueue } from "../src/push/queue.js";
 import { formatTicketRef, parseTicketRef } from "../src/refs.js";
@@ -800,6 +801,24 @@ describe("a store that cannot be read", () => {
     await w.post("Again?");
     await w.deliver();
     expect(w.lines).toHaveLength(2);
+  });
+
+  const system = Object.assign(new Error("EACCES: permission denied, open '/Users/MARKER/secrets.json'"), { errno: -13, code: "EACCES", syscall: "open" });
+  it.each<[string, unknown, string]>([
+    ["the store's own error", new Refusal("the store is locked"), "the store is locked"],
+    ["a system error without its path", system, "EACCES: permission denied, open '<path>'"],
+    ["the name alone of an error that can quote a value", new SyntaxError(`Unexpected token 'M', "MARKER key" is not valid JSON`), "SyntaxError"],
+    ["nothing of an error whose name is a value too", Object.assign(new Error("MARKER key"), { name: "MARKER-key 1" }), "unknown error"],
+    ["nothing of what is no error", "MARKER key", "unknown error"],
+  ])("logs the cause of a hold: %s", async (_, error, cause) => {
+    const w = await rig();
+    await w.post("MARKER question?");
+    await w.pass();
+    vi.spyOn(w.store, "readAll").mockRejectedValue(error);
+    await w.after(MINUTE);
+    await w.after(11 * MINUTE);
+    expect(w.sent()).toEqual([]);
+    expect(w.lines).toEqual([`push notifications: a push could not be sent; Klyro waits 10 minutes before the next try: ${cause}`]);
   });
 
   it("is read once a pass for the keys and at most once for the titles, and the JWT is used again", async () => {
