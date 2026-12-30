@@ -127,7 +127,7 @@ export function Environments() {
         </h1>
         {view !== undefined && view.environments.length > 0 && <Button onClick={create}>New environment</Button>}
       </div>
-      <p className="muted environments-intro">Which secrets workers may use, and where. No worker gets a secret yet: that part of Klyro is still to come.</p>
+      <p className="muted environments-intro">Which secrets workers may use, and where. A worker on Claude Code that has a track, and whose network goes through Klyro's egress proxy, can use the secrets of the environment bound to that track or, when the track has no binding, to its repo. Klyro does not tell the worker which ones yet: that part is still to come.</p>
       {polled.error !== undefined && <ErrorState title="Could not load the environments" message={<CommandText text={safeText(polled.error)} />} onRetry={() => void polled.reload()} />}
       {view === undefined && polled.error === undefined && <LoadingState />}
       {view !== undefined && (

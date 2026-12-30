@@ -574,6 +574,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     clock,
     home,
     env: deps.env,
+    secrets: { environments: environmentStore(deps), store: secretStore(deps) },
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },

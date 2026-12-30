@@ -58,7 +58,7 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     return name;
   };
 
-  const group = program.command("secret").description("Store, list and remove API keys, encrypted; rotate the key that opens them, and see their misuses; no worker can use one yet");
+  const group = program.command("secret").description("Store, list and remove API keys, encrypted; rotate the key that opens them, and see their misuses");
   act(group, () => {
     throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>`, `klyro secret rotate-key`, `klyro secret misuse` or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
   });

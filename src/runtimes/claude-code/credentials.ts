@@ -6,8 +6,11 @@
  */
 export const CLAUDE_CODE_CREDENTIAL_PATHS: readonly string[] = ["~/.claude/.credentials.json"];
 
-/** The same file where `CLAUDE_CONFIG_DIR` names another config folder. */
-export const CLAUDE_CODE_ENV_CREDENTIALS = [{ variable: "CLAUDE_CONFIG_DIR", file: ".credentials.json" }] as const;
+/** The variable that names another config folder. */
+export const CLAUDE_CODE_CONFIG_VARIABLE = "CLAUDE_CONFIG_DIR";
+
+/** The same file where that variable names another config folder. */
+export const CLAUDE_CODE_ENV_CREDENTIALS = [{ variable: CLAUDE_CODE_CONFIG_VARIABLE, file: ".credentials.json" }] as const;
 
 /**
  * The folder of the files `SessionStart` hooks wrote for every session
