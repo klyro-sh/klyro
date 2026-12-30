@@ -1,12 +1,14 @@
 import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import { LATER_HOSTS, type MisuseEntry, misusePairs, misusePairText, misuseSeen, RECORD_UNREADABLE } from "../egress/misuse.js";
+import { editText } from "../drafts/section-edits.js";
+import type { SectionEdit } from "../drafts/store.js";
 import type { Notice } from "../identity/notices.js";
 import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import { MAIN_FAILURE, mainFailureKey } from "../pipeline/main-failure.js";
 import { OWNER_APPROVAL } from "../pipeline/owner-merge.js";
 import type { Escalation } from "../pipeline/state.js";
 import type { DueRelease } from "../release-reminder.js";
-import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type TicketRef } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type TicketRef, ticketUrl } from "../refs.js";
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
@@ -88,13 +90,13 @@ export class NeedNames {
     };
   }
 
-  /** An issue about a failure on `main` that nobody works on. */
+  /** An issue about a failure on `main` that nobody works on, or that names a new cause the triage is told no more of. */
   mainFailure(e: Escalation, issue: TicketRef | undefined): NeedAbout {
     const repo = issue === undefined ? undefined : ticketRepo(issue);
     return {
       id: issue === undefined ? MAIN_FAILURE : mainFailureKey(issue),
       label: "Failure on main",
-      title: `Nobody fixes the failure on main${repo === undefined ? "" : ` of ${shown(repo)}`}`,
+      title: `A failure on main needs you${repo === undefined ? "" : ` in ${shown(repo)}`}`,
       ...sinceField(e.since),
     };
   }
@@ -272,6 +274,36 @@ export function settleMisuseAction(entry: MisuseEntry): OwnerAction {
 /** The item for a record of misused secrets that cannot be read. */
 export function misuseRecordNeed(): NeedDraft {
   return { kind: "health", id: "misuse:record", label: "Klyro", title: "Klyro cannot read the record of misused secrets", text: RECORD_UNREADABLE, related: [] };
+}
+
+/** The item for a recorded edit of an approved section. It names the ticket by its ref alone: its title is a text of the ticket, which could pose as Klyro's words. */
+export function sectionEditNeed(edit: SectionEdit): NeedDraft {
+  const { draft, number, key, at } = edit;
+  const url = ticketUrl(parseTicketRef(key));
+  return {
+    kind: "ticket",
+    id: `section-edit:${draft}:${number}`,
+    label: "Section edit",
+    title: `Did you make the changes to the approved section of ${key}?`,
+    text: editText(edit),
+    ticket: key,
+    since: at,
+    link: url,
+    actions: [{ id: "settle-section-edit", label: "Settle", issue: key, draft, number }],
+    related: [{ kind: "ticket", label: key, href: url }],
+  };
+}
+
+const EDITS_HIDDEN = "Edits of approved sections made with your login do not show here until it can.";
+
+/** The item for a draft whose edits cannot be read. It holds no path: `klyro draft changes` names the file. */
+export function unreadDraftNeed(draft: string): NeedDraft {
+  return { kind: "health", id: `draft:${draft}`, label: "Klyro", title: `Klyro cannot read draft ${draft}`, text: `Its record (draft.json or sections.json) could not be read. ${EDITS_HIDDEN}`, command: "klyro draft changes", related: [] };
+}
+
+/** The item for a folder of drafts that cannot be read. */
+export function unreadDraftsNeed(): NeedDraft {
+  return { kind: "health", id: "drafts:folder", label: "Klyro", title: "Klyro cannot read the drafts of tracks", text: `The folder of the drafts in Klyro's state could not be read. ${EDITS_HIDDEN}`, command: "klyro draft changes", related: [] };
 }
 
 /** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. Such an id can pass to the next item when an earlier one goes away. */

@@ -6,6 +6,7 @@ import { afterEach, expect, vi } from "vitest";
 import type { Clock } from "../src/clock.js";
 import type { Runner, RunResult } from "../src/exec.js";
 import { resolvePaths, type KlyroPaths } from "../src/paths.js";
+import type { ClerkDeps } from "../src/pipeline/clerk.js";
 
 const dirs: string[] = [];
 
@@ -47,6 +48,18 @@ export function expectFast(run: () => void, what?: string, limit = 1_000): void 
   }
   expect(best, what).toBeLessThan(limit);
 }
+
+const notInTests = () => Promise.reject(new Error("not in tests"));
+
+/** The clerk's `tracks` with every call refused: spread it first, then add the ones a suite answers. */
+export const offlineTracks: ClerkDeps["tracks"] = {
+  read: notInTests,
+  readTicket: notInTests,
+  setStatus: notInTests,
+  readBrief: notInTests,
+  readResult: notInTests,
+  readTrustedConversation: notInTests,
+};
 
 /**
  * A clock that only moves when the code under test sleeps or the test advances it. After `standStill()` only

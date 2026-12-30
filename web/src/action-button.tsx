@@ -44,6 +44,8 @@ export function ActionButton({ action, primary = false }: { action: OwnerAction;
         return action.commit !== undefined ? specs.releaseNotNow(action.commit) : undefined;
       case "settle-misuse":
         return action.session !== undefined && action.seen !== undefined ? specs.settleMisuse(action.session, action.seen) : undefined;
+      case "settle-section-edit":
+        return action.draft !== undefined && action.number !== undefined && issue !== "" ? specs.settleSectionEdit(action.draft, action.number, issue) : undefined;
     }
   };
   const spec = specOf();
