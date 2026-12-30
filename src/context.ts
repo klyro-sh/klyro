@@ -15,7 +15,7 @@ import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
-import { checkSection } from "./drafts/approved-sections.js";
+import { checkSection, sectionTexts } from "./drafts/approved-sections.js";
 import type { AddedTicketSources } from "./drafts/added-ticket.js";
 import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
@@ -80,6 +80,7 @@ import { roleRefusal } from "./runtimes/capabilities.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, sessionScreen } from "./runtimes/index.js";
 import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
+import { SbomPages } from "./web/sboms-view.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
 import { OpenSessions } from "./web/open-sessions.js";
@@ -769,6 +770,11 @@ export function activityLog(deps: Pick<ContextDeps, "paths" | "clock">): Activit
   return new ActivityLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
+/** The SBOMs of the default branches for the web app, which keeps what it read of them; `log` gets why one could not be read. */
+export function sbomPages(deps: Pick<ContextDeps, "paths">, log: (line: string) => void): SbomPages {
+  return new SbomPages({ stateDir: deps.paths.stateDir, report: log });
+}
+
 /** How long `signInConfig` answers from its last read. */
 const SIGN_IN_REREAD_MS = 5_000;
 
@@ -839,12 +845,16 @@ export function eventBus(deps: Pick<ContextDeps, "paths" | "clock">): EventBus {
 }
 
 /** The approved sections of the published tickets, from the drafts' records and the trackers. */
-export function publishedSections(store: Pick<DraftStore, "publishedTickets" | "recordSection">, trackers: Trackers): PublishedSections {
+export function publishedSections(store: Pick<DraftStore, "publishedTickets" | "recordSection" | "revision">, trackers: Trackers): PublishedSections {
   return {
     published: () => store.publishedTickets(),
     check: (ticket) => checkSection(ticket, trackerFor(trackers, parseTicketRef(ticket.key))),
     recordOwnerEdit: async ({ draft, id }, { hash, editedAt }) => {
       await store.recordSection(draft, { ticket: id, hash, approved: { kind: "owner-edit", editedAt } });
+    },
+    texts: (ticket) => sectionTexts(ticket, store, trackerFor(trackers, parseTicketRef(ticket.key))),
+    recordSigned: async ({ draft, id }, { hash, decision, answeredAt }) => {
+      await store.recordSection(draft, { ticket: id, hash, approved: { kind: "signed-decision", decision, answeredAt } });
     },
   };
 }
@@ -861,6 +871,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
     registry: trackRegistry(deps.paths),
     overlaps: overlapCheckerFor(deps, client, tracks, linear),
     sections: publishedSections(new DraftStore({ stateDir: deps.paths.stateDir, clock }), createTrackers(client, linear)),
+    inbox: (await createInbox(deps)).inbox,
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog),

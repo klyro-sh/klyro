@@ -397,6 +397,7 @@ async function world(
       events: runnerEvents,
       overlaps,
       sections: publishedSections(new DraftStore({ stateDir: dir, clock }), createTrackers(client)),
+      inbox,
       stalls: async () => {
         if (stalls.error !== undefined) throw stalls.error;
         return stalls.list;
@@ -1284,6 +1285,7 @@ describe("runner claim order", () => {
         },
       },
       sections: { published: async () => ({ tickets: [], problems: [] }) },
+      inbox: { store: { ids: async () => [] } },
       stalls: async () => [],
       config: { maxWorkingSessions: max, budgetGuardPercent: 0 },
       stateDir: dir,

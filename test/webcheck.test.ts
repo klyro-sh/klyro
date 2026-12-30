@@ -126,12 +126,12 @@ describe("webcheck's known issues", () => {
 
 describe("webcheck's paths", () => {
   it("checks the System page's other tabs, /design, the sign-in screens, the approval page, the empty Inbox, the approval of a draft and the sign-ins to a runtime and to GitHub, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
   });
 
   it("opens the approval page's address with a query for /authorize, on localhost", () => {

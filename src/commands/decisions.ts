@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, pushNotifier, pushQueue, releaseNotNowAction, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, pushNotifier, pushQueue, releaseNotNowAction, rolesSource, runtimeSignIns, sbomPages, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -17,7 +17,7 @@ import { SAFE_NAME } from "../sessions/activity.js";
 import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
 import { unmarkedCommandFields, unmarkedCommandWarning } from "../decisions/unmarked-commands.js";
-import { DECISION_WAIT_MINUTES, isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
+import { DECISION_WAIT_MINUTES, isClerkCloseQuestion, isClerkFindingQuestion, isSectionQuestion, isTriageQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
@@ -220,6 +220,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       if (isTrustDecision(view.decision)) throw new Error(TRUST_ONLY_CLERK(id));
       if (isClerkFindingQuestion(view.decision)) throw new Error(`${id} is the clerk's held-finding question; only Klyro's clerk acts on it`);
       if (isClerkCloseQuestion(view.decision)) throw new Error(`${id} asks to close a finished track; only Klyro's clerk acts on it`);
+      if (isSectionQuestion(view.decision)) throw new Error(`${id} asks to approve a changed section; only Klyro's runner acts on it`);
       if (isTriageQuestion(view.decision)) throw new Error(`${id} asks to merge a pull request of the triage; only Klyro's clerk acts on it`);
       if (!view.settled) throw new Error(`${id} has no answer you may act on: ${formatState(view)}`);
       await box.store.acted(id, option);
@@ -267,6 +268,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       }
       if (isClerkFindingQuestion(asked)) {
         throw new Error(`${id} is the clerk's held-finding question; only the owner in the Inbox, or Klyro's clerk, withdraws it`);
+      }
+      if (isSectionQuestion(asked)) {
+        throw new Error(`${id} asks to approve a changed section; only the owner in the Inbox, or Klyro's runner, withdraws it`);
       }
       if (isTriageQuestion(asked)) {
         throw new Error(`${id} asks to merge a pull request of the triage; only the owner in the Inbox, or Klyro's clerk, withdraws it`);
@@ -317,7 +321,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       // One for both listeners.
       const activity = activityLog(deps);
       const pushes = pushQueue(deps);
-      const running = await startInboxServer({ activity, pushes, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const running = await startInboxServer({ activity, sboms: sbomPages(deps, print), pushes, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       const notifier = pushNotifier(deps, print);
       notifier.start();

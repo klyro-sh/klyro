@@ -3183,6 +3183,9 @@ describe("quality gate reviewer agents", () => {
       "withdraw it once the ticket is claimed",
       "compare the brief with the section as it is now",
       "tell the owner, with the file",
+      "When the detail names a decision (`approve-section-...`), Klyro asked the owner itself: post none, and withdraw your own about that ticket",
+      "Only when it says that Klyro asked nothing or could not ask, post a decision",
+      "The owner's own edit or signed approval",
     ]) expect(changed).toContain(rule);
     expect(worker).toContain("klyro check report --kind scenario");
   });
@@ -3780,7 +3783,7 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(review).not.toContain("the manager settles it");
     const manager = await read("skills", "manager", "SKILL.md");
     const answeredRow = manager.split("\n").find((line) => line.startsWith("| `decision-answered` |")) ?? "";
-    for (const phrase of ["finding-", "Never post `@klyro-worker-bee accept`"]) expect(answeredRow, phrase).toContain(phrase);
+    for (const phrase of ["finding-", "Never post `@klyro-worker-bee accept`", "(id `approve-section-...`) is the runner's"]) expect(answeredRow, phrase).toContain(phrase);
     expect(answeredRow).not.toContain("For a held finding with no thread");
     const ready = section(worker, "## 7. Ready", "## Asking");
     for (const phrase of [
