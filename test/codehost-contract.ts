@@ -49,6 +49,7 @@ import {
   type LinkedPull,
   type ListedChange,
   OPEN_CHANGES,
+  PUSH_RUNS,
   type ReviewDecision,
   type ReviewerVerdict,
   SAFE_ID,
@@ -153,6 +154,8 @@ export interface SeedCiRun {
   status: string;
   attempt: number;
   jobs: readonly CiJobSeed[];
+  /** The jobs of its earlier attempts; none by default. */
+  earlierJobs?: readonly CiJobSeed[] | undefined;
   workflow?: { id: number; name: string } | undefined;
   /** What started it, such as `push`. */
   event?: string | undefined;
@@ -1385,6 +1388,70 @@ const CI_CASES: readonly CodeHostCase[] = [
       expect(run).toMatchObject({ id: 9, branch: "trunk", headSha: B, status: "completed", attempt: 2 });
       expect(run?.jobs.map(({ url: _url, ...rest }) => rest)).toEqual([job]);
       expect(changeRunUrl(c110, run?.url ?? "")).toBe(run?.url);
+    },
+  },
+  {
+    name: "pushRuns",
+    async run(world) {
+      const host = world.host;
+      if (host.pushRuns === undefined) return;
+      needs(world, "pushRuns", ["seedCiRun"]);
+      const { signal } = new AbortController();
+      const c110 = world.seedChange("Zed/App#110", { closes: [world.seedTicket("Zed/App#100")] });
+      const other = world.seedChange("Zed/Other#110", { closes: [world.seedTicket("Zed/Other#100")] });
+      const green = { name: "test", status: "completed", conclusion: "success", runnerName: "ubuntu-24", steps: 3 };
+      const push = { headSha: H, status: "completed", conclusion: "success", attempt: 1, event: "push", branch: "trunk", jobs: [green] };
+      expect(await host.pushRuns("Zed/App", "trunk", signal)).toEqual([]);
+      world.seedCiRun?.(c110, { ...push, id: 9, headSha: B, status: "in_progress", conclusion: undefined });
+      world.seedCiRun?.(c110, { ...push, id: 7 });
+      world.seedCiRun?.(c110, { ...push, id: 10, conclusion: "failure" });
+      world.seedCiRun?.(c110, { ...push, id: 11, event: "pull_request" });
+      world.seedCiRun?.(c110, { ...push, id: 12, event: "schedule" });
+      world.seedCiRun?.(c110, { ...push, id: 13, branch: "main" });
+      world.seedCiRun?.(c110, { ...push, id: 14, workflow: { id: 2, name: "Docs" } });
+      world.seedCiRun?.(other, { ...push, id: 15, workflow: { id: 2, name: "Docs" } });
+      const runs = await host.pushRuns("Zed/App", "trunk", signal);
+      expect(runs.map(({ runNumber: _runNumber, ...run }) => run)).toEqual([
+        { id: 10, headSha: H, status: "completed", conclusion: "failure" },
+        { id: 9, headSha: B, status: "in_progress", conclusion: null },
+        { id: 7, headSha: H, status: "completed", conclusion: "success" },
+      ]);
+      const [first, second, third] = runs.map((run) => run.runNumber);
+      expect([Number(first) > Number(second), Number(second) > Number(third)]).toEqual([true, true]);
+      expect(await host.pushRuns("Zed/Other", "trunk", signal)).toEqual([]);
+      await expect(host.pushRuns("Zed/App", "trunk", AbortSignal.abort())).rejects.toThrow();
+    },
+  },
+  {
+    name: "pushRuns: more than it gives",
+    async run(world) {
+      const host = world.host;
+      if (host.pushRuns === undefined) return;
+      needs(world, "pushRuns", ["seedCiRun"]);
+      const c110 = world.seedChange("Zed/App#110", { closes: [world.seedTicket("Zed/App#100")] });
+      const ids = Array.from({ length: PUSH_RUNS + 1 }, (_, i) => i + 1);
+      for (const id of ids) world.seedCiRun?.(c110, { id, headSha: H, status: "completed", attempt: 1, event: "push", branch: "main", jobs: [] });
+      const runs = await host.pushRuns("Zed/App", "main", new AbortController().signal);
+      expect(runs.map((run) => run.id)).toEqual(ids.slice(1).reverse());
+    },
+  },
+  {
+    name: "runJobs",
+    async run(world) {
+      const host = world.host;
+      if (host.runJobs === undefined) return;
+      needs(world, "runJobs", ["seedCiRun"]);
+      const { signal } = new AbortController();
+      const c110 = world.seedChange("Zed/App#110", { closes: [world.seedTicket("Zed/App#100")] });
+      const lint = { name: "lint", status: "completed", conclusion: "success", runnerName: "ubuntu-24", steps: 2 };
+      const failed = { name: "test", status: "completed", conclusion: "failure", runnerName: "ubuntu-24", steps: 3 };
+      const run = { headSha: H, status: "in_progress", event: "push", branch: "main" };
+      const again = { ...failed, status: "in_progress", conclusion: null };
+      world.seedCiRun?.(c110, { ...run, id: 7, attempt: 1, jobs: [failed] });
+      world.seedCiRun?.(c110, { ...run, id: 8, attempt: 2, earlierJobs: [lint, failed], jobs: [lint, again] });
+      expect((await host.runJobs("Zed/App", 8, signal)).map(({ url: _url, ...job }) => job)).toEqual([lint, again]);
+      await expect(host.runJobs("Zed/App", 9, signal)).rejects.toThrow();
+      await expect(host.runJobs("Zed/App", 8, AbortSignal.abort())).rejects.toThrow();
     },
   },
   {

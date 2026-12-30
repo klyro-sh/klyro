@@ -1,11 +1,11 @@
-import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJob, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, PushRun, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
-import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, readJob, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
+import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, pushRuns, readJob, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo, type ViewerOptions } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import { parseRepo } from "./refs.js";
@@ -218,6 +218,14 @@ export class GitHubCodeHost implements CodeHost {
     if (run === undefined) return undefined;
     const jobs = await runJobs(this.client, at, run.id);
     return { id: run.id, status: run.status, attempt: run.attempt, url: run.url, branch: run.branch, headSha: run.headSha, jobs };
+  }
+
+  async pushRuns(repo: string, branch: string, signal: AbortSignal): Promise<readonly PushRun[]> {
+    return pushRuns(this.client, repo, branch, signal);
+  }
+
+  async runJobs(repo: string, runId: number, signal: AbortSignal): Promise<readonly CiJob[]> {
+    return runJobs(this.client, repo, runId, signal);
   }
 
   rerunFailedJobs(at: ChangeRef | TicketRef, runId: number): Promise<void> {
