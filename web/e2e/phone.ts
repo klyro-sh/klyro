@@ -125,6 +125,7 @@ const PRESSED_SWITCH: NonNullable<PhoneItem["changes"]> = {
     }),
 };
 
+export const RELEASE_ITEM: PhoneItem = { name: "the item that a release is due", row: `.inbox .k-row:has-text("${RELEASE_DUE}")`, shows: [".inbox-need"] };
 const MERGE_ITEM: PhoneItem = { name: "the item that asks for a merge approval", row: '.inbox .k-row:has-text("Merge Add a short ticket?")', shows: [".inbox-need"] };
 const SESSION_ITEM: PhoneItem = {
   name: `the session ${OPEN_SESSION}`,
@@ -262,7 +263,7 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
   },
   "release-not-now": {
     place: "/inbox",
-    steps: [{ item: { name: "the item that a release is due", row: `.inbox .k-row:has-text("${RELEASE_DUE}")`, shows: [".inbox-need"] } }, { tap: "Not now" }],
+    steps: [{ item: RELEASE_ITEM }, { tap: "Not now" }],
     title: "Put off the release?",
   },
   "settle-misuse": {
