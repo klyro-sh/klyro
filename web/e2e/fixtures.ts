@@ -9,6 +9,7 @@
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
+import type { CodeHostView } from "../../src/codehost/sign-in-row.ts";
 import type { LinearKeyView } from "../../src/web/shared-linear-key.ts";
 import type { AwayView, CommandResult } from "../../src/web/shared-actions.ts";
 import type {
@@ -1196,6 +1197,11 @@ export const ENVIRONMENTS_COMMAND_FIXTURES: Readonly<Record<string, unknown>> = 
   } satisfies ChallengeAnswer & { options: unknown },
 };
 
+/** The sign-in to GitHub, signed out. */
+const codeHost = {
+  signIn: { provider: "github", uses: null, state: "signed-out", account: null, sessions: "no", command: "gh auth login", sentence: "gh is signed out, so neither Klyro nor its sessions can use GitHub.", installHint: null },
+} satisfies CodeHostView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
@@ -1222,6 +1228,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
   "/api/admin/linear-key": linearKey,
+  "/api/admin/code-host": codeHost,
   "/api/admin/runtimes": runtimesStatus,
 };
 
@@ -1325,6 +1332,23 @@ export const RUNTIME_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/runtimes": {
     runtimes: [{ id: SIGN_IN_RUNTIME, kind: "codex", displayName: "Codex CLI", program: LONG_COMMAND, version: "0.180.0", used: true, state: "signed-out", sentence: `Codex CLI (${LONG_COMMAND}) 0.180.0 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } }],
   } satisfies RuntimesView,
+};
+
+/** What `/code-host-sign-in` in check.ts shows: `gh` signed out where a token variable is set, which has the longest command. */
+export const CODE_HOST_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/admin/code-host": {
+    signIn: {
+      provider: "github",
+      uses: "GITHUB_TOKEN",
+      state: "ok",
+      account: "octo-owner",
+      sessions: "no",
+      command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login",
+      sentence: "Klyro uses GITHUB_TOKEN. Sessions do not get GITHUB_TOKEN, and gh has no sign-in of its own.",
+      installHint: null,
+    },
+  } satisfies CodeHostView,
 };
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */

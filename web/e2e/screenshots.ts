@@ -18,9 +18,9 @@ export type Theme = (typeof THEMES)[number];
 
 /**
  * The views shot and compared: every view webcheck checks, the navigation's in its
- * order and then the System page's other tabs, /design, /signin, /signin-tailscale, /authorize, /inbox-empty, /studio-approve and /runtime-sign-in. check.ts fails a run in which a checked view is not here.
+ * order and then the System page's other tabs, /design, /signin, /signin-tailscale, /authorize, /inbox-empty, /studio-approve, /runtime-sign-in and /code-host-sign-in. check.ts fails a run in which a checked view is not here.
  */
-export const SHOT_PATHS = ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"] as const;
+export const SHOT_PATHS = ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"] as const;
 
 /**
  * The shots of the open session that `terminal-frame` in check.ts takes, at 1280px only: no view makes them, as

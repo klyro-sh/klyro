@@ -798,7 +798,7 @@ async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<Check
       name: "github",
       status: "fail",
       detail: (error as Error).message,
-      fixes: [{ kind: "command", command: GH_LOGIN_COMMAND, why: "signs you in to GitHub in a browser; only you can do that" }],
+      fixes: [githubSignInLink(GH_LOGIN_COMMAND)],
     };
   }
   return guard("github", async () => {
@@ -842,9 +842,14 @@ async function checkSessionSignIn(deps: DoctorDeps): Promise<Omit<CheckResult, "
       return {
         status: "warn",
         detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
-        fixes: [{ kind: "command", command: GH_LOGIN_COMMAND_NO_VARIABLES, why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
+        fixes: [githubSignInLink(GH_LOGIN_COMMAND_NO_VARIABLES)],
       };
   }
+}
+
+/** The link to the code host in Settings, below the row that leads to the page that signs in to GitHub, with the command that does the same in a terminal. */
+function githubSignInLink(command: string): CheckFix {
+  return { kind: "page", page: "/settings", setting: "providers.codeHost", label: "Sign in to GitHub in Settings", command };
 }
 
 /** The most track repos the github check reads per run, so its cost stays bounded. */

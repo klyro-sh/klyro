@@ -206,6 +206,8 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/views/SignIn.tsx",
   "web/src/views/Authorize.tsx",
   "web/src/views/RuntimeSignIn.tsx",
+  "web/src/views/CodeHostSignIn.tsx",
+  "web/src/views/SignInRun.tsx",
   "web/src/views/PasskeyNotice.tsx",
   "web/src/views/Inbox.tsx",
   "web/src/views/inbox/**",
