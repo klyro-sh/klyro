@@ -440,7 +440,7 @@ describe("a second scan of the same head", () => {
     const first = readOf(await w.load());
     stdout = "1.52.0";
     fails = true;
-    await w.make();
+    expect((await w.make())[0]).toBe(`SBOM of aaaaaaa: 1 lockfile, 1 package; an earlier version's is kept for ${LOCK} (exit 2: it printed nothing)`);
     expect(await w.load()).toMatchObject({ tool: "1.52.0" });
     expect(readOf(await w.load())).toEqual({ ...first, tool: "1.51.0" });
     fails = false;
@@ -497,6 +497,12 @@ describe("secrets, sign-ins and odd text", () => {
     encodeURIComponent("https://user:token@host/x"),
     encodeURIComponent(encodeURIComponent("https://user:token@host/x")),
     "https://user:token%40host/x",
+    "https://user:token%2Fa%3Fb%23c%20d@host/x",
+    "https://to%2Fken:token@host/x",
+    encodeURIComponent("https://user:token%2Fa%20b@host/x"),
+    encodeURIComponent(encodeURIComponent("https://user:token%2Fa@host/x")),
+    "https:%2F%2Fuser:token%252Fa%40host%2Fx",
+    "%2F%2Fuser%3Atoken%40host%2Fx",
   ])("takes the sign-in out of %s, wherever it stands", async (address) => {
     const purl = `pkg:npm/left@${address}`;
     const w = await entryFor((out) =>
@@ -516,14 +522,14 @@ describe("secrets, sign-ins and odd text", () => {
   });
 
   it("keeps an address, a scoped name and an alias without a sign-in as they are", async () => {
-    const texts = ["https://registry.npmjs.org/@scope/x/-/x-1.0.0.tgz", "npm:@scope/x@1.0.0", "pkg:npm/%40scope/x@1.0.0", "https://host/a%40b"];
+    const texts = ["https://registry.npmjs.org/@scope/x/-/x-1.0.0.tgz", "npm:@scope/x@1.0.0", "pkg:npm/%40scope/x@1.0.0", "https://host/a%40b", encodeURIComponent("https://host/@scope/x"), encodeURIComponent("@scope/x@1.0.0")];
     const { entry } = await entryFor((out) => writeDocuments(out, cyclonedx({ texts })));
     expect(entry).toMatchObject({ cyclonedx: { texts } });
   });
 
   it("reads a long text of slashes in a short time", async () => {
     const started = performance.now();
-    await entryFor((out) => writeDocuments(out, cyclonedx({ a: "/".repeat(MB), b: "https://x".repeat(100_000), c: `https://${"%25".repeat(300_000)}` })));
+    await entryFor((out) => writeDocuments(out, cyclonedx({ a: "/".repeat(MB), d: "%2F".repeat(300_000), b: "https://x".repeat(100_000), c: `https://${"%25".repeat(300_000)}` })));
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 

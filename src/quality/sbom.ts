@@ -54,7 +54,9 @@ const readLockfileSchema = z.object({
   tool: z.string().optional(),
 });
 type ReadLockfile = z.infer<typeof readLockfileSchema>;
-const lockfileSchema = z.union([readLockfileSchema, z.object({ file: z.string(), problem: z.string() })]);
+const problemSchema = z.object({ file: z.string(), problem: z.string() });
+type Problem = z.infer<typeof problemSchema>;
+const lockfileSchema = z.union([readLockfileSchema, problemSchema]);
 export type SbomLockfile = z.infer<typeof lockfileSchema>;
 
 const sbomRecordSchema = z.strictObject({
@@ -192,12 +194,15 @@ async function makeOne(making: Making, commit: string): Promise<string | { reado
   });
 
   const entries: SbomLockfile[] = [];
+  /** The problems of the runs after which an earlier entry was kept. The record does not hold them. */
+  const failedAgain: Problem[] = [];
   let bytes = 0;
   const readAll = async (dir: string): Promise<void> => {
     for (const [i, file] of lockfiles.entries()) {
       const kept = earlier[i];
       const entry = kept?.tool === tool ? kept : await readLockfile(making, about, dir, file, nameOf(file));
       const chosen = "problem" in entry && kept !== undefined ? kept : entry;
+      if (chosen !== entry && "problem" in entry) failedAgain.push(entry);
       entries.push(chosen);
       // Counted on the way, so that not every document of a commit over the limit is in memory at once.
       bytes += Buffer.byteLength(JSON.stringify(chosen));
@@ -224,7 +229,7 @@ async function makeOne(making: Making, commit: string): Promise<string | { reado
   await ensurePrivateDir(dirname(dirname(file)));
   await ensurePrivateDir(dirname(file));
   await writeFileAtomic(file, text);
-  return recordLine(record, values);
+  return recordLine(record, failedAgain, values);
 }
 
 function withoutOwnTool({ tool, ...entry }: ReadLockfile, own: string): ReadLockfile {
@@ -386,16 +391,23 @@ function licencesOf(spdx: Documents["spdx"]): Map<string, string> {
 }
 
 /**
- * The start of an address's host part and all of that part, plain or
- * percent-encoded, also more than once. The part ends where a URL parser ends
- * it, and the last `@` in it ends the sign-in. It matches with no `@` too, so
- * that a long text is read once and not again from each slash.
+ * The start of an address's host part and all of that part, which ends where a
+ * URL parser ends it; the last `@` in it ends the sign-in. Both patterns match
+ * with no `@` too, so that a long text is read once and not again from each slash.
  */
-const HOST_PART = /((?::|%(?:25)*3A)(?:[\\/]|%(?:25)*(?:2F|5C))+|(?:[\\/]|%(?:25)*(?:2F|5C)){2,})((?:[^\s\\/?#%]+|%(?!(?:25)*(?:2F|5C|3F|23|20|0[9AD])))*)/gi;
+const HOST_PART = /((?::|%(?:25)*3A)[\\/]+|[\\/]{2,})([^\s\\/?#]*)/gi;
+/**
+ * The same for an address that is percent-encoded, also more than once. Only a
+ * character encoded as often as the address's own slashes ends the part: one
+ * encoded more often is a part of the sign-in, such as a slash in a password.
+ */
+const ENCODED_HOST_PART = /((?:(?::|%(?:25)*3A)%((?:25)*)(?:2F|5C)|%((?:25)*)(?:2F|5C)%\3(?:2F|5C))(?:%\2\3(?:2F|5C))*)((?:[^\s\\/?#%]+|%(?!\2\3(?:2F|5C|3F|23|20|0[9AD])))*)/gi;
 const LAST_AT = /^.*(?:@|%(?:25)*40)/is;
 
 function withoutSignIn(text: string): string {
-  return text.replace(HOST_PART, (_all, start: string, host: string) => `${start}${host.replace(LAST_AT, "")}`);
+  return text
+    .replace(HOST_PART, (_all, start: string, host: string) => `${start}${host.replace(LAST_AT, "")}`)
+    .replace(ENCODED_HOST_PART, (_all, start: string, _depth: string, _otherDepth: string, host: string) => `${start}${host.replace(LAST_AT, "")}`);
 }
 
 /** A document with no sign-in in an address of any of its texts. */
@@ -408,9 +420,10 @@ function withoutSignIns<T>(value: T): T {
 
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 
-function recordLine(record: SbomRecord, values: StoredValues | undefined): string {
+function recordLine(record: SbomRecord, failedAgain: readonly Problem[], values: StoredValues | undefined): string {
   const read = record.lockfiles.filter((entry) => "packages" in entry);
-  const failed = record.lockfiles.flatMap((entry) => ("problem" in entry ? [`${shown(entry.file, values)} (${shown(entry.problem, values)})`] : []));
+  const reason = ({ file, problem }: Problem) => `${shown(file, values)} (${shown(problem, values)})`;
+  const failed = record.lockfiles.flatMap((entry) => ("problem" in entry ? [reason(entry)] : []));
   const packages = read.reduce((sum, entry) => sum + entry.packages.length, 0);
   const listed = (items: readonly string[], more = 0) => {
     const rest = items.length + more - MAX_LISTED;
@@ -419,6 +432,7 @@ function recordLine(record: SbomRecord, values: StoredValues | undefined): strin
   return [
     `SBOM of ${record.commit.slice(0, 7)}: ${counted(read.length, "lockfile")}, ${counted(packages, "package")}`,
     ...(failed.length > 0 ? [`without ${listed(failed)}`] : []),
+    ...(failedAgain.length > 0 ? [`an earlier version's is kept for ${listed(failedAgain.map(reason))}`] : []),
     ...(record.leftOut.length > 0 ? [`left out: ${listed(record.leftOut.map((name) => shown(name, values)), record.leftOutMore)}`] : []),
   ].join("; ");
 }
