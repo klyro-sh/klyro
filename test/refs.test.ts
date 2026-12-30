@@ -7,6 +7,7 @@ import {
   compareTickets,
   formatChangeRef,
   formatTicketRef,
+  linearIssue,
   parseChangeRef,
   parseRepoText,
   parseTicketRef,
@@ -211,5 +212,14 @@ describe("addressedId", () => {
     "https://linear.app/acme/project/APP-123",
   ])("gives nothing for %j", (text) => {
     expect(addressedId(text)).toBeUndefined();
+  });
+});
+
+describe("linearIssue", () => {
+  it("gives a Linear ticket's workspace and id as its address does, and nothing for a GitHub ticket", () => {
+    const ticket = parseTicketRef("linear:acme:o/r:app-123");
+    expect(linearIssue(ticket)).toEqual({ workspace: "acme", id: "APP-123" });
+    expect(addressedId(ticketUrl(ticket))).toEqual({ provider: "linear", ...linearIssue(ticket) });
+    expect(linearIssue(parseTicketRef("o/r#123"))).toBeUndefined();
   });
 });

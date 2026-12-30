@@ -1,5 +1,5 @@
 // What the Board's search finds, in what order, and what it says of it. Without React; it works on the answer the page has.
-import { addressedId, changeRepoKey, changeShortId, ticketRepoKey, ticketShortId, ticketUrl } from "../../../../src/refs";
+import { addressedId, changeRepoKey, changeShortId, linearIssue, ticketRepoKey, ticketShortId } from "../../../../src/refs";
 import type { NowView, TicketCard, TrackBoard, TriagePull } from "../../../../src/web/shared";
 import { phoneStagesOf, type Stage, type StageCard, stagesOf } from "./stages";
 import { readPull, refsOf } from "./ticket-state";
@@ -81,19 +81,33 @@ function matchAll(words: readonly Word[], findable: Findable): Match | undefined
 
 const lower = (...texts: string[]) => texts.map((text) => text.toLowerCase());
 
-/** Whether a ticket's card matches. `track` is its track's name as the page shows it. */
-export function matchTicket(words: readonly Word[], card: Pick<TicketCard, "ref" | "title" | "related">, track: string): Match | undefined {
+type SearchedCard = Pick<TicketCard, "ref" | "title" | "related">;
+
+/** What each card can be found by without its track's name. A card is the same object until the next answer, so each is read once per answer. */
+const ownFindables = new WeakMap<SearchedCard, Findable>();
+
+function findableOf(card: SearchedCard): Findable {
+  const kept = ownFindables.get(card);
+  if (kept !== undefined) return kept;
   const { ticket, pull } = refsOf(card);
-  const address = ticket === undefined ? undefined : addressedId(ticketUrl(ticket));
-  const linear = address?.provider === "linear" ? { id: address.id.toLowerCase(), workspace: address.workspace } : undefined;
-  return matchAll(words, {
-    texts: lower(card.title, track),
+  const issue = ticket === undefined ? undefined : linearIssue(ticket);
+  const linear = issue === undefined ? undefined : { id: issue.id.toLowerCase(), workspace: issue.workspace };
+  const findable: Findable = {
+    texts: lower(card.title),
     numbers: [
       ...(linear !== undefined ? [{ digits: linear.id.slice(linear.id.lastIndexOf("-") + 1) }] : ticket !== undefined ? [{ digits: ticketShortId(ticket), repo: ticketRepoKey(ticket) }] : []),
       ...(pull !== undefined ? [{ digits: changeShortId(pull), repo: changeRepoKey(pull) }] : []),
     ],
     ...(linear !== undefined ? { linear } : {}),
-  });
+  };
+  ownFindables.set(card, findable);
+  return findable;
+}
+
+/** Whether a ticket's card matches. `track` is its track's name as the page shows it. */
+export function matchTicket(words: readonly Word[], card: SearchedCard, track: string): Match | undefined {
+  const own = findableOf(card);
+  return matchAll(words, { ...own, texts: [...own.texts, ...lower(track)] });
 }
 
 /** Whether one of the triage's pull requests matches. */

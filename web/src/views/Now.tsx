@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { NeedItem, NowView, SessionRow, ShippedView, TrackBoard } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
@@ -12,7 +12,7 @@ import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
 import { useOpenTicket } from "./now/open-ticket";
 import { PhoneBoard } from "./now/PhoneBoard";
-import { type FoundTrack, findStages, findTracks, foundText, placed, wordsOf } from "./now/search";
+import { type Found, type FoundStage, type FoundTrack, findStages, findTracks, foundText, placed, wordsOf } from "./now/search";
 import { SearchField } from "./now/SearchField";
 import { type CardsProps, FoundCards, type Paging, type Part, StageCards, useExpandedStages } from "./now/StageCards";
 import { lastMerged, stagesOf, trusted, unknownStages } from "./now/stages";
@@ -103,14 +103,19 @@ export function Now() {
   const merges = shipped.error === undefined ? shipped.data : undefined;
 
   const canSearch = tracks.length > 0 || (data?.triage?.pulls.length ?? 0) > 0;
-  const words = canSearch ? wordsOf(typed) : [];
-  const searched = data !== undefined && words.length > 0 ? data : undefined;
-  const wide = searched !== undefined && !narrow ? findTracks(searched, words, nameOn) : undefined;
-  const phone = searched !== undefined && narrow ? findStages(searched, words, nameOn) : undefined;
+  // Kept between renders: only an answer, the text, the width or a track's name changes it. Undefined without a search.
+  const found = useMemo((): { readonly wide?: Found<FoundTrack>; readonly phone?: Found<FoundStage> } | undefined => {
+    const words = wordsOf(typed);
+    if (data === undefined || !canSearch || words.length === 0) return undefined;
+    const all = data.tracks.map((t) => t.ref);
+    const name = (ref: string) => nameAmong(ref, all, names);
+    return narrow ? { phone: findStages(data, words, name) } : { wide: findTracks(data, words, name) };
+  }, [data, canSearch, typed, narrow, names]);
+  const { wide, phone } = found ?? {};
   const count = (wide ?? phone)?.count;
   const paging: Paging = { of: (key) => pressed.get(key) ?? 0, more: (key) => setPressed((now) => new Map(now).set(key, (now.get(key) ?? 0) + 1)) };
   /** Where the focus goes from what a search found; null without one. */
-  const searchField = () => (searched === undefined ? null : field.current);
+  const searchField = () => (found === undefined ? null : field.current);
   const row = (board: TrackBoard, found?: FoundTrack) => (
     <Track
       key={board.ref}
@@ -145,7 +150,7 @@ export function Now() {
       </p>
       {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
-        <FocusKeeper keeps={(at) => keepsInList(at) || (searched !== undefined && at.closest(FOUND) !== null)} target={(lost) => targetInList(lost, heading.current, searchField())}>
+        <FocusKeeper keeps={(at) => keepsInList(at) || (found !== undefined && at.closest(FOUND) !== null)} target={(lost) => targetInList(lost, heading.current, searchField())}>
           <ListDetail
             shape="panel"
             listLabel="Board"

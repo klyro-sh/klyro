@@ -9,7 +9,7 @@
  *
  * GitHub tickets retain their bare keys. Linear tickets carry an explicit workspace and repo.
  */
-import { linearAddressed, linearRefs } from "./linear/refs.js";
+import { linearAddressed, linearParts, linearRefs } from "./linear/refs.js";
 import { githubAddressedKey, githubRefs } from "./github/refs.js";
 import { safeText } from "./text.js";
 export { ChangeRefError, TicketRefError } from "./github/refs.js";
@@ -115,6 +115,13 @@ export function addressedId(text: string): AddressedId | undefined {
   if (key !== undefined) return { provider: "github", key };
   const issue = linearAddressed(text);
   return issue === undefined ? undefined : { provider: "linear", ...issue };
+}
+
+/** The workspace and the id of a Linear ticket, as `addressedId` gives them; undefined for a ticket of another tracker. */
+export function linearIssue(ref: TicketRef): { readonly workspace: string; readonly id: string } | undefined {
+  if (ref.provider !== "linear") return undefined;
+  const { workspace, id } = linearParts(ref.key);
+  return { workspace, id };
 }
 
 /** The ref as Klyro writes it in stored files and output: the bare key. */
