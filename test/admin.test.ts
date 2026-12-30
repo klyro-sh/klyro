@@ -470,6 +470,24 @@ describe("Health", () => {
       ]);
     });
 
+    it("show an approved pull request that does not merge with the reason, and none before it is raised", async () => {
+      const s = await serve();
+      const now = s.clock.now();
+      const waits = (n: number, over: Partial<Signal>): Signal => ({ kind: "approved-not-merged", ticket: `o/r#${n}`, track: "o/r#1", pr: `o/r#${n + 1000}`, why: "quality-gate", count: 2, since: now - 2 * HOUR, ...over });
+      await keep(s, [waits(2, {}), waits(3, { count: 4, level: 3, since: now - 4 * HOUR, raisedAt: now - HOUR })]);
+      expect((await read(s)).signals).toEqual([
+        {
+          kind: "approved-not-merged",
+          ticket: "o/r#3",
+          track: "o/r#1",
+          pr: "o/r#1003",
+          count: 4,
+          since: new Date(now - 4 * HOUR).toISOString(),
+          text: "o/r#1003 has been approved for at least 4 hours and has not merged: the quality gate has not passed",
+        },
+      ]);
+    });
+
     it("are the 100 with the newest change", async () => {
       const s = await serve();
       const now = s.clock.now();

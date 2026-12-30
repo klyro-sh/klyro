@@ -13112,6 +13112,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "approved-not-merged",
               "conflicted-often",
               "holds-up-many",
               "many-review-rounds"

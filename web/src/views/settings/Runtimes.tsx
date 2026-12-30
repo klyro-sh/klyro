@@ -9,9 +9,10 @@ import { ConfigFieldRow, type RowProps } from "./ConfigSection";
 import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
+import { NamesContext, NamesStatus, NEW_PROVIDER, ProviderFields, ProviderRow, useStoredNames } from "./RuntimeProvider";
 import { type RuntimeCheckState, RuntimesHead, RuntimeStatusLines, useRuntimeChecks } from "./RuntimeStatus";
 import { confirmed, SettingLinks, SettingRow, settingLabel, ShownSettingRow, useDraft } from "./SettingRow";
-import { invalid, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
+import { invalid, invalidLocal, invalidProvider, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, type ProviderDraft, providerValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
 
 interface Runtime {
   readonly id: string;
@@ -42,10 +43,12 @@ export function Runtimes({ fields, save, shown }: { fields: readonly ConfigField
   const runtimes = runtimesOf(fields);
   const onMac = useStaysOnMac()("runtimes");
   const checks = useRuntimeChecks(shown, configuredText(runtimes, fields));
+  const [newKind, setNewKind] = useState<RuntimeKind>("claude-code");
+  const names = useStoredNames(shown, !onMac && (newKind === "opencode" || runtimes.some(({ kind }) => kind === "opencode")));
   const [removed, setRemoved] = useState(NO_RESULT);
   const status = useRef<HTMLParagraphElement>(null);
   return (
-    <>
+    <NamesContext value={names}>
       <RuntimesHead checks={checks} />
       {runtimes.map((runtime) => (
         <RuntimeCard
@@ -67,10 +70,11 @@ export function Runtimes({ fields, save, shown }: { fields: readonly ConfigField
           <p ref={status} className="status" role="status" tabIndex={-1}>
             {removed.text}
           </p>
-          <AddRuntime taken={runtimes.map(({ id }) => id)} save={save} onAdd={() => setRemoved(NO_RESULT)} />
+          <NamesStatus />
+          <AddRuntime taken={runtimes.map(({ id }) => id)} kind={newKind} setKind={setNewKind} save={save} onAdd={() => setRemoved(NO_RESULT)} />
         </>
       )}
-    </>
+    </NamesContext>
   );
 }
 
@@ -95,7 +99,7 @@ function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRem
   );
 }
 
-/** A setting the page only shows, a codex runtime's model server or an opencode one's provider: its value as text, with the command that changes it. */
+/** A setting the page only shows, a codex runtime's model server: its value as text, with the command that changes it. */
 function TerminalOnlyRow({ field: { key, value, set }, saved }: RowProps) {
   return (
     <ShownSettingRow
@@ -112,7 +116,7 @@ function TerminalOnlyRow({ field: { key, value, set }, saved }: RowProps) {
 }
 
 /** The settings whose row is not the one of their type. */
-const OWN_ROWS: Readonly<Partial<Record<RuntimeSetting, ComponentType<RowProps>>>> = { local: LocalRow, localModel: TerminalOnlyRow, provider: TerminalOnlyRow };
+const OWN_ROWS: Readonly<Partial<Record<RuntimeSetting, ComponentType<RowProps>>>> = { local: LocalRow, localModel: TerminalOnlyRow, provider: ProviderRow };
 
 /** Removes a runtime, once nothing names it: until then it links to each row that does. */
 function RemoveRuntime({ id, kind, fields, save, onRemoved }: Runtime & { fields: readonly ConfigField[]; save: Save; onRemoved: (result: SettingResult) => void }) {
@@ -238,21 +242,19 @@ function LocalRow({ field: { key }, saved, save }: RowProps) {
 }
 
 /** What adding a runtime means, asked once before it is sent. */
-function addQuestion(id: string, kind: RuntimeKind, program: string): string {
+function addQuestion(id: string, kind: RuntimeKind, program: string, { api, model, secret }: ProviderDraft): string {
   const until = "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it";
   const local = kind === "local-pi" ? ", but klyro local-ask can call it at once" : "";
-  return `Klyro may then run the program ${program} as you, for the runtime ${id}, and runs it at once to check it. ${until}${local}. Add it?`;
+  const provider = kind === "opencode" ? ` Once something uses it, what it sends goes to ${api}'s API as the model ${model}, is billed to the key stored as ${secret}, and no real OpenCode has run it.` : "";
+  return `Klyro may then run the program ${program} as you, for the runtime ${id}, and runs it at once to check it. ${until}${local}.${provider} Add it?`;
 }
 
-/** The kinds the form offers. An `opencode` runtime is added in a terminal, as a line there says. */
-const FORM_KINDS = RUNTIME_KINDS.filter((kind) => kind !== "opencode");
-
 /** The form that adds a runtime: an id, a kind and what that kind needs. The server decides; a refusal keeps what was typed. */
-function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Save; onAdd: () => void }) {
+function AddRuntime({ taken, kind, setKind, save, onAdd }: { taken: readonly string[]; kind: RuntimeKind; setKind: (kind: RuntimeKind) => void; save: Save; onAdd: () => void }) {
   const [idText, setId] = useState("");
-  const [kind, setKind] = useState<RuntimeKind>("claude-code");
   const [commandText, setCommand] = useState("");
   const [local, setLocal] = useState(NEW_LOCAL);
+  const [provider, setProvider] = useState(NEW_PROVIDER);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(NO_RESULT);
   const id = idText.trim();
@@ -261,11 +263,13 @@ function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Sa
   const idError = invalidRuntimeId(id, taken);
   // The check of a command's own row; empty leaves the kind's own program.
   const commandError = command === "" ? undefined : invalid(`runtimes.${DEFAULT_RUNTIME_ID}.command`, command);
-  const ready = idError === undefined && (kind === "local-pi" ? isValid(local) : commandError === undefined);
-  const value = JSON.stringify(kind === "local-pi" ? { kind, local: localValue(local) } : { kind, ...(command !== "" ? { command } : {}) });
+  const ready = idError === undefined && (kind === "local-pi" ? isValid(local) : commandError === undefined && (kind !== "opencode" || Object.keys(invalidProvider(provider)).length === 0));
+  const value = JSON.stringify(
+    kind === "local-pi" ? { kind, local: localValue(local) } : { kind, ...(command !== "" ? { command } : {}), ...(kind === "opencode" ? { provider: providerValue(provider) } : {}) },
+  );
   const program = kind === "local-pi" ? RUNTIME_PROGRAMS[local.server] : command !== "" ? command : RUNTIME_PROGRAMS[kind];
   const add = async () => {
-    if (busy || !ready || !window.confirm(addQuestion(id, kind, program))) return;
+    if (busy || !ready || !window.confirm(addQuestion(id, kind, program, providerValue(provider)))) return;
     setBusy(true);
     setResult(NO_RESULT);
     onAdd();
@@ -277,6 +281,7 @@ function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Sa
     setKind("claude-code");
     setCommand("");
     setLocal(NEW_LOCAL);
+    setProvider(NEW_PROVIDER);
   };
   return (
     <form
@@ -289,17 +294,14 @@ function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Sa
       }}
     >
       <h4 id="add-runtime">Add a runtime</h4>
-      <p className="muted small setting-note">
-        Add an OpenCode runtime in a terminal: <code>{"klyro config set runtimes.<id> '<json>'"}</code>
-      </p>
       <TextField label="New runtime id" hint="Such as second or codex" error={id === "" ? undefined : idError} value={idText} disabled={busy} autoComplete="off" onChange={(e) => setId(e.target.value)} />
-      <Select label="New runtime kind" options={FORM_KINDS.map((known) => ({ value: known, label: known }))} value={kind} disabled={busy} onChange={(next) => setKind(next as RuntimeKind)} />
+      <Select label="New runtime kind" options={RUNTIME_KINDS.map((known) => ({ value: known, label: known }))} value={kind} disabled={busy} onChange={(next) => setKind(next as RuntimeKind)} />
       {kind === "local-pi" ? (
         <LocalFields of="New runtime" draft={local} onChange={setLocal} disabled={busy} />
       ) : (
         <TextField
           label="New runtime command"
-          hint={`A name on PATH or an absolute path. Empty runs ${RUNTIME_PROGRAMS[kind]}.`}
+          hint={`A name on PATH or an absolute path. Empty runs ${RUNTIME_PROGRAMS[kind]}.${kind === "opencode" ? " It must be OpenCode's own program file, not a script around it." : ""}`}
           error={commandError}
           value={commandText}
           disabled={busy}
@@ -307,6 +309,7 @@ function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Sa
           onChange={(e) => setCommand(e.target.value)}
         />
       )}
+      {kind === "opencode" && <ProviderFields of="New runtime" draft={provider} onChange={setProvider} disabled={busy} />}
       <div className="pending">
         {ready && <code>{configCommand(key, value)}</code>}
         <Button type="submit" disabled={!ready} busy={busy}>

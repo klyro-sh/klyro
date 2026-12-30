@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import { configSchema } from "../config.js";
+import type { Inbox } from "../decisions/inbox.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { SessionService } from "../sessions/service.js";
@@ -31,6 +32,8 @@ export interface RunnerDeps {
   readonly overlaps: Pick<OverlapChecker, "inFlight">;
   /** The approved sections of the tickets published from drafts. */
   readonly sections: PublishedSections;
+  /** Where the owner is asked about a changed section. */
+  readonly inbox: Pick<Inbox, "post" | "viewOf" | "store">;
   /** clerk.json's watchdog entries, to name a held ticket's other ticket whose worker has stalled. */
   readonly stalls: () => Promise<readonly StallEntry[]>;
   /** Without `watchdog`, the schema's default threshold, as the watchdog uses. */
@@ -252,8 +255,8 @@ export class PipelineRunner {
    * flight are read at most once per call.
    *
    * A published ticket whose approved section changed is skipped before its
-   * brief is read, and holds no other ticket. With `write`, its manager is told
-   * and an owner's edit is recorded.
+   * brief is read, and holds no other ticket. With `write`, its manager is told,
+   * the owner is asked, and an owner's edit or signed yes is recorded.
    */
   private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean; write: boolean }): Promise<PeekRun> {
     const sections = new SectionGate(this.deps, options);
@@ -288,6 +291,7 @@ export class PipelineRunner {
         notes.push(`${name}: GitHub is rate limited; claims nothing from a cached copy`);
         continue;
       }
+      await sections.sweep(view.track, notes);
       for (const t of view.track.tickets) read.push({ ref: t.ref, status: t.status, closed: t.closed });
       if (view.track.closed) {
         notes.push(`${name}: the track issue is closed`);
@@ -306,7 +310,7 @@ export class PipelineRunner {
     const step = async (scan: TrackScan): Promise<Examined | undefined> => {
       const { entry, notes } = scan;
       for (let t = scan.tickets[scan.next++]; t !== undefined; t = scan.tickets[scan.next++]) {
-        const changed = await sections.problem(entry.ref, t.ref);
+        const changed = await sections.problem(entry.ref, t.ref, notes);
         if (changed !== undefined) {
           notes.push(`${formatTicketRef(t.ref)}: not claimed: ${changed}`);
           continue;
@@ -438,11 +442,11 @@ export class PipelineRunner {
       if (view.track.closed) throw new Refusal(`the track ${track} is closed`);
       const why = whyNotStartable(ticket);
       if (why !== undefined) throw new Refusal(`${name} cannot start: ${why}`);
-      const changed = await new SectionGate(this.deps, { write: true }).problem(entry.ref, ticket.ref);
+      const notes: string[] = [];
+      const changed = await new SectionGate(this.deps, { write: true }).problem(entry.ref, ticket.ref, notes);
       if (changed !== undefined) throw new Refusal(`${name} is not claimed: ${changed}`);
       const checked = await this.briefProblem(ticket.ref, entry.switches.requireBriefReview);
       if ("why" in checked) throw new Refusal(`${name} is not claimed: ${checked.why}`);
-      const notes: string[] = [];
       const files = readyFiles(ticket.ref, checked.read, notes);
       if (files.length > 0) {
         const inFlight = await this.readInFlight(notes);

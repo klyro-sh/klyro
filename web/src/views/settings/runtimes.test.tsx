@@ -35,6 +35,8 @@ let unsandboxed: string | undefined;
 let passkey: boolean;
 let calls: Call[];
 let routes: Record<string, unknown>;
+/** The names the secret store has. */
+let stored: string[];
 let agree: boolean;
 let confirm: ReturnType<typeof vi.fn>;
 
@@ -93,6 +95,7 @@ beforeEach(() => {
   allowPreview = false;
   model = null;
   passkey = true;
+  stored = ["mail", "opencode-key", "klyro-push-x"];
   calls = [];
   agree = true;
   confirm = vi.fn(() => agree);
@@ -101,6 +104,7 @@ beforeEach(() => {
     "GET /api/roles": () => roles(),
     "GET /api/admin/remote": () => ({ enabled: false, login: null, localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered: passkey }, full: false }),
     "GET /api/admin/config": () => view(),
+    "GET /api/environments": () => namesAnswer(),
     "POST /api/admin/sign": { challenge: "abc" },
     "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
       store(key, value);
@@ -123,6 +127,9 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "credentials");
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
+
+const namesAnswer = () => ({ version: "v", passkey: "registered", environments: [], bindings: [], stored });
+const reads = () => calls.filter((c) => c.path === "/api/environments").length;
 
 const card = (id: string): HTMLElement | null => document.getElementById(`runtime-${id}`)?.closest("section") ?? null;
 const cardOf = (id: string) => {
@@ -156,9 +163,9 @@ const options = (label: string) => optionsOf(screen.getByLabelText(label)).map((
 
 const labels = (label: string) => optionsOf(screen.getByLabelText(label)).map((o) => o.label);
 
-async function open(path = "/settings?section=safety") {
+async function open(path = "/settings?section=safety", remote = false) {
   at(path);
-  render(<App />);
+  render(<App remote={remote} />);
   await waitFor(() => expect(card("claude-code")).not.toBeNull());
   await waitFor(() => expect(document.querySelector('[data-setting="defaultRuntime"]')).not.toBeNull());
 }
@@ -189,23 +196,6 @@ describe("the runtimes in Safety", () => {
     expect(row.querySelector(".setting-value")?.textContent).toBe(JSON.stringify(localModel));
     expect(within(row).getByText(`klyro config set runtimes.own.localModel '${JSON.stringify(localModel)}'`)).toBeTruthy();
     expect(row.querySelectorAll("input, .k-select, button")).toHaveLength(0);
-  });
-
-  it("shows an opencode runtime's provider as text, with the command that changes it", async () => {
-    const provider = { api: "anthropic", model: "m-1", secret: "opencode-key" };
-    entries = { oc: { kind: "opencode", provider } };
-    await open();
-    expect(input("runtimes.oc.command").value).toBe("opencode");
-    const row = rowOf("runtimes.oc.provider");
-    expect(row.querySelector(".setting-value")?.textContent).toBe(JSON.stringify(provider));
-    expect(within(row).getByText(`klyro config set runtimes.oc.provider '${JSON.stringify(provider)}'`)).toBeTruthy();
-    expect(row.querySelectorAll("input, .k-select, button")).toHaveLength(0);
-  });
-
-  it("offers no OpenCode runtime in the form, and says that one is added in a terminal", async () => {
-    await open();
-    expect(screen.getByText("klyro config set runtimes.<id> '<json>'")).toBeTruthy();
-    expect(optionsOf(formField("kind")).map((o) => o.value)).toEqual(["claude-code", "codex", "local-pi"]);
   });
 
   it("asks before the guard of the second one is turned off, then signs and posts it once", async () => {
@@ -379,6 +369,260 @@ describe("the form that adds a runtime", () => {
     expect(formStatus()).toBe("Not changed: a runtime with this id is there");
     expect([formField("id").value, chosen(formField("kind")), formField("command").value]).toEqual(["new-one", "codex", "/opt/codex"]);
     expect(card("new-one")).toBeNull();
+  });
+});
+
+describe("an OpenCode runtime", () => {
+  const PROVIDER = { api: "anthropic", model: "m-1", secret: "opencode-key" };
+  const KEY = "runtimes.oc.provider";
+  const LOOKS_LIKE_A_KEY = "This looks like an API key. Store it with klyro secret set <name>.";
+  const COULD_NOT_READ = "Klyro could not read the names of the stored secrets. Type the name; klyro secret list in a terminal shows them.";
+  const COULD_NOT_LIST = "Klyro could not list the stored secrets; klyro secret list says why.";
+  const part = (name: string) => within(rowOf(KEY)).getByLabelText(`oc: Provider ${name}`) as HTMLInputElement;
+  const parts = () => [chosen(part("provider")), part("model").value, chosen(part("key"))];
+  const again = (within_: HTMLElement) => within(within_).getByRole("button", { name: /^Read the names again/ }) as HTMLButtonElement;
+  const describedBy = (field: HTMLElement) => (field.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join("|");
+  const said = () => document.querySelector('[role="status"][data-names-status]')?.textContent;
+  const withCard = () => void (entries = { ...entries, oc: { kind: "opencode", provider: PROVIDER } });
+  const settled = (field: () => HTMLInputElement) => waitFor(() => expect(field().disabled).toBe(false));
+  const openForm = async () => {
+    await open();
+    type(formField("id"), "oc");
+    type(formField("kind"), "opencode");
+    await settled(() => formField("key"));
+  };
+  const openCard = async () => {
+    withCard();
+    await open();
+    await settled(() => part("key"));
+  };
+
+  it("is offered in the form as every kind is, and only it has a provider, a model and a key", async () => {
+    await open();
+    expect(optionsOf(formField("kind")).map((o) => o.value)).toEqual(["claude-code", "codex", "local-pi", "opencode"]);
+    const shown = () => ["command", "provider", "model", "key"].filter((name) => within(form()).queryByLabelText(`New runtime ${name}`) !== null);
+    for (const kind of ["codex", "local-pi", "claude-code"]) {
+      type(formField("kind"), kind);
+      expect(shown(), kind).toEqual(kind === "local-pi" ? ["model"] : ["command"]);
+    }
+    expect(reads()).toBe(0);
+    type(formField("kind"), "opencode");
+    expect(shown()).toEqual(["command", "provider", "model", "key"]);
+    expect(describedBy(formField("command"))).toContain("It must be OpenCode's own program file, not a script around it.");
+    expect(chosen(formField("provider"))).toBe("anthropic");
+    expect(formField("model").value).toBe("");
+    expect(describedBy(formField("model"))).toBe("The model's id at that provider");
+    expect(formField("key").disabled).toBe(true);
+    expect(describedBy(formField("key"))).toContain("Klyro is reading the names of the stored secrets.");
+    await settled(() => formField("key"));
+    expect(optionsOf(formField("key")).map((o) => o.label)).toEqual(["Choose…", "mail", "opencode-key"]);
+    expect(describedBy(formField("key"))).toBe("Never put the key itself here. Store it in a terminal with klyro secret set <name>.|Stored secrets to choose from: 2.");
+    expect(said()).toBe("Stored secrets to choose from: 2.");
+    // Another kind and back: the names stay.
+    type(formField("kind"), "codex");
+    type(formField("kind"), "opencode");
+    expect(reads()).toBe(1);
+  });
+
+  it.each([
+    ["", {}],
+    ["/opt/opencode", { command: "/opt/opencode" }],
+  ])("is added with one question and one signed entry, with the command %j", async (command, more) => {
+    await openForm();
+    type(formField("command"), command);
+    type(formField("provider"), "openai");
+    type(formField("model"), " m-2 ");
+    type(formField("key"), "opencode-key");
+    agree = false;
+    await click(addButton());
+    const asked = String(confirm.mock.calls[0]?.[0]);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(asked).toContain(`the program ${command === "" ? "opencode" : command} as you, for the runtime oc,`);
+    expect(asked).toContain("Once something uses it, what it sends goes to openai's API as the model m-2, is billed to the key stored as opencode-key, and no real OpenCode has run it.");
+    expect(bodies()).toEqual([]);
+    agree = true;
+    await click(addButton());
+    expect(bodies()).toEqual(once("runtimes.oc", JSON.stringify({ kind: "opencode", ...more, provider: { api: "openai", model: "m-2", secret: "opencode-key" } })));
+    expect([formField("id").value, chosen(formField("kind"))]).toEqual(["", "claude-code"]);
+    expect(parts()).toEqual(["openai", "m-2", "opencode-key"]);
+    type(formField("kind"), "opencode");
+    expect([formField("command").value, chosen(formField("provider")), formField("model").value, chosen(formField("key"))]).toEqual(["", "anthropic", "", ""]);
+    expect(reads()).toBe(1);
+  });
+
+  it("cannot be added until each field is valid, and a refusal of the server keeps them all", async () => {
+    await openForm();
+    expect(addButton().disabled).toBe(true);
+    type(formField("model"), "m-2");
+    expect(addButton().disabled).toBe(true);
+    type(formField("key"), "mail");
+    expect(addButton().disabled).toBe(false);
+    for (const [name, bad, good] of [["model", "a/b", "m-2"], ["model", "", "m-2"], ["key", "", "mail"], ["command", "a b", "/opt/oc"]] as const) {
+      type(formField(name), bad);
+      expect(addButton().disabled, `${name} ${bad}`).toBe(true);
+      expect(formField(name).getAttribute("aria-invalid"), `${name} ${bad}`).toBe(bad === "" ? null : "true");
+      type(formField(name), good);
+      expect(addButton().disabled, `${name} ${good}`).toBe(false);
+    }
+    routes["POST /api/admin/config"] = fail(409, "no");
+    await click(addButton());
+    expect(formStatus()).toBe("Not changed: no");
+    expect([formField("id").value, chosen(formField("kind")), formField("command").value, formField("model").value, chosen(formField("key"))]).toEqual(["oc", "opencode", "/opt/oc", "m-2", "mail"]);
+  });
+
+  it.each([
+    ["a failed read", () => fail(500, "no"), COULD_NOT_READ],
+    ["an answer without the names", () => ({ ...namesAnswer(), stored: undefined }), COULD_NOT_LIST],
+    ["an answer that is not Klyro's", () => ({}), COULD_NOT_READ],
+  ])("takes the key's name as text after %s", async (_, answer, line) => {
+    const given = answer();
+    routes["GET /api/environments"] = given;
+    await openForm();
+    const field = formField("key");
+    expect(field.matches("input")).toBe(true);
+    expect(describedBy(field)).toContain(line);
+    expect(said()).toBe(line);
+    type(formField("model"), "m-2");
+    for (const [name, error] of [["Mail", /^Must be a secret's name/], ["klyro-push-x", /Klyro's own secrets/], ["sk-made-up", /^This looks like an API key/]] as const) {
+      type(field, name);
+      expect(describedBy(field).split("|").at(-1)).toMatch(error);
+      expect(form().querySelector(".pending code")).toBeNull();
+      await act(async () => void fireEvent.submit(form()));
+    }
+    expect(bodies()).toEqual([]);
+    type(field, " mail ");
+    await click(addButton());
+    expect(bodies()).toEqual(once("runtimes.oc", JSON.stringify({ kind: "opencode", provider: { api: "anthropic", model: "m-2", secret: "mail" } })));
+  });
+
+  it("shows the empty choice alone while no secret is stored", async () => {
+    stored = [];
+    await openForm();
+    expect(optionsOf(formField("key")).map((o) => o.label)).toEqual(["Choose…"]);
+    expect(describedBy(formField("key"))).toContain("klyro secret set <name>");
+  });
+
+  it("reads the names again on a press, and keeps what was typed and picked", async () => {
+    await openForm();
+    type(formField("model"), "m-2");
+    type(formField("key"), "mail");
+    stored = ["later", "opencode-key"];
+    await click(again(form()));
+    expect(reads()).toBe(2);
+    expect(optionsOf(formField("key")).map((o) => o.label)).toEqual(["Choose…", "mail (not stored)", "later", "opencode-key"]);
+    expect([formField("id").value, formField("model").value, chosen(formField("key"))]).toEqual(["oc", "m-2", "mail"]);
+    routes["GET /api/environments"] = fail(500, "no");
+    await click(again(form()));
+    expect(formField("key").value).toBe("mail");
+    type(formField("key"), "typed");
+    routes["GET /api/environments"] = () => namesAnswer();
+    await click(again(form()));
+    expect(optionsOf(formField("key")).map((o) => o.label)).toEqual(["Choose…", "typed (not stored)", "later", "opencode-key"]);
+    expect(addButton().disabled).toBe(false);
+  });
+
+  it("reads the names once for two cards and the form, and again when Safety is shown again, where an older answer counts no more", async () => {
+    withCard();
+    entries = { ...entries, oc2: { kind: "opencode", provider: { ...PROVIDER, secret: "mail" } } };
+    const answers: ((names: string[]) => void)[] = [];
+    routes["GET /api/environments"] = () => new Promise((resolve) => answers.push((names) => resolve({ ...namesAnswer(), stored: names })));
+    await open();
+    type(formField("kind"), "opencode");
+    expect(reads()).toBe(1);
+    const tab = (name: string) => click(screen.getByRole("tab", { name }));
+    await tab("Roles");
+    await tab("Safety");
+    expect(reads()).toBe(2);
+    await act(async () => answers[1]?.(["new"]));
+    await act(async () => answers[0]?.(["old"]));
+    expect(optionsOf(formField("key")).map((o) => o.label)).toEqual(["Choose…", "new"]);
+    expect(optionsOf(part("key")).map((o) => o.label)).toEqual(["Choose…", "opencode-key (not stored)", "new"]);
+    expect(document.querySelectorAll("[data-names-status]")).toHaveLength(1);
+  });
+
+  it("reads no names before Safety shows", async () => {
+    withCard();
+    await open("/settings?section=roles");
+    expect(reads()).toBe(0);
+  });
+
+  it.each([
+    ["provider", "openai", "anthropic", { api: "openai" }],
+    ["model", " m-2 ", " m-1", { model: "m-2" }],
+    ["key", "mail", "opencode-key", { secret: "mail" }],
+  ])("changes the %s on its card with one question, and saves the whole value", async (name, next, saved, changed) => {
+    await openCard();
+    expect(parts()).toEqual(["anthropic", "m-1", "opencode-key"]);
+    expect(input("runtimes.oc.command").value).toBe("opencode");
+    expect(within(rowOf(KEY)).queryByRole("button", { name: /Reset/ })).toBeNull();
+    expect(saveOf(KEY)).toBeNull();
+    type(part(name), next);
+    expect(saveOf(KEY)).not.toBeNull();
+    type(part(name), saved);
+    expect(barLine()).toBeUndefined();
+    type(part(name), next);
+    await click(within(rowOf(KEY)).getByRole("button", { name: "Undo oc: Provider" }));
+    expect([barLine(), parts()]).toEqual([undefined, ["anthropic", "m-1", "opencode-key"]]);
+    type(part(name), next);
+    const value = { ...PROVIDER, ...changed };
+    await press(KEY);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(`${question(KEY)} It goes to ${value.api}'s API as the model ${value.model}, with the key stored as ${value.secret}.`);
+    expect(bodies()).toEqual(once(KEY, JSON.stringify(value)));
+    expect(resultOf(KEY)).toBe(`Ran: ${configCommand(KEY, JSON.stringify(value))}`);
+  });
+
+  it("sends nothing from its card after a no", async () => {
+    await openCard();
+    type(part("model"), "m-2");
+    agree = false;
+    await press(KEY);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(bodies()).toEqual([]);
+    expect(part("model").value).toBe("m-2");
+  });
+
+  it("keeps a saved name that is not stored when only the model changes", async () => {
+    stored = ["mail"];
+    await openCard();
+    expect(optionsOf(part("key")).map((o) => o.label)).toEqual(["Choose…", "opencode-key (not stored)", "mail"]);
+    type(part("model"), "m-2");
+    await press(KEY);
+    expect(bodies()).toEqual(once(KEY, JSON.stringify({ ...PROVIDER, model: "m-2" })));
+  });
+
+  it("refuses a text that starts as an API key does, and shows no command with it", async () => {
+    const pasted = "sk-made-up";
+    routes["GET /api/environments"] = fail(500, "no");
+    withCard();
+    await open();
+    await waitFor(() => expect(part("key").matches("input")).toBe(true));
+    for (const name of ["model", "key"]) {
+      type(part(name), pasted);
+      expect(describedBy(part(name)).split("|").at(-1)).toBe(LOOKS_LIKE_A_KEY);
+      expect([barCommand(), saveOf(KEY)]).toEqual([undefined, null]);
+      type(part(name), name === "model" ? "m-1" : "opencode-key");
+    }
+    type(formField("id"), "new-one");
+    type(formField("kind"), "opencode");
+    type(formField("key"), "mail");
+    type(formField("model"), pasted);
+    expect(describedBy(formField("model"))).toContain(LOOKS_LIKE_A_KEY);
+    expect(addButton().disabled).toBe(true);
+    await act(async () => void fireEvent.submit(form()));
+    expect([...document.querySelectorAll("code")].filter((code) => code.textContent?.includes(pasted))).toEqual([]);
+    expect(bodies()).toEqual([]);
+  });
+
+  it("is text on the Tailscale page, which has no form and reads no names", async () => {
+    withCard();
+    routes["GET /api/decisions"] = { decisions: [], passkey: true, remote: true, full: true };
+    routes["GET /api/admin/remote"] = { enabled: true, login: null, localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered: true }, full: true };
+    await open(undefined, true);
+    await waitFor(() => expect(within(rowOf(KEY)).getByText("Change this on Klyro's Mac.")).toBeTruthy());
+    expect(rowOf(KEY).querySelector(".setting-value")?.textContent).toBe(JSON.stringify(PROVIDER));
+    expect(rowOf(KEY).querySelectorAll("input, .k-select, button")).toHaveLength(0);
+    expect(screen.queryByRole("form", { name: "Add a runtime" })).toBeNull();
+    expect(reads()).toBe(0);
   });
 });
 

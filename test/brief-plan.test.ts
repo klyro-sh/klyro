@@ -191,6 +191,21 @@ describe("the plan of a published ticket", () => {
     expect(lines.filter((line) => line.startsWith("The approved section of "))).toHaveLength(1);
   });
 
+  it("prints a section that the owner approved with a signed decision, and when", async () => {
+    const w = await world();
+    const id = await w.published();
+    w.edit(STORE, "mallory", changeProblem);
+    expect((await w.show(STORE)).code).toBe(1);
+    const section = approvedSection(w.gh.issue(STORE).body);
+    if (section.kind !== "found") expect.fail("no section");
+    await w.store.recordSection(id, { ticket: "store", hash: section.hash, approved: { kind: "signed-decision", decision: "approve-section-x", answeredAt: EDITED } });
+    const { code, lines } = await w.show(STORE);
+    expect(code).toBe(0);
+    expect(lines).toContain(`It was changed after publishing, and the owner approved it as it stands here with a signed decision, approve-section-x, at ${EDITED}.`);
+    expect(lines.join()).not.toContain("The owner changed it after publishing");
+    expect(lines).toEqual(expect.arrayContaining(linesBetween(w.gh.issue(STORE).body).map((line) => `| ${line}`)));
+  });
+
   it("prints the owner's own change and when it was made, before and after Klyro recorded it", async () => {
     const w = await world();
     const id = await w.published();
