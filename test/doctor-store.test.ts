@@ -371,17 +371,25 @@ describe("the second look", () => {
     expect(w.clock.looksAgain).toBe(1);
   });
 
-  it.each<[what: string, change: (w: World) => Promise<unknown>]>([
-    ["was stopped", (w) => rm(egressFile(w.stateDir, "a"))],
+  it.each<[what: string, change: (w: World) => Promise<unknown>, detail?: string]>([
+    ["was stopped", (w) => rm(egressFile(w.stateDir, "a")), "on; no session uses it now"],
     ["has another port", (w) => w.session("a", PORT + 5, {})],
     ["has another environment", (w) => w.session("a", PORT, { environment: "other" })],
     ["has no environment now", (w) => w.session("a", PORT)],
-  ])("finds nothing for a session that %s", async (_, change) => {
+  ])("finds nothing for a session that %s, and does not count it", async (_, change, detail = "on; answers for 0 sessions") => {
     const w = await certified();
     await rm(w.caFile("a"));
     w.silent.add(PORT);
     w.clock.then = () => change(w);
-    expect(await w.check()).toEqual({ status: "ok", detail: "on; no session uses it now" });
+    expect(await w.check()).toEqual({ status: "ok", detail });
+  });
+
+  it("finds nothing for a session whose bad file is good by then", async () => {
+    const w = await certified();
+    await rm(w.caFile("a"));
+    await put(w.stateDir, "b", "{}");
+    w.clock.then = () => Promise.all([w.certify("a"), w.session("b", PORT + 1)]);
+    expect(await w.check()).toEqual({ status: "ok", detail: "on; answers for 1 sessions" });
   });
 
   it("finds nothing for a session that was stopped while its port was asked", async () => {

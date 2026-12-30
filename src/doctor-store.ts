@@ -129,8 +129,8 @@ async function firstLook(deps: ProxyCheckDeps, session: string): Promise<Look | 
   return { session, file, answers, certificate: await certificateOf(deps, session, file) };
 }
 
-/** Looks again at a session with a finding; undefined when it was stopped or started since. */
-async function secondLook(deps: ProxyCheckDeps, first: Look): Promise<Look | undefined> {
+/** Looks again at a session with a finding; undefined when it was stopped since, and `started` when it was started anew, so that nobody looked at it as it is now. */
+async function secondLook(deps: ProxyCheckDeps, first: Look): Promise<Look | "started" | undefined> {
   const { session, file: before } = first;
   const file = await readFile(deps, session);
   if (file.kind === "missing") return undefined;
@@ -138,7 +138,7 @@ async function secondLook(deps: ProxyCheckDeps, first: Look): Promise<Look | und
   if (before.kind === "error") return first;
   if (file.kind === "error") return first.certificate === undefined ? first : { ...first, certificate: COULD_NOT };
   if (file.kind === "bad") return { session, file };
-  if (before.kind === "bad" || file.port !== before.port || file.secrets?.environment !== before.secrets?.environment) return undefined;
+  if (before.kind === "bad" || file.port !== before.port || file.secrets?.environment !== before.secrets?.environment) return "started";
   return first.certificate === undefined ? first : { ...first, file, certificate: await certificateOf(deps, session, file) };
 }
 
@@ -176,15 +176,15 @@ export async function checkEgressProxy(deps: ProxyCheckDeps): Promise<Result> {
     return { status: "fail", detail: "the sessions could not be listed" };
   }
   const found = (look: Look): Finding[] => findingsOf(look, deps.logsDir);
-  const there = (looks: readonly (Look | undefined)[]): Look[] => looks.filter((look) => look !== undefined);
 
-  const first = there(await Promise.all(sessions.map((session) => firstLook(deps, session))));
+  const first = (await Promise.all(sessions.map((session) => firstLook(deps, session)))).filter((look) => look !== undefined);
   if (first.some(({ certificate }) => certificate !== undefined)) await deps.clock.sleep(SECOND_LOOK_MS);
-  const looks = there(await Promise.all(first.map((look) => (found(look).length === 0 ? look : secondLook(deps, look)))));
+  const left = (await Promise.all(first.map((look) => (found(look).length === 0 ? look : secondLook(deps, look))))).filter((look) => look !== undefined);
+  const looks = left.filter((look) => look !== "started");
 
   const findings = looks.flatMap(found);
   if (findings.length > 0) return worst(findings);
-  if (looks.length === 0) return { status: "ok", detail: deps.egressProxy ? "on; no session uses it now" : "off (sessions.network.egressProxy)" };
+  if (left.length === 0) return { status: "ok", detail: deps.egressProxy ? "on; no session uses it now" : "off (sessions.network.egressProxy)" };
   return { status: "ok", detail: `${deps.egressProxy ? "on" : "off for new workers"}; answers for ${looks.length} sessions` };
 }
 
