@@ -4257,6 +4257,9 @@ describe("the approved plan of a ticket (klyro-sh/klyro#706)", () => {
     const manager = await read("skills", "manager", "SKILL.md");
     const section = manager.slice(manager.indexOf("## A track with an approved plan"), manager.indexOf("## Answering workers"));
     for (const phrase of ["`klyro brief show <ticket> --plan`", "**How the work is done is yours.**", "It never widens it", "**What is done is the owner's.**", "A published draft takes no new revision", '"blocked by" link changes the order, not the scope', "**Never edit an approved section or a published issue's text by hand.**"]) expect(section).toContain(phrase);
+    const followUp = section.split("\n").find((line) => line.startsWith("- **A follow-up ticket inside the approved scope needs no question**")) ?? "";
+    for (const phrase of ["serves the approved objective and contradicts nothing the plan puts out of scope", "takes over a part of an approved ticket, when the brief of that ticket names it, so that the two together deliver what was approved", "Add it with `klyro ticket add`, which marks it", "Anything else is a decision for the owner first. In doubt, ask."]) expect(followUp).toContain(phrase);
+    expect(guardBash("klyro ticket add o/r#1 --title x --body-file f.md", "manager")).toBeUndefined();
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro brief show <ticket> --plan [--save]`");
   });
 });
