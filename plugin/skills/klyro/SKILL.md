@@ -14,6 +14,7 @@ Run `klyro <command> --help` for each command's options.
 | See one ticket, its blockers and its track | `klyro ticket show <owner/repo#n>` |
 | See whether the branch a ticket's PRs go to requires signed commits (never a worker) | `klyro ticket signatures <ticket> [--json]` |
 | Read or check a brief | `klyro brief show <ticket>`, `klyro brief check <ticket>` |
+| Read the plan the owner approved for a ticket, when Klyro published its track from a draft; `--save` writes it to a file for a helper | `klyro brief show <ticket> --plan [--save]` |
 | Make a fresh checkout of the ticket's repo to check a brief's facts against (the owner or a track's manager) | `klyro brief checkout <ticket>` |
 | Print the brief template | `klyro brief template` |
 | Hash a brief for its review record | `klyro brief hash <ticket> --file <file>` |

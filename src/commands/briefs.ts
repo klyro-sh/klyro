@@ -9,7 +9,8 @@ import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock }
 import { countingSecrets } from "../egress/serve-secrets.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
-import { awayMode, type ContextDeps, createTrackService, environmentStore, sessionRegistry } from "../context.js";
+import { awayMode, type ContextDeps, createTrackService, environmentStore, planSources, sessionRegistry } from "../context.js";
+import { approvedPlan } from "../drafts/plan.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { prepareShell } from "../runtimes/claude-code/shell.js";
 import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
@@ -19,7 +20,7 @@ import { CHECK_FAILED_REASON, runGuardHook } from "../plugin/guard-hook.js";
 import { BRIEF_CHECKOUT_MANAGER_ONLY, refuseInSession } from "../owner-only.js";
 import { checkoutForBrief } from "../sessions/brief-checkout.js";
 import { safeText } from "../text.js";
-import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
+import { formatTicketRef, parseTicketRef, type TicketRef, ticketPathSegments } from "../refs.js";
 import { removeHandoff, SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
@@ -75,6 +76,21 @@ async function savingSession(deps: ContextDeps): Promise<SessionRecord | undefin
 export function registerBriefCommands(program: Command, deps: ContextDeps, io: BriefIo): void {
   const print = (text: string) => io.out(`${text}\n`);
 
+  /** `klyro brief show --plan`: the plan on screen, or in the file of `session`. */
+  const showPlan = async (ref: TicketRef, session: SessionRecord | undefined) => {
+    const file = `plan-${ticketPathSegments(ref).join("-")}.md`;
+    // As for a brief: an earlier copy goes before anything can refuse or fail.
+    if (session !== undefined) await removeHandoff(deps.paths.stateDir, session.name, file);
+    const answer = await approvedPlan(ref, await planSources(deps, ref));
+    if (answer.kind === "plan" && session !== undefined) {
+      const path = await writeHandoff(deps.paths.stateDir, session.name, file, answer.lines.map((line) => `${line}\n`).join(""));
+      print(`Wrote the approved plan of ${formatTicketRef(ref)} to ${path}`);
+      return;
+    }
+    for (const line of answer.lines) print(line);
+    if (answer.kind === "refused") io.fail();
+  };
+
   const brief = program.command("brief").description("Read and write the brief in a ticket's issue body");
 
   brief
@@ -88,7 +104,12 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .option("--json", "print the parsed brief as JSON")
     .option("--save", "inside a Klyro session: write what it would print to a file of the session's own, for helper agents that have no shell, and print that file's path")
     .option("--acceptance", "print only the acceptance items, one `<n>: <item>` line each, to copy into a result's acceptance list")
-    .action(async (ticket: string, options: { json?: boolean; save?: boolean; acceptance?: boolean }) => {
+    .option("--plan", "print the plan the owner approved for the ticket in place of its brief, when Klyro published the ticket's track from a draft")
+    .action(async (ticket: string, options: { json?: boolean; save?: boolean; acceptance?: boolean; plan?: boolean }) => {
+      if (options.plan === true && (options.json === true || options.acceptance === true)) {
+        print("--plan goes with neither --json nor --acceptance");
+        return io.fail();
+      }
       if (options.acceptance === true && (options.json === true || options.save === true)) {
         print("--acceptance goes with neither --json nor --save");
         return io.fail();
@@ -100,6 +121,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         print("--save works only inside a Klyro session; outside one, redirect the output to a file.");
         return io.fail();
       }
+      if (options.plan === true) return showPlan(ref, session);
       const savedAs = (kind: "json" | "md") => `brief-${ticketPathSegments(ref).join("-")}.${kind}`;
       // An earlier copy goes first: when this save is refused or fails, no helper reads an old brief at the path it was given.
       if (session !== undefined) for (const kind of ["json", "md"] as const) await removeHandoff(deps.paths.stateDir, session.name, savedAs(kind));

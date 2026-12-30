@@ -15,6 +15,7 @@ import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
+import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
@@ -350,6 +351,13 @@ export function draftsService(deps: ContextDeps): DraftsService {
       events: () => eventBus(deps),
     },
   });
+}
+
+/** What `klyro brief show --plan` reads a ticket's approved plan with. */
+export async function planSources(deps: ContextDeps, ref: TicketRef): Promise<PlanSources> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  const trackers = createTrackers(await signIn(deps), linearSetup(deps.paths, config.providers, outgoingCheck(deps)));
+  return { store: new DraftStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }), tracker: trackerFor(trackers, ref) };
 }
 
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */
