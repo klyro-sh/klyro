@@ -55,6 +55,10 @@ describe("a ticket", () => {
     expect([search("978", odd), search("odd portal", odd)]).toEqual([undefined, "part"]);
   });
 
+  it.each(["octo/app#5", "app#5", "Octo/App#5", "https://github.com/octo/app/issues/5", "octo/app#6", "https://github.com/Octo/App/pull/6"])("is found by %s when its refs hold capitals", (typed) => {
+    expect(search(typed, ticket("Octo/App#5", "T", "Octo/App#6"))).toBe("exact");
+  });
+
   it.each(["", " ", " \t\n "])("is not searched for %j", (typed) => {
     expect(wordsOf(typed)).toEqual([]);
     expect(search(typed)).toBeUndefined();
@@ -100,6 +104,10 @@ describe("a pull request of the triage", () => {
   ];
   it.each(cases)("for %j is %s", (typed, match) => {
     expect(matchPull(wordsOf(typed), { ref: "klyro-sh/klyro#1009", title: "Fix a flaky test" })).toBe(match);
+  });
+
+  it.each(["octo/app#6", "App#6", "https://github.com/octo/app/pull/6"])("is found by %s when its ref holds capitals", (typed) => {
+    expect(matchPull(wordsOf(typed), { ref: "Octo/App#6", title: "T" })).toBe("exact");
   });
 
   it("is found by the ref that its card shows in place of a title", () => {

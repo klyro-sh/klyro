@@ -81,6 +81,9 @@ function matchAll(words: readonly Word[], findable: Findable): Match | undefined
 
 const lower = (...texts: string[]) => texts.map((text) => text.toLowerCase());
 
+/** A number in a repository, whose name is in lower case, as the typed words are. */
+const numberIn = (digits: string, repo: string) => ({ digits, repo: repo.toLowerCase() });
+
 type SearchedCard = Pick<TicketCard, "ref" | "title" | "related">;
 
 /** What each card can be found by without its track's name. A card is the same object until the next answer, so each is read once per answer. */
@@ -94,8 +97,8 @@ function findableOf(card: SearchedCard): Findable {
   const linear = issue === undefined ? undefined : { id: issue.id.toLowerCase(), workspace: issue.workspace };
   const numbers: Array<Findable["numbers"][number]> = [];
   if (linear !== undefined) numbers.push({ digits: linear.id.slice(linear.id.lastIndexOf("-") + 1) });
-  else if (ticket !== undefined) numbers.push({ digits: ticketShortId(ticket), repo: ticketRepoKey(ticket) });
-  if (pull !== undefined) numbers.push({ digits: changeShortId(pull), repo: changeRepoKey(pull) });
+  else if (ticket !== undefined) numbers.push(numberIn(ticketShortId(ticket), ticketRepoKey(ticket)));
+  if (pull !== undefined) numbers.push(numberIn(changeShortId(pull), changeRepoKey(pull)));
   const findable: Findable = {
     texts: lower(card.title),
     numbers,
@@ -115,7 +118,7 @@ export function matchTicket(words: readonly Word[], card: SearchedCard, track: s
 export function matchPull(words: readonly Word[], { ref, title }: Pick<TriagePull, "ref" | "title">): Match | undefined {
   const pull = readPull(ref);
   // Its card shows the ref where no title is known.
-  return matchAll(words, { texts: lower(title ?? ref, TRIAGE), numbers: pull === undefined ? [] : [{ digits: changeShortId(pull), repo: changeRepoKey(pull) }] });
+  return matchAll(words, { texts: lower(title ?? ref, TRIAGE), numbers: pull === undefined ? [] : [numberIn(changeShortId(pull), changeRepoKey(pull))] });
 }
 
 /** The matches among `items` with the exact ones first, else in their order. */
