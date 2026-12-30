@@ -181,6 +181,7 @@ flowchart LR
   It reads names alone, and no host, header or variable is in its texts.
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
+  - `added-ticket.ts`: the mark on a ticket that `klyro ticket add` opens on a published track, and when that command refuses.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
   - `approved-sections.ts`: whether the approved section of a published ticket changed, and who changed it; the runner asks it through `src/pipeline/section-gate.ts`, and `plan.ts` calls it.
   - `check.ts`: the plain-code check of a revision.
@@ -199,6 +200,7 @@ flowchart LR
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`) with which of them the owner settled (`section-notices.json`), and names the tickets and the parent issues Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
+  - `unread-drafts.ts`: whether a draft that cannot be read published a track, by the track's event log; `src/pipeline/section-gate.ts` and `added-ticket.ts` ask it.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.

@@ -205,7 +205,7 @@ Jira, GitLab and Azure DevOps are named here only as examples of what the interf
 | Read and set a ticket's state | Exactly one Klyro state per ticket: new, ready, working, review, held or done. Klyro sets and reads it. |
 | Set and remove the urgent mark | Changes only that mark, for the owner's `klyro ticket priority` and the page. A mark the tracker already has is found ignoring case; a missing one is created. |
 | Comment on a ticket | Adds a comment, such as a brief revision note or a `ships: none` result. |
-| Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. `klyro ticket add <track> --title <title> --body-file <file>` uses it: it opens the issue labelled `klyro:new` and makes it a sub-issue of the track. It takes only the track's own repo, which `--repo <repo>` may name, and a body file in the folder it runs in (against a mistyped path, not a boundary: a session could post a file with `gh` too), and refuses anything else before it calls GitHub. A worker cannot run it. |
+| Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. `klyro ticket add <track> --title <title> --body-file <file>` uses it: it opens the issue labelled `klyro:new` and makes it a sub-issue of the track. It takes only the track's own repo, which `--repo <repo>` may name, and a body file in the folder it runs in (against a mistyped path, not a boundary: a session could post a file with `gh` too), and refuses anything else before it calls GitHub. On a track that Klyro published from a draft it puts a mark before the body, which says who added the ticket after the owner's approval; [After publishing](#after-publishing) says when, and when it refuses. A worker cannot run it. |
 | Open a ticket on no track | Opens a ticket with the status new and no parent. A missing mark is created, or the state read, before that; when that step fails, nothing is opened. The request is sent once; when its answer is lost, the tracker says the ticket may have been opened. `klyro finding promote` uses it. |
 | Open a follow-up | Opens a ticket on no track, in the tracker's own default state, with none of Klyro's labels but the triage's where the caller asks for it. On GitHub that label goes in the same request, one that cannot be found or created does not stop the ticket, and the answer says whether the ticket has it. Only `klyro ticket issue` in the triage's session asks, and it always opens on GitHub. The request is sent once; when its answer is lost, the tracker says the ticket may have been opened. `klyro worker follow-up` ("Session sandbox") and `klyro ticket issue` ("Self-improvement loop") use it. |
 | Create a track | Opens a parent issue that carries the track mark, no Klyro state and no parent, in the tracker's own default state. It is opened and marked in one request, sent once like a follow-up's; a missing mark is created before it. [Publishing a draft](#publishing-a-draft) uses it. |
@@ -2421,7 +2421,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
-| klyro-sh/klyro#1213 | The mark on a follow-up ticket, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1213 | Built: the mark on a follow-up ticket, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
 
 ### The author role
@@ -2758,9 +2758,9 @@ A part with nothing in it, and an empty field, says "None".
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so is the approved plan for the reviewers (`src/drafts/plan.ts`).
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
 Built too is the Inbox item for each edit with the owner's login (`src/drafts/section-edits.ts`, klyro-sh/klyro#1212), described below.
-Not built yet: klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#1213 marks the follow-up tickets.
+Not built yet: klyro-sh/klyro#1195 adds the signed approval of a changed section.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2855,7 +2855,24 @@ When the command exits with 1, a manager leaves the ticket `new` and asks the ow
 A worker never quotes the objective or the track's out-of-scope text in a pull request, a comment or a findings file, since the parent issue can be in a private repository.
 The manager's playbook says that how the work is done and its order are the manager's, and that what is done is the owner's.
 
-A manager may add a follow-up ticket inside the approved scope, marked as added.
+**A follow-up ticket.**
+A manager may add a follow-up ticket inside the approved scope without asking, marked as added (the owner's decision of 24 December 2026).
+Inside the scope is a ticket that serves the approved objective and contradicts nothing the plan puts out of scope, and one that takes over a part of an approved ticket whose brief names it, so that the two together deliver what was approved.
+The manager's playbook and the brief's review judge that; no code does.
+
+- **The mark.**
+  On a track that Klyro published from a draft, `klyro ticket add` opens the issue with the line `<!-- klyro:added <draft> -->`, a sentence, and then the body exactly as given.
+  The sentence names the draft and the revision, says that the ticket is not part of what the owner approved, and says who added it: the track's manager, another Klyro session or the owner.
+  Who that is comes from the session's own environment, so it is information and no boundary.
+  The title stays as given, and the command says that it marked the ticket.
+- **Klyro's own record decides** whether the track was published: it is the parent issue of a draft there, published or abandoned.
+  No marker in an issue counts, and nothing reads this mark to decide anything.
+  On any other track the body goes out as given.
+- **While publishing is not finished,** the command refuses: a run that looks for a lost issue would stop at the marked one.
+- **When a draft cannot be read** and the track is on no record that can, the runner's rule above decides (`src/drafts/unread-drafts.ts`).
+  The command refuses, and names the draft or the folder, when the track's log has a `track-published` event that names such a draft, when the folder cannot be read and the log has any such event, and when the log cannot be read either.
+  When the log has no such event, which can also mean that it was shortened since, the ticket is opened as given, and the command says what it could not check.
+
 Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
 
 **Known limit.**
