@@ -177,6 +177,8 @@ flowchart LR
   - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
+- `src/doctor-secrets.ts`: Doctor's `environments` check: which workers get no secrets and why, and what is wrong with a bound environment.
+  It reads names alone, and no host, header or variable is in its texts.
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
@@ -337,13 +339,17 @@ flowchart LR
 - `src/push/sources.ts`: What the notifier reads, the open decisions and the tracks' event logs, each again only once it changed, and whether an item still stands by them.
 - `src/push/title.ts`: The title of a push: the fixed words, the group's, and the check and cleaning of a decision's question.
 - `src/push/transport.ts`: The requests to Apple and Google: the four fixed hosts, TLS, the time limit, and how much of an answer is read.
-- `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
+- `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep, cve-lite) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
+  - `cve-lite-fix.ts`: which fix commands of `cve-lite` Klyro shows.
+  - `cve-lite-folder.ts`: the folder, copied files and environment `cve-lite` gets.
+  - `cve-lite.ts`: the scanner `cve-lite`: its runs, its output, and the findings it shares with osv-scanner.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
+  - `severity.ts`: the severities of findings and their order.
   - `stored-secrets.ts`: the scan's own check for values of the secret store, and the search of a repository's whole history for them, behind `klyro secret search`.
 - `src/refs.ts`: `TicketRef` and `ChangeRef` and the provider-neutral helpers: refs are parsed, formatted, compared and turned into folder names and links only through these.
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
@@ -506,7 +512,7 @@ flowchart LR
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
   - `signed-environments.ts`: a real environments file, signed with a passkey in software.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale), the page that signs in to GitHub (`/code-host-sign-in`, the same) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.
@@ -529,14 +535,17 @@ flowchart LR
   - `src/tokens.css`: the design tokens.
   - `src/unsaved.ts`: the number of unsaved changes in Settings, and the question before a move that would lose them.
   - `src/views/Authorize.tsx`: the page that approves an OAuth client.
+  - `src/views/CodeHostSignIn.tsx`: the page that signs in to GitHub in a terminal.
   - `src/views/Environments.tsx`: the Environments page.
   - `src/views/Now.tsx`: the Board's view.
   - `src/views/RuntimeSignIn.tsx`: the page that signs in to an AI runtime in a terminal.
   - `src/views/SignIn.tsx`: the sign-in screen.
+  - `src/views/SignInRun.tsx`: one sign-in in a terminal, from the press on "Sign in" to what came of it, which the two sign-in pages share.
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
+  - `src/views/settings/CodeHostSignIn.tsx`: the row of the sign-in to GitHub in General, and the read of its status.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
   - `src/visible-text.ts`: `visibleText`, for other people's text that must hide nothing; it shows control and invisible characters as escapes.
 - `website/`: What klyro.sh shows of this repository.

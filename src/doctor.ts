@@ -50,7 +50,8 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { redactUrl, safeText } from "./text.js";
-import { countingPhones, eventBus, secretStore, sessionRegistry } from "./context.js";
+import { countingPhones, environmentStore, eventBus, secretStore, sessionRegistry } from "./context.js";
+import { checkSecrets } from "./doctor-secrets.js";
 import { inSession } from "./owner-only.js";
 import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
 import type { PushPhone } from "./push/phones.js";
@@ -222,6 +223,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("triage", () => checkTriage(deps)),
     guard("job steps", () => checkJobSteps(deps, config)),
     guard("sandbox", () => checkSandbox(deps)),
+    guard("environments", () => checkEnvironments(deps, config)),
     guard("disk", () => checkDisk(deps)),
     guard("sessions", () => checkRestore(deps)),
     guard("stalls", () => checkStalls(deps)),
@@ -796,7 +798,7 @@ async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<Check
       name: "github",
       status: "fail",
       detail: (error as Error).message,
-      fixes: [{ kind: "command", command: GH_LOGIN_COMMAND, why: "signs you in to GitHub in a browser; only you can do that" }],
+      fixes: [githubSignInLink(GH_LOGIN_COMMAND)],
     };
   }
   return guard("github", async () => {
@@ -840,9 +842,14 @@ async function checkSessionSignIn(deps: DoctorDeps): Promise<Omit<CheckResult, "
       return {
         status: "warn",
         detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
-        fixes: [{ kind: "command", command: GH_LOGIN_COMMAND_NO_VARIABLES, why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
+        fixes: [githubSignInLink(GH_LOGIN_COMMAND_NO_VARIABLES)],
       };
   }
+}
+
+/** The link to the code host in Settings, below the row that leads to the page that signs in to GitHub, with the command that does the same in a terminal. */
+function githubSignInLink(command: string): CheckFix {
+  return { kind: "page", page: "/settings", setting: "providers.codeHost", label: "Sign in to GitHub in Settings", command };
 }
 
 /** The most track repos the github check reads per run, so its cost stays bounded. */
@@ -927,6 +934,19 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     status: "warn",
     detail: `${support.detail}; ${closed.map(safeText).join(", ")} ${what}, so a worker on ${runtime.displayName} cannot write to ${them}`,
   };
+}
+
+/** Which workers get no secrets, and what is wrong with a bound environment: src/doctor-secrets.ts with what is on this machine. */
+function checkEnvironments(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
+  return checkSecrets(deps.env, config, (loaded) => ({
+    environments: environmentStore(deps),
+    store: secretStore(deps),
+    tracks: trackRegistry(deps.paths),
+    sessions: { stateDir: deps.paths.stateDir, tmux: new Tmux(deps.run, deps.clock ?? systemClock, deps.env), registry: sessionRegistry(deps.paths) },
+    runtimeOf: (id) => resolveRuntime(loaded, id, probedRuntimeDeps(probeDeps(deps))),
+    readiness: (runtime) => cachedReadiness(deps, runtime, localModelOf(loaded, runtime.id)),
+    settingLink,
+  }));
 }
 
 /**

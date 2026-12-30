@@ -85,6 +85,34 @@ describe("app", () => {
     for (const path of ["/runtime-sign-in?runtime=codex", "/runtime-sign-in"]) expect([viewFor(path, true, true), viewFor(path, true, false)], path).toEqual(["/inbox", "/inbox"]);
   });
 
+  it("shows /code-host-sign-in on the localhost page alone, with Settings marked, and leaves it by loading a page", async () => {
+    expect([viewFor("/code-host-sign-in"), viewFor("/code-host-sign-in", true, true), viewFor("/code-host-sign-in", true, false)]).toEqual(["/code-host-sign-in", "/inbox", "/inbox"]);
+    at("/code-host-sign-in");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Sign in to GitHub" })).toBeTruthy();
+    expect(document.title).toBe("Sign in to GitHub · Klyro");
+    const nav = within(screen.getByRole("navigation", { name: "Views" }));
+    expect(nav.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+    let taken: boolean | undefined;
+    const last = (e: Event) => {
+      taken = e.defaultPrevented;
+      e.preventDefault();
+    };
+    addEventListener("click", last);
+    fireEvent.click(nav.getByRole("link", { name: "Memory" }));
+    removeEventListener("click", last);
+    expect(taken).toBe(false);
+  });
+
+  it("shows the Inbox for /code-host-sign-in on the Tailscale page with remote.full on", async () => {
+    routes["GET /api/decisions"] = { decisions: [], passkey: true, remote: true, full: true };
+    at("/code-host-sign-in");
+    render(<App remote />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Inbox" })).toBeTruthy();
+    expect(screen.queryByText("Sign in to GitHub")).toBeNull();
+    expect(calls.filter((c) => c.path === "/api/admin/code-host")).toEqual([]);
+  });
+
   it("lists Memory after Shipped on the localhost page, and only there", async () => {
     expect(viewFor("/memory")).toBe("/memory");
     expect(viewFor("/memory", true, false)).toBe("/inbox");

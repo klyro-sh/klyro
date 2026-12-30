@@ -44,6 +44,7 @@ import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
   CLOCK,
+  CODE_HOST_SIGN_IN_FIXTURES,
   COMMANDS_QUESTION,
   DRAFT_ID,
   FIXTURES,
@@ -329,6 +330,7 @@ const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
   "/studio-approve": ".studio-actions .k-button-primary:enabled",
   "/runtime-sign-in": ".runtime-sign-in .k-button-primary:enabled",
+  "/code-host-sign-in": ".sign-in-page .k-button-primary:enabled",
 };
 
 /** The views with a bar that sticks at every width, not only on a phone. */
@@ -348,6 +350,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/environments-command-open": ENVIRONMENTS_COMMAND_FIXTURES,
   "/studio-approve": STUDIO_FIXTURES,
   "/runtime-sign-in": RUNTIME_SIGN_IN_FIXTURES,
+  "/code-host-sign-in": CODE_HOST_SIGN_IN_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -2589,8 +2592,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-in to a runtime. `viewAddress` has the address the last six open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-ins to a runtime and to GitHub. `viewAddress` has the address of each that does not open at its own name. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {

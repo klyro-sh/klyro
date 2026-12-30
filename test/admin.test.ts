@@ -703,7 +703,7 @@ describe("the config keys", () => {
     expect(byKey.get("sessions.worker.runtime")).toMatchObject({ type: "string", nullable: true, signed: true });
     // The old keys are still read but the page never sets them: runtimes.claude-code does.
     for (const old of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(byKey.has(old), old).toBe(false);
-    expect(byKey.get("qualityGate.requiredScanners")).toMatchObject({ type: "list", choices: ["gitleaks", "osv-scanner", "semgrep"], signed: true });
+    expect(byKey.get("qualityGate.requiredScanners")).toMatchObject({ type: "list", choices: ["gitleaks", "osv-scanner", "semgrep", "cve-lite"], signed: true });
     expect(byKey.get("awayHours")).toMatchObject({ type: "object", nullable: true, signed: false });
     expect(byKey.get("sessions.agents")?.readOnly).toBeDefined();
     // Each effort is a select of its role's runtime's levels, as it was while the schema held them as an enum.
