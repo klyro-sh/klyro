@@ -20,7 +20,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import { MAX_REASON } from "../src/text.js";
 import { createTrackers } from "../src/tracker/registry.js";
-import { content, failingOpenOf, part, put } from "./egress-serve-fakes.js";
+import { content, failingOpen, failingOpenOf, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -249,6 +249,14 @@ describe("a worker's commands that post text", () => {
     const w = await world(options);
     await w.run("change open", HELD);
     expect(w.wrote("klyro-secret:openai")).toBe(true);
+  });
+
+  it.each<[string, Error]>([
+    ["an error without a code", new TypeError("a mistake")],
+    ["Node's own error for wrong use", Object.assign(new TypeError("a mistake"), { code: "ERR_INVALID_ARG_TYPE" })],
+  ])("a mistake in the read does not turn the check off: %s", async (_, error) => {
+    const w = await world({ egressFiles: failingOpen((path) => (path.endsWith(`/${S}/egress.json`) ? error : undefined)) });
+    await expect(outgoingCheck(w.deps).check("GitHub", { body: HELD })).rejects.toBe(error);
   });
 
   it.each<[string, Record<string, string | undefined>]>([

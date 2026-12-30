@@ -215,11 +215,19 @@ export async function readEgressFile(stateDir: string, session: string, files: E
   }
 }
 
+/** Whether the system gave `error`, such as EMFILE; Node's own codes for wrong use start with ERR_. */
+function isMachineError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && !code.startsWith("ERR_");
+}
+
 /**
  * The names of the secrets that the egress file of the worker's session in
  * `env` names, whether or not their entries still count: its shell can still
  * hold their placeholders. None for any other caller, and none when the file
- * cannot be read: a placeholder opens nothing, so that must stop no work.
+ * cannot be read: a placeholder opens nothing, so that must stop no work. Any
+ * other error is a mistake in the code and is thrown, so that it cannot turn
+ * the check off unseen.
  */
 export async function workerSecretNames(stateDir: string, env: Env, files?: EgressFileSystem): Promise<readonly string[]> {
   const session = env.KLYRO_SESSION;
@@ -227,8 +235,9 @@ export async function workerSecretNames(stateDir: string, env: Env, files?: Egre
   try {
     const read = await readEgressFile(stateDir, session, files);
     return read.kind === "ok" ? (read.secrets?.names ?? []) : [];
-  } catch {
-    return [];
+  } catch (error) {
+    if (isMachineError(error)) return [];
+    throw error;
   }
 }
 
