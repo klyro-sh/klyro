@@ -137,14 +137,21 @@ export async function makeSboms(options: SbomOptions): Promise<string[]> {
 /** Only the code: another error's own text could hold anything. */
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
 
-const isRead = (file: string) => JAVASCRIPT.has(basename(file)) || PYTHON.has(basename(file));
+/** Whether the tool reads a file, by its name. */
+export const isRead = (file: string) => JAVASCRIPT.has(basename(file)) || PYTHON.has(basename(file));
 const isLeftOut = (file: string) => !isRead(file) && (LOCKFILES.has(basename(file)) || basename(file) === "bun.lockb");
 
+/** The files that differ between two commits, without those below a `node_modules` folder; a renamed one under both its names. */
+export function differingFiles(git: WorktreeGit, from: string, to: string): Promise<string[]> {
+  return filesOf(git, ["diff", "--name-only", "--no-renames", "-z", from, to]);
+}
+
+/** Whether these files hold a lockfile that the tool reads: without one there is no SBOM. */
+export const holdLockfile = (files: readonly string[]) => files.some(isRead);
+
 async function makeBoth(options: SbomOptions): Promise<string[]> {
-  const { git } = options.checked;
-  // A renamed file under both its names.
-  const changed = await filesOf(git, ["diff", "--name-only", "--no-renames", "-z", options.mergeBase, options.head]);
-  if (!changed.some(isRead)) return [];
+  const changed = await differingFiles(options.checked.git, options.mergeBase, options.head);
+  if (!holdLockfile(changed)) return [];
 
   const probe = await withRunFolder(options.stateDir, "sbom", (folder) => probeCveLite(quietPlace(options, join(folder, "files"))));
   if (probe.code === 127) return [`No SBOM: ${TOOL} is not installed`];

@@ -1959,6 +1959,20 @@ The clerk does nothing with the two results yet.
     When the store cannot be opened, no SBOM is made.
     User name and password are taken out of every address, percent-encoded ones included.
     Everything else is kept as the tool wrote it, so whatever shows it escapes and cuts it.
+  - *The list in the pull request.*
+    `klyro check report --kind security` compares the two SBOMs of the scan and writes what differs into its block of the PR body, after the open problems and before the findings: per changed lockfile the packages added, removed and changed, with their versions and, where known, licences (`src/quality/sbom-changes.ts`).
+    Plain code does it, and no model runs.
+    A package is known by the type of its purl and its name, and its versions on each side are a set, so an upgrade and a downgrade both count as changed.
+    Only lockfiles that differ between the two commits are compared, since the two records can come from different versions of the tool.
+    The list names each changed lockfile that was not compared, with its problem, each changed one that the tool does not read, and each that it read only in part, and says when a path is withheld.
+    It says `no package changes` only when nothing of this applies.
+    It shows at most 30 packages per line, 10 lockfiles and 8,000 characters, and says how many more there are or that it is cut.
+    A pull request that changes no lockfile the tool reads, a head without a scan and a withheld report get no list and no line about one.
+    When an SBOM is missing or does not parse, or the list cannot be made, one fixed line says so.
+    The list never changes the result of the gate: no failure in making it stops the report, sets another state or adds an open problem.
+    Every text of a record stands in a code span, cut, without backticks, comment marks and hidden characters, and an @name in it notifies nobody.
+    Before the list goes in, everything that differs, what the limits cut included, is checked for stored secrets by itself; when that check refuses, a fixed line stands in place of the whole list.
+    A body that would be over 65,000 characters with the list gets a fixed line instead, and not even that where GitHub would refuse the body for it.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
@@ -2012,6 +2026,7 @@ The clerk does nothing with the two results yet.
   `klyro check report --kind security|review --file <findings.json>` validates the file: every finding has a disposition, `fixed` (with a commit in the head), `declined` (with a reason), `deferred` (with a reason and a follow-up `issue`: a GitHub issue's number or, for a ticket on Linear, the id of another issue of the ticket's own team, such as `ABC-12`; the report refuses an id that does not fit the ticket, and a title or reason that would close that issue when the PR merges or link the PR to it, before it reads or writes anything on the code host; with `--change` only the number of a GitHub issue fits, not the pull request's own, and a finding whose title or reason would close an issue when the pull request merges is refused) or, only and always for a gitleaks finding, `rotated` (with where the secret was revoked).
   It writes the findings into the PR body's `## Security and review` section, between Klyro's markers (text in a block that would open or close an HTML comment is taken out, so no finding, path or scanner output can forge a marker), and sets the `klyro/security` or `klyro/review` commit status on the head: success only when all is settled and, for security, the head was scanned from the PR's merge-base with its base branch (or earlier) on a clean worktree, no high or critical scanner finding is unrecorded, no scanner in `qualityGate.requiredScanners` (default `gitleaks`) is missing, and the `secret-store` result has no finding and is no error, whatever that setting says.
   While it has or is one, the status, the block in the body and the check run hold one fixed text and nothing else of the report (no finding, name, path or commit, and no annotation), since the pull request can be public and the secret still works; `klyro check scan` shows the rest.
+  The security block also lists the packages the pull request adds, removes and changes (see **SBOM** above).
   A findings file with an entry of the tool `secret-store` or the file `(file name)` is refused.
   An optional scanner that is missing is written in the status and the body as a gap.
   A diff that changes a scanner's config or ignore file, or adds a `gitleaks:allow` or `nosemgrep` suppression, is itself a high finding that needs a disposition.
