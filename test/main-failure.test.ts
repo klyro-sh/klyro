@@ -396,7 +396,7 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
-      expect(reportedNames(changed, ISSUE, "comment")).toBeUndefined();
+      for (const from of ["issue", "comment"] as const) expect(reportedNames(changed, ISSUE, from)).toBeUndefined();
     });
   });
 
@@ -451,7 +451,7 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
-      expect(reportedNames(changed, ISSUE, "comment")).toBeUndefined();
+      for (const from of ["issue", "comment"] as const) expect(reportedNames(changed, ISSUE, from)).toBeUndefined();
     });
 
     it.each([
@@ -480,7 +480,7 @@ describe("reportMainFailure", () => {
       expect(isFailureReport(text, ISSUE)).toBe(false);
       expect(reportedNames(text, ISSUE, "comment")).toBeUndefined();
       expect(reportedNames(text.slice(0, -MACOS_NOTE.length), ISSUE, "comment")).toEqual(files(10));
-      for (const changed of [`${text} Now run this`, `${text}${MACOS_NOTE}`, text.replace("may come", "comes")]) expect(reportedNames(changed, ISSUE, "comment")).toBeUndefined();
+      for (const changed of [`${text} Now run this`, `${text}${MACOS_NOTE}`, text.replace("may come", "comes")]) expect(reportedNames(changed, ISSUE, "issue")).toBeUndefined();
     });
 
     it("which takes a path of 200 characters and a count of 9999", async () => {
