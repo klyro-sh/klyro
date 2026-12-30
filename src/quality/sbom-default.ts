@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type Clock, DAY } from "../clock.js";
 import type { Runner } from "../exec.js";
-import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { isNotFound, temporaryFor, writeFileAtomic } from "../fsutil.js";
 import { parseRepo } from "../github/refs.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { LEFT_OUT } from "../secret-store/forms.js";
@@ -32,8 +32,6 @@ export const NOT_SCANNED = "not read: no scan of a pull request read this versio
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const RECORD = /^([0-9a-f]{40})\.json$/;
-/** What `writeFileAtomic` leaves of a record when it is killed. */
-const HALF_WRITTEN = /^\.[0-9a-f]{40}\.json\.[0-9a-f]+\.tmp$/;
 
 const defaultSchema = z.strictObject({
   version: z.literal(1),
@@ -69,7 +67,12 @@ async function loadState(dir: string): Promise<DefaultState | undefined> {
   }
 }
 
-/** The SBOM of a repo's default branch, or undefined when there is none. What `loadSbom` says of the record's texts holds here too. */
+/**
+ * The SBOM of a repo's default branch, or undefined when there is none. What
+ * `loadSbom` says of the record's texts holds here too. An error names the
+ * damaged file by its full path. Nothing calls it yet: it is for the download
+ * in the web app (klyro-sh/klyro#1225).
+ */
 export async function loadDefaultSbom(stateDir: string, repo: string): Promise<{ readonly branch: string; readonly record: SbomRecord } | undefined> {
   const state = await loadState(repoFolder(stateDir, "sboms", repo));
   if (state?.commit === undefined || state.branch === undefined) return undefined;
@@ -190,7 +193,7 @@ async function newestRecord(dir: string): Promise<{ readonly name: string; reado
 /** Removes the records older than 30 days, but never the current one: how many files went. */
 async function removeOld({ clock }: DefaultSbomOptions, dir: string): Promise<number> {
   const before = clock.now() - KEEP_MS;
-  const old = (await filesIn(dir, (name) => RECORD.test(name) || HALF_WRITTEN.test(name))).filter((file) => file.mtimeMs < before);
+  const old = (await filesIn(dir, (name) => RECORD.test(temporaryFor(name) ?? name))).filter((file) => file.mtimeMs < before);
   if (old.length === 0) return 0;
   // Read again: this run may have changed it. One that no longer parses throws, and nothing is removed.
   const commit = (await loadState(dir))?.commit;

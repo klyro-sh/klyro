@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile }
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Runner, RunOptions, RunResult } from "../src/exec.js";
+import { temporaryName } from "../src/fsutil.js";
 import { openChecked } from "../src/quality/checked.js";
 import { type SbomRecord, loadSbom, NOT_READ } from "../src/quality/sbom.js";
 import { keepDefaultSboms, loadDefaultSbom, NOT_SCANNED } from "../src/quality/sbom-default.js";
@@ -420,7 +421,8 @@ describe("the removal of old SBOMs", () => {
     await w.age(join(folder, `${A}.json`), 31);
     await w.scanned("O/r", B, [], 31);
     await w.scanned("O/r", C, [], 29);
-    const others = ["notes.txt", "a.json", `${B}.json.bak`, `.${B}.json.0a1b2c.tmp`];
+    const foreign = temporaryName("notes.txt");
+    const others = ["notes.txt", "a.json", `${B}.json.bak`, temporaryName(`${B}.json`), foreign];
     for (const name of others) {
       await writeFile(join(folder, name), "x");
       await w.age(join(folder, name), 31);
@@ -432,7 +434,7 @@ describe("the removal of old SBOMs", () => {
     await mkdir(join(folder, `${sha("f")}.json`));
     await w.age(join(folder, `${sha("f")}.json`), 31);
     expect(await w.keep()).toBe("sbom: removed 2 old files");
-    expect(await w.names("O/r")).toEqual([`${A}.json`, `${C}.json`, `${D}.json`, `${sha("e")}.json`, `${sha("f")}.json`, "a.json", `${B}.json.bak`, "default.json", "notes.txt"].sort());
+    expect(await w.names("O/r")).toEqual([`${A}.json`, `${C}.json`, `${D}.json`, `${sha("e")}.json`, `${sha("f")}.json`, "a.json", `${B}.json.bak`, "default.json", "notes.txt", foreign].sort());
     expect(await readFile(outside, "utf8")).toBe("x");
   });
 
