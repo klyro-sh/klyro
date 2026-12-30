@@ -235,6 +235,8 @@ export interface FakeCiRun {
   headBranch?: string;
   /** The branch whose push started the run; missing for a pull request's run. */
   pushedTo?: string;
+  /** The jobs of its earlier attempts, which a read of all attempts gives too. */
+  earlierJobs?: FakeCiRun["jobs"];
   jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
 }
 
@@ -1082,12 +1084,17 @@ export class FakeGitHub {
           (branch === null || (r.pushedTo ?? r.headBranch) === branch) &&
           (event === null || (r.event ?? (r.pushedTo !== undefined ? "push" : "pull_request")) === event),
       );
+      // Only a list over the size of a page is put in GitHub's order, newest first.
+      if (runs.length > Number(query.get("per_page") ?? 30)) runs.sort((a, b) => b.runNumber - a.runNumber);
       return json(200, {
         total_count: runs.length,
-        workflow_runs: runs.map((r) => ({
+        workflow_runs: runs.slice(0, Number(query.get("per_page") ?? 30)).map((r) => ({
           id: r.id,
           run_number: r.runNumber,
+          event: r.event ?? (r.pushedTo !== undefined ? "push" : "pull_request"),
+          head_branch: r.pushedTo ?? r.headBranch ?? null,
           status: r.status,
+          conclusion: r.conclusion ?? null,
           head_sha: r.headSha,
           run_attempt: r.attempt,
           html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
@@ -1183,9 +1190,10 @@ export class FakeGitHub {
     if (m && method === "GET") {
       const run = this.ciRuns.find((r) => r.id === Number(m?.[3]));
       if (run === undefined) return json(404, { message: "Not Found" });
+      const jobs = new URLSearchParams(search).get("filter") === "all" ? [...(run.earlierJobs ?? []), ...run.jobs] : run.jobs;
       return json(200, {
-        total_count: run.jobs.length,
-        jobs: run.jobs.map((j, i) => ({
+        total_count: jobs.length,
+        jobs: jobs.map((j, i) => ({
           id: run.id * 100 + i,
           run_id: run.id,
           run_attempt: run.attempt,

@@ -1,9 +1,10 @@
 /**
- * Runs an AI runtime's own sign-in for the Settings page (SPEC "API", Sign-in
- * terminal), in tmux, since Klyro has no pseudo-terminal of its own. The
- * tmux server is apart from the one of Klyro's sessions, so no session
- * command reaches a sign-in, and it reads no configuration file, so none can
- * log one. Nothing a sign-in prints or is sent goes to a file or the log.
+ * Runs an AI runtime's own sign-in, or the code host's, for the localhost page
+ * (SPEC "API", Sign-in terminal), in tmux, since Klyro has no pseudo-terminal
+ * of its own. The tmux server is apart from the one of Klyro's sessions, so
+ * no session command reaches a sign-in, and it reads no configuration file, so
+ * none can log one. Nothing a sign-in prints or is sent goes to a file or the
+ * log.
  */
 import { type After, realAfter } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
@@ -65,7 +66,7 @@ export interface SignInTmuxDeps {
 }
 
 export interface SignInStart {
-  /** The runtime's id, for the log. */
+  /** What the log calls it: a runtime's id, or the code host's with its kind. */
   readonly id: string;
   /** The tmux session's name. */
   readonly session: string;
@@ -112,7 +113,7 @@ export class SignInTmux {
       // In the same call, before the program runs: one that ends at once still leaves its last screen.
       ...["set-option", "-g", "-w", "remain-on-exit", "on", ";"],
       ...["new-session", "-d", "-s", session, "-c", this.deps.home, "-x", String(size.cols), "-y", String(size.rows)],
-      // Not in the call's own environment: the server would keep it for another runtime's sign-in.
+      // Not in the call's own environment: the server would keep it for another sign-in.
       ...Object.entries(plan.env).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
       // Two or more arguments after `--` are run directly, not through a shell.
       ...["--", plan.program, ...plan.args],
@@ -140,7 +141,7 @@ export class SignInTmux {
     this.failed(id, "the end of its tmux session");
   }
 
-  /** The runtime's id and the step alone: an error's text may quote the program. */
+  /** The id and the step alone: an error's text may quote the program. */
   failed(id: string, step: string): void {
     this.log(`sign-in of ${id}: ${step} failed`);
   }

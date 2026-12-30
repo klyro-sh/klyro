@@ -52,7 +52,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
+async function serve(options: { stateName?: string; rulings?: boolean; signInOn?: boolean } = {}) {
   const dir = await tempDir();
   const stateDir = join(dir, options.stateName ?? "state");
   await mkdir(stateDir, { recursive: true });
@@ -190,7 +190,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     identity: new IdentityStore(stateDir, clock),
     identityCodes: new EnrollmentStore(join(stateDir, "identity", "enroll.json"), clock),
     // Off whatever the config holds: some tests here break the file on purpose, which turns the real reader on.
-    signInConfig: { signInOn: async () => false },
+    signInConfig: { signInOn: async () => options.signInOn === true },
     openSessions: new OpenSessions({ identity: new IdentityStore(dir, clock), signInConfig: { signInOn: async () => false }, clock }),
   };
   const server = await startInboxServer(serverDeps);
@@ -222,7 +222,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postRuntimeSignIn", "getRuntimeSignInTerminal"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -305,6 +305,20 @@ describe("GET /admin/code-host", () => {
     const starts = s.signIn.starts.splice(0);
     expect(await read(s, "?command=x&provider=y")).toEqual(plain);
     expect(s.signIn.starts).toEqual(starts);
+  });
+});
+
+describe("POST /admin/code-host-sign-in", () => {
+  // The rest of the route is in code-host-sign-in-route.test.ts, without a port and so without this gate.
+  it("needs a session token while sign-in is on, and starts no gh without one", async () => {
+    const post = async (signInOn: boolean) => {
+      const s = await serve({ signInOn });
+      const answer = await s.api("/api/v1/admin/code-host-sign-in", { provider: "github", assertion: {} });
+      return { ...answer, starts: s.signIn.starts };
+    };
+    expect(await post(true)).toEqual({ status: 401, body: { error: "sign in first" }, starts: [] });
+    // Past the gate: this server has no sign-ins.
+    expect(await post(false)).toEqual({ status: 404, body: { error: "not found" }, starts: [] });
   });
 });
 
@@ -1055,6 +1069,7 @@ describe("the config keys", () => {
       "gates.holdNewDependencies",
       "gates.requireSignature",
       "gates.acceptResults",
+      "gates.upheldFindings",
       "gates.sensitiveExcept",
       "gates.messagePeople",
       "gates.breakingChanges",
@@ -1326,6 +1341,7 @@ describe("the config keys", () => {
   it.each([
     ["gates.autoMerge", "true", { autoMerge: true }],
     ["gates.acceptResults", "auto", { acceptResults: "auto" }],
+    ["gates.upheldFindings", "ask", { upheldFindings: "ask" }],
     ["gates.messagePeople", "decide", { messagePeople: "decide" }],
     ["gates.breakingChanges", "decide", { breakingChanges: "decide" }],
     ["gates.folderTrust", '["o/r"]', { folderTrust: ["o/r"] }],

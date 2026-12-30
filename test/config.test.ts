@@ -399,6 +399,14 @@ describe("config", () => {
     expect(explainSetting("x", {}).text).toBe("Unknown setting: x\n");
   });
 
+  it("sends a push for each of the four kinds by default, at any hour, and refuses a value that is not true or false", () => {
+    expect(parseConfig({}).push).toEqual({ decisions: true, merges: true, questions: true, failedChecks: true, quietHours: false });
+    expect(setConfigValue({}, "push.quietHours", "true")).toEqual({ push: { quietHours: true } });
+    expect(() => setConfigValue({}, "push.merges", "sometimes")).toThrow(ConfigError);
+    expect(() => parseConfig({ push: { sound: true } })).toThrow(ConfigError);
+    expect(configChangeSigned("push.decisions")).toBe(false);
+  });
+
   it("defaults the memory digest and validates its settings", () => {
     expect(parseConfig({}).memoryDigest).toEqual({ enabled: true, at: "09:00", minActivity: 3 });
     expect(setConfigValue({}, "memoryDigest.at", "18:30")).toEqual({ memoryDigest: { at: "18:30" } });
@@ -495,7 +503,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", upheldFindings: "fix", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -515,6 +523,14 @@ describe("gates", () => {
     expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
     expect(gateLooser("acceptResults", "auto")).toBe(true);
     expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("take what happens to an upheld finding only as fix or ask, and neither is looser", () => {
+    for (const value of ["fix", "ask"] as const) {
+      expect(setConfigValue({}, "gates.upheldFindings", value)).toEqual({ gates: { upheldFindings: value } });
+      expect(gateLooser("upheldFindings", value)).toBe(false);
+    }
+    expect(() => setConfigValue({}, "gates.upheldFindings", "accept")).toThrow(ConfigError);
   });
 
   it("take relative globs as sensitive files that need no question, with a repo or without, and any entry is looser", () => {

@@ -26,7 +26,7 @@ const RUNNER = "runner.intervalMinutes";
 const ACCESS = ["remote.enabled", "remote.login", FULL, PORT, HTTPS, "inbox.port", SIGN_IN];
 const LINEAR = "providers.linear";
 const REPO_HOSTS = "providers.repoCodeHosts";
-const GENERAL = [RUNNER, TRACKER, LINEAR, "providers.codeHost", REPO_HOSTS];
+const GENERAL = [RUNNER, TRACKER, LINEAR, "providers.codeHost", REPO_HOSTS, "push.decisions", "push.merges", "push.questions", "push.failedChecks", "push.quietHours"];
 const KEYS = [...ACCESS, ...GENERAL];
 
 const remoteView = (more: Partial<RemoteView> = {}, registered = true): RemoteView => ({
@@ -138,7 +138,7 @@ describe("the rows", () => {
     expect(part("Access settings").nextElementSibling).toBeNull();
     expect([...part("Access settings").querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Remote access", "This Mac"]);
     expect(rows("General")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", ...GENERAL]);
-    expect([...part("General").querySelectorAll(":scope > .setting-list > h3")].map((h) => h.textContent)).toEqual(["Runner", "Providers"]);
+    expect([...part("General").querySelectorAll(":scope > .setting-list > h3")].map((h) => h.textContent)).toEqual(["Runner", "Providers", "Push notifications"]);
     for (const key of KEYS) {
       expect(document.querySelectorAll(`[data-setting="${key}"]`), key).toHaveLength(1);
       expect(document.getElementById(`config-${key}`), key).toBeNull();

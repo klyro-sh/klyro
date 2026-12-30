@@ -185,6 +185,8 @@ export const LOOSENS: Readonly<Record<string, Loosening>> = {
 /** The high-risk keys, by `ruleKey`, where no value is looser than another: a choice, a name or an address. They are not marked. */
 export const NO_DIRECTION: ReadonlySet<string> = new Set([
   "defaultRuntime",
+  // Accepting a finding needs the owner's signature at both values.
+  "gates.upheldFindings",
   // The same hosts either way.
   "sessions.network.egressProxy",
   "runtimes",

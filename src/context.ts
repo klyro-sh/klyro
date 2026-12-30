@@ -63,8 +63,10 @@ import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
-import type { PushCredentials } from "./push/credentials.js";
+import { type PushCredentials, readPushCredentials } from "./push/credentials.js";
+import { PushNotifier } from "./push/notify.js";
 import type { CountingPhones } from "./push/phones.js";
+import { PushQueueStore } from "./push/queue.js";
 import { PushSender } from "./push/send.js";
 import { type PushNetwork, REAL_PUSH_NETWORK } from "./push/transport.js";
 import { SettingsService } from "./settings.js";
@@ -92,6 +94,7 @@ import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
+import { safeText, withoutPaths } from "./text.js";
 
 /** The state files (`stateDir`) and the track list (`configDir`) this module opens its stores on, so the live feed watches the same paths. */
 export const klyroFiles = {
@@ -166,7 +169,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
   });
 }
 
-/** The sign-ins to AI runtimes that the localhost page starts: one object for the server and its terminals. */
+/** The sign-ins to AI runtimes and the code host that the localhost page starts: one object for the server and its terminals. */
 export function runtimeSignIns(deps: ContextDeps, options: Pick<SignInTmuxDeps, "log" | "spawn" | "after">): RuntimeSignIns {
   const { run, env, paths } = deps;
   return new RuntimeSignIns({
@@ -304,7 +307,7 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
 
 const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
-/** The check of what goes to GitHub and Linear, of the texts sessions hand in and of a session's screen. There is one per `deps`, so that a command decrypts the store once. */
+/** The check of what goes to GitHub and Linear, of the texts sessions hand in, of a session's screen and of a push's title. There is one per `deps`, so that a command decrypts the store once. */
 export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   const made =
     outgoingChecks.get(deps) ??
@@ -665,7 +668,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
   return { inbox, passkeys, remoteKeys, config };
 }
 
-/** What `klyro decision ask-again` reads the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
+/** What `klyro decision ask-again` and `ask-finding` read the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
 export function askAgainDeps(deps: ContextDeps, inbox: Inbox): AskAgainDeps {
   const hosts = retryingOnce(() => signInCodeHosts(deps));
   return {
@@ -707,6 +710,31 @@ export function pushSender(deps: Pick<ContextDeps, "paths" | "clock" | "pushNetw
     signInOn: signInNow(deps),
     clock: deps.clock ?? systemClock,
     network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
+  });
+}
+
+/** What waits for a push and which pushes were made. */
+export function pushQueue(deps: Pick<ContextDeps, "paths">): PushQueueStore {
+  return new PushQueueStore(join(deps.paths.stateDir, "identity", "push-queue.json"));
+}
+
+/** Sends the pushes for decisions and events; `klyro inbox serve` alone runs it. */
+export function pushNotifier(deps: ContextDeps, log: (line: string) => void): PushNotifier {
+  const events = eventBus(deps);
+  return new PushNotifier({
+    queue: pushQueue(deps),
+    phones: () => countingPhones(deps),
+    decisions: decisionStore(deps),
+    decisionsDir: join(deps.paths.stateDir, "decisions"),
+    tracks: registeredTracks(deps.paths),
+    events,
+    settings: async () => (await loadConfig(deps.paths.configFile)).config,
+    credentials: () => readPushCredentials(secretStore(deps)),
+    look: (payload) => outgoingCheck(deps).look(payload),
+    sender: ({ credentials, network }) => pushSender({ ...deps, pushNetwork: network }, { credentials, report: (line) => log(safeText(withoutPaths(line))) }),
+    network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
+    clock: deps.clock ?? systemClock,
+    log,
   });
 }
 

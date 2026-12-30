@@ -696,6 +696,8 @@ export type AdminAction =
   | LinearConnectionAction
   /** Starts the runtime's own sign-in, or with `sessions` that of Klyro's own sessions on it. On the localhost page only. */
   | { readonly id: "runtime-sign-in"; readonly runtime: string; readonly sessions: boolean }
+  /** Starts the code host's own sign-in. On the localhost page only. */
+  | { readonly id: "code-host-sign-in"; readonly provider: "github" }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -724,9 +726,10 @@ export function deviceActionText(action: DeviceAction): string {
  * None confirms a new device or client: the Inbox is where the owner sees it.
  * None registers a signing key: the passkey that signs it is in the browser.
  * A client's revoke has one, `klyro identity clients revoke`, which its line in
- * settings.log names.
+ * settings.log names. The code host's sign-in is a command of its own CLI, and
+ * which one depends on the state: `GET /admin/code-host` names it.
  */
-export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" } | DeviceAction>): string {
+export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" | "code-host-sign-in" } | DeviceAction>): string {
   switch (action.id) {
     case "remote-setup":
       return action.httpsPort !== undefined ? `klyro remote setup --https-port ${action.httpsPort}` : "klyro remote setup";

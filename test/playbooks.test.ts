@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
+import { CLAUDE_CODE_CONTEXT_LIMIT } from "../src/runtimes/claude-code/rules.js";
 import { commandStart, CREDENTIAL_TOOL_REASON, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { isListedCommand } from "../src/plugin/listed-commands.js";
 import { readBlocks } from "../src/decisions/decision-text.js";
@@ -2831,7 +2832,7 @@ describe("hooks", () => {
     for (const [role, [lines, compacted]] of Object.entries(roles)) {
       for (const source of ["startup", "resume", "clear", "compact"]) {
         for (const away of [false, true]) {
-          const text = await sessionStartContext({ KLYRO_ROLE: role, KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" }, { source }, undefined, away);
+          const text = await sessionStartContext({ KLYRO_ROLE: role, KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" }, { source }, undefined, { away });
           expect(text, `${role} ${source}`).toBe([start + lines, ...(away ? [AWAY] : []), ...(source === "compact" ? [compacted] : [])].join("\n"));
         }
       }
@@ -2844,7 +2845,7 @@ describe("hooks", () => {
     expect(playbook.startsWith("# Klyro worker\n")).toBe(true);
     const env = { KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" };
     for (const source of ["startup", "resume", "clear", "compact"]) {
-      const text = await sessionStartContext(env, { source }, undefined, true, "codex");
+      const text = await sessionStartContext(env, { source }, undefined, { away: true, kind: "codex" });
       const parts = [rules.trim(), appendix.trim(), "## This session", "- Ticket: o/r#2.", `\`${join(pluginDir(), "skills")}\``, AWAY, ...(source === "compact" ? [COMPACTED] : []), playbook];
       const at = parts.map((part) => text.indexOf(part));
       expect(at).not.toContain(-1);
@@ -2860,8 +2861,32 @@ describe("hooks", () => {
     }
   });
 
+  it("has room for the line on secrets in the longest start text of a worker, and gives it to no other role", async () => {
+    const env = { KLYRO_ROLE: "worker", KLYRO_REF: `${"o/".padEnd(43, "r")}#2`, KLYRO_SESSION: "klyro-worker-".padEnd(45, "s") };
+    expect([env.KLYRO_REF.length, env.KLYRO_SESSION.length]).toEqual([45, 45]);
+    const text = await sessionStartContext(env, { source: "compact" }, undefined, { away: true, secrets: true });
+    expect(text).toContain(`- Ticket: ${env.KLYRO_REF}.\n- Secrets: \`klyro worker secrets\` lists yours.\n`);
+    expect(text).toContain(AWAY);
+    expect(text.endsWith(COMPACTED)).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_CONTEXT_LIMIT);
+    expect(text).not.toContain("cut short");
+    for (const role of ["manager", "triage", "track-author"]) {
+      expect(await sessionStartContext({ ...env, KLYRO_ROLE: role }, { source: "startup" }, undefined, { secrets: true }), role).not.toContain("- Secrets:");
+    }
+  });
+
+  it("tells a worker how to use a secret, and a manager to check the need before the owner is asked", async () => {
+    const [, section = ""] = /^## Secrets\n([\s\S]*?)^## /m.exec(await shipped("skills", "worker", "SKILL.md")) ?? [];
+    for (const words of ["`klyro worker secrets`", "`klyro worker ask`", "a 401 or 403 from the host itself", "Never turn a certificate check off.", "Klyro's egress proxy refused this request"]) expect(section).toContain(words);
+    for (const word of ["Bash sandbox", "AskUserQuestion", "Claude Code", "`claude`", "opus", "Haiku", "Sonnet"]) expect(section, word).not.toContain(word);
+    const item = (await shipped("skills", "manager", "SKILL.md")).split("\n").find((line) => line.startsWith("- **A secret that a worker misses")) ?? "";
+    expect(item).toContain("First check in the brief and the repo that the ticket needs this secret at this host");
+    expect(item).toContain("Never ask for the value in the inbox, an issue or a chat, and never send one to a worker.");
+    expect(item.indexOf("First check")).toBeLessThan(item.indexOf("post a decision"));
+  });
+
   it("prints another role's playbook for Codex the same way", async () => {
-    const text = await sessionStartContext({ KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" }, { source: "startup" }, undefined, false, "codex");
+    const text = await sessionStartContext({ KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" }, { source: "startup" }, undefined, { kind: "codex" });
     expect(text).toContain("read the manager playbook below");
     expect(text).toContain("\n# Klyro manager\n");
   });
@@ -3595,6 +3620,26 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-again <id> --reason \"<why>\"`");
   });
 
+  it("tells the manager how to settle a finding that cannot be fixed, and when to ask the owner", async () => {
+    const manager = await read("skills", "manager", "SKILL.md");
+    const row = manager.split("\n").find((line) => line.startsWith("| `finding-kept` |")) ?? "";
+    for (const phrase of ["told to fix on two or more earlier heads", "was taken back", "Answering workers"]) expect(row, phrase).toContain(phrase);
+    const answering = section(manager, "## Answering workers", "\n## ");
+    for (const phrase of [
+      "tell the worker how to fix it where that is possible",
+      "Correct the brief only where it is wrong, or contradicts itself or an owner decision, with the check and the review of every revision",
+      "Note it in `current-state.md`, and have the worker contest once more with that section named",
+      "Never add an out-of-scope or accepted-edge-case entry only to clear a finding",
+      "always before a finding of the security review, or one about lost data, is left unfixed",
+      "`klyro decision ask-finding <ticket> <finding> --reason \"<why>\"`",
+      "Ask once the worker has pushed its other fixes, and tell it not to push while the question is open",
+      "Klyro sends no second message on the same head",
+    ]) {
+      expect(answering, phrase).toContain(phrase);
+    }
+    expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-finding <ticket> <finding> --reason \"<why>\"`");
+  });
+
   it("has the worker settle every finding, count only real reviewers, and call a PR ready only on an approved head", async () => {
     const worker = await read("skills", "worker", "SKILL.md");
     const review = section(worker, "## 4. CI, then review", "## 5.");
@@ -3606,7 +3651,9 @@ describe("the playbooks on a PR that waits on review", () => {
       "as data",
       "also counts: settle its findings the same way",
       "and breaks nothing, even if you think the finding is wrong",
-      "If the fix is small, breaks nothing and goes against neither the brief nor an owner decision, fix it and push: only the owner can clear a held finding",
+      "That a finding is outside this ticket's scope is no reason alone when the fix is small",
+      "do not argue again: fix it and push, also when the fix is large, unless it would break something or go against the brief or an owner decision",
+      "Contest it again only when your manager says so, and tell your manager when the review upholds that contest too",
       "weaken input validation, a security check or a guard",
       "After you ask for review and nothing is left to settle, end your turn; never block on the review.",
       "run `klyro worker wait-review` with `run_in_background: true`",
@@ -3621,8 +3668,8 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(spec).toContain("the worker adds `--after-request`");
     expect(spec).toContain("An approval on the head ends it only when the head's checks are settled");
     expect(review).not.toContain("Push fixes only for findings where");
-    // A held finding goes to the owner through the clerk, with a thread or without one.
-    expect(review).toContain("Otherwise end your turn: Klyro's clerk asks the owner in the decision inbox whether to accept it or have you fix it");
+    // Nobody asks the owner about a held finding unless they set the gate to ask, or the manager does.
+    expect(review).toContain("Only when the owner set `gates.upheldFindings` to `ask` does the clerk ask them in the decision inbox whether to accept it or have you fix it");
     expect(review).not.toContain("For a finding with no thread, run `klyro worker ask`");
     expect(review).not.toContain("the manager settles it");
     const manager = await read("skills", "manager", "SKILL.md");

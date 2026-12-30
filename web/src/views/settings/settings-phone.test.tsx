@@ -16,7 +16,7 @@ configure({ asyncUtilTimeout: 10_000 });
 
 const DEVICES = "/api/admin/devices";
 const SECTIONS = [
-  ["General", "general", "Theme, workers at once, time zone, away hours, providers"],
+  ["General", "general", "Theme, workers at once, time zone, away hours, providers, push notifications"],
   ["Roles", "roles", "Runtime, model, effort and instructions of each role"],
   ["Tracks", "tracks", "The switches of each track"],
   ["Safety", "safety", "Sandbox, AI runtimes, what Klyro asks you first"],
