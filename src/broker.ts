@@ -10,7 +10,7 @@ import { type HelperDeps, programFolders, requireDefaultFolders } from "./helper
 import { LockTimeoutError, withLock } from "./lock.js";
 import { bytesAsText, GRACE_MS, programStarter, type StartedProgram, type StartProgram, withoutTerminalSequences } from "./program-starter.js";
 import { Refusal } from "./refusal.js";
-import { ticketRepo } from "./refs.js";
+import { parseTicketRef, ticketRepo, type TicketRef } from "./refs.js";
 import { placeInRoots, safeCommand, safePath } from "./runtime-command.js";
 import { StoredValues } from "./secret-store/forms.js";
 import { SECRET_NAME, type SecretStore } from "./secret-store/store.js";
@@ -64,6 +64,9 @@ export interface BrokerDeps extends Pick<HelperDeps, "env" | "home" | "stateDir"
   /** Defaults to `programStarter()`. */
   readonly start?: StartProgram;
 }
+
+/** The parts of a run that a test may replace. Not among them: whose files are read, and where they are. */
+export type BrokerParts = Partial<Pick<BrokerDeps, "platform" | "onSignal" | "after" | "goneWaitMs" | "start" | "tempRoots">>;
 
 /** What the worker sees of a run. */
 export interface BrokerResult {
@@ -158,13 +161,23 @@ async function environmentOf(deps: BrokerDeps, self: WorkerSelf): Promise<Enviro
   if (file.kind === "missing") throw new Refusal(`this session's network does not go through Klyro's proxy, so it can run no broker command; ${ASK}`);
   const none = new Refusal(`this session has no environment, so it has no broker command; ${ASK}`);
   if (self.track === undefined) throw none;
-  const found = await deps.environments.forTicket(self.track, parseRepoName(ticketRepo(self.ref)));
+  const track = trackOf(self.track);
+  const found = await deps.environments.forTicket(track, parseRepoName(ticketRepo(self.ref)));
   if (found.kind === "none") throw none;
   if (found.kind === "refused") throw new Refusal(`this session can run no broker command: ${found.why}; ${ASK}`);
   if (file.secrets !== undefined && file.secrets.environment !== found.name) {
     throw new Refusal(`this session started with another environment than its track or repo has now, so it can run no broker command until it starts again; ${ASK}`);
   }
   return found;
+}
+
+/** The track as the session's record has it. */
+function trackOf(text: string): TicketRef {
+  try {
+    return parseTicketRef(text);
+  } catch {
+    throw new Refusal(`the track on this session's record cannot be read, so it can run no broker command; ${ASK}`);
+  }
 }
 
 function commandOf(environment: Environment, name: string): EnvironmentCommand {

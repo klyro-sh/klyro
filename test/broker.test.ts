@@ -9,9 +9,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, s
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Command } from "commander";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { BrokerDeps } from "../src/broker.js";
-import { parseConfig } from "../src/config.js";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { BrokerDeps, BrokerParts } from "../src/broker.js";
 import type { After } from "../src/clock.js";
 import { UNCHECKED_COMMANDS } from "../src/commands/session-texts.js";
 import { registerWorkerCommands } from "../src/commands/sessions.js";
@@ -21,7 +20,9 @@ import { guardBash } from "../src/plugin/hooks.js";
 import { programStarter, type StartProgram } from "../src/program-starter.js";
 import { LEFT_OUT } from "../src/secret-store/forms.js";
 import { createOutgoingCheck } from "../src/secret-store/outgoing.js";
+import type { SecretStore } from "../src/secret-store/store.js";
 import { type SessionRecord, SessionRegistry } from "../src/sessions/registry.js";
+import { workerSelf } from "../src/sessions/worker-self.js";
 import { content, entry, part, put } from "./egress-serve-fakes.js";
 import { closedSecretStore, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner } from "./helpers.js";
@@ -88,27 +89,37 @@ interface Call {
   readonly env?: Record<string, string | undefined>;
   readonly cwd?: string;
   readonly session?: string;
-  readonly over?: Partial<BrokerDeps>;
+  readonly paths?: Partial<KlyroPaths>;
+  readonly store?: Pick<SecretStore, "readAll">;
+  readonly over?: BrokerParts;
   /** Leaves the listener for signals to this process as the command has it. */
   readonly realSignals?: boolean;
 }
 
 /** Runs `klyro worker run` with these words as the CLI does. A refusal is `error`. */
-async function run(words: readonly string[], { env = {}, cwd, session = SESSION, over = {}, realSignals = false }: Call = {}) {
+async function run(words: readonly string[], { env = {}, cwd, session = SESSION, paths = {}, store = fullStore(), over = {}, realSignals = false }: Call = {}) {
   const seen = { out: "", err: "", code: 0, error: undefined as string | undefined };
   const n = session === SESSION ? 2 : 3;
   const given = { HOME: w.home, PATH: SYSTEM, KLYRO_ROLE: "worker", KLYRO_SESSION: session, KLYRO_REF: `acme/app#${n}`, ...env };
   const cli = new Command().exitOverride();
   registerWorkerCommands(
     cli,
-    { env: given, paths: w.paths, cwd: cwd ?? w.worktreeOf(n), run: fakeRunner(() => undefined).run, clock: new FakeClock(), secretStore: fullStore() },
+    {
+      env: given,
+      paths: { ...w.paths, ...paths },
+      home: w.home,
+      cwd: cwd ?? w.worktreeOf(n),
+      run: fakeRunner(() => undefined).run,
+      clock: new FakeClock(),
+      secretStore: Object.assign(new FakeSecretStore(), { readAll: () => store.readAll() }),
+      broker: { tempRoots: [w.writable], ...(realSignals ? {} : { onSignal: () => () => undefined }), ...over },
+    },
     {
       out: (text) => void (seen.out += text),
       err: (text) => void (seen.err += text),
       fail: () => undefined,
       exit: (code) => void (seen.code = code),
       endSoon: () => undefined,
-      broker: { home: w.home, tempRoots: [w.writable], ...(realSignals ? {} : { onSignal: () => () => undefined }), ...over },
     },
   );
   for (const command of cli.commands) for (const sub of command.commands) sub.exitOverride().configureOutput({ writeOut: (text) => void (seen.out += text), writeErr: () => undefined });
@@ -139,7 +150,7 @@ async function signed(body: string, own: Partial<EnvironmentCommand> = {}): Prom
 async function refuses(words: readonly string[], text: string | RegExp, call: Call = {}, hidden: readonly string[] = words.slice(1)): Promise<void> {
   const closed = closedSecretStore();
   const starts: string[] = [];
-  const seen = await run(words, { ...call, over: { store: closed.store, start: (file) => { starts.push(file); throw new Error("started"); }, ...call.over } });
+  const seen = await run(words, { store: closed.store, ...call, over: { start: (file) => { starts.push(file); throw new Error("started"); }, ...call.over } });
   expect(seen.error, JSON.stringify(words)).toMatch(text);
   expect({ starts, opened: closed.opened, out: seen.out, err: seen.err }).toEqual({ starts: [], opened: [], out: "", err: "" });
   for (const word of hidden) if (word !== "") expect(seen.error).not.toContain(word);
@@ -208,7 +219,7 @@ mkdir left; echo x > left/file; echo y > history`);
   it("prints its help and starts nothing for --help and -h alone", async () => {
     for (const flag of ["--help", "-h"]) {
       const closed = closedSecretStore();
-      expect((await run([flag], { over: { store: closed.store } })).out).toContain("Run a broker command");
+      expect((await run([flag], { store: closed.store })).out).toContain("Run a broker command");
       expect(closed.opened).toEqual([]);
     }
   });
@@ -219,7 +230,7 @@ describe("the output", () => {
   async function shown(text: string, values?: Record<string, string>): Promise<string> {
     const file = join(w.safe, "text");
     await writeFile(file, text);
-    const { out, err, error } = await run([await signed(`cat '${file}'; cat '${file}' >&2`)], { over: { store: fullStore(values) } });
+    const { out, err, error } = await run([await signed(`cat '${file}'; cat '${file}' >&2`)], { store: fullStore(values) });
     expect(error).toBeUndefined();
     expect(err).toBe(out);
     expect(out).not.toMatch(/[\u001b\u009b]/);
@@ -277,7 +288,7 @@ describe("the caller", () => {
     try {
       const value = { HOME: forged.home, KLYRO_STATE_DIR: forged.paths.stateDir, KLYRO_CONFIG_DIR: forged.paths.configDir, XDG_STATE_HOME: dirname(forged.paths.stateDir), XDG_CONFIG_HOME: dirname(forged.paths.configDir) }[name] ?? "";
       const moved = { stateDir: name.includes("STATE") || name === "HOME" ? forged.paths.stateDir : w.paths.stateDir, configDir: name.includes("CONFIG") || name === "HOME" ? forged.paths.configDir : w.paths.configDir };
-      await refuses(["orders", "42"], `${name} must be `, { env: { [name]: value }, over: { ...moved, environments: forged.owner.store } });
+      await refuses(["orders", "42"], `${name} must be `, { env: { [name]: value }, paths: moved });
       expect(await exists(join(forged.root, "started"))).toBe(false);
     } finally {
       await rm(forged.root, { recursive: true, force: true });
@@ -304,6 +315,14 @@ describe("the caller", () => {
 });
 
 describe("the environment", () => {
+  it("cannot be found by a track on record that is no ref, which stops no other command of the worker", async () => {
+    onTestFinished(() => w.record(SESSION, 2));
+    await w.record(SESSION, 2, { track: "not a ref" });
+    await refuses(["orders", "42"], "the track on this session's record cannot be read", {}, ["not a ref"]);
+    const env = { KLYRO_ROLE: "worker", KLYRO_SESSION: SESSION };
+    expect(await workerSelf({ env, stateDir: w.paths.stateDir, cwd: w.worktreeOf(2) }, "klyro worker report")).toMatchObject({ session: SESSION, track: "not a ref" });
+  });
+
   it("must be the one that the track or the repo has now", async () => {
     const file = w.owner.store.file;
     const before = await readFile(file, "utf8");
@@ -406,7 +425,7 @@ describe("the program", () => {
     ];
     for (const change of changes) {
       const readAll = () => change().then(() => fullStore().readAll());
-      const { out, error } = await run([name], { over: { store: { readAll } } });
+      const { out, error } = await run([name], { store: { readAll } });
       expect(out).toBe("");
       expect(error).toContain("the program changed while Klyro checked it, so it was not started");
       expect(await exists(ran)).toBe(false);
@@ -414,8 +433,7 @@ describe("the program", () => {
   });
 
   it("is not started after a file error in a check, and the refusal does not repeat it", async () => {
-    const broken = { forTicket: () => readdir(join(w.safe, "no such folder")).then(() => ({ kind: "none" as const })) };
-    const { error } = await run(["orders", "42"], { over: { environments: broken } });
+    const { error } = await run(["orders", "42"], { cwd: join(w.safe, "no such folder") });
     expect(error).toContain("Klyro cannot use a file that it needs for a broker command");
     expect(error).not.toContain("no such folder");
   });
@@ -455,10 +473,14 @@ describe("the program", () => {
   });
 
   it("gets no folder of that PATH that a session can write, and is not started when none is left", async () => {
-    const writable = (folders: string[]) => async () => parseConfig({ sessions: { sandbox: { writable: folders } } });
-    const { out } = await run([await signed(`echo "$PATH"`)], { over: { config: writable(["/usr/local"]) } });
+    const writable = (folders: string[]) => writeFile(w.paths.configFile, JSON.stringify({ sessions: { sandbox: { writable: folders } } }));
+    const name = await signed(`echo "$PATH"`);
+    onTestFinished(() => rm(w.paths.configFile, { force: true }));
+    await writable(["/usr/local"]);
+    const { out } = await run([name]);
     expect(out).toBe(`${(await fixedPath()).split(":").filter((folder) => folder !== "/usr/local/bin").join(":")}\n`);
-    await refuses(["orders", "42"], "a session can write every folder of the PATH", { over: { config: writable(["/usr", "/bin", "/sbin", "/opt"]) } });
+    await writable(["/usr", "/bin", "/sbin", "/opt"]);
+    await refuses(["orders", "42"], "a session can write every folder of the PATH");
   });
 
   it("is not started with an argument that names a path where a session can write", async () => {
@@ -479,9 +501,9 @@ describe("the secret store", () => {
   const SAYS = "Klyro cannot read its secret store";
   const started = () => join(w.root, "started");
 
-  async function refusesValues(store: BrokerDeps["store"], text: string, over: Partial<BrokerDeps> = {}): Promise<void> {
+  async function refusesValues(store: Pick<SecretStore, "readAll">, text: string, over: BrokerParts = {}): Promise<void> {
     await rm(started(), { force: true });
-    const seen = await run(["orders", "42"], { over: { store, ...over } });
+    const seen = await run(["orders", "42"], { store, over });
     expect(seen.error).toContain(text);
     expect(JSON.stringify(seen)).not.toContain(VALUE);
     expect(await exists(started())).toBe(false);
@@ -503,7 +525,7 @@ describe("the secret store", () => {
 
   it("is read once for each run", async () => {
     const readAll = vi.fn(async () => new Map([["db-url", VALUE]]));
-    expect((await run(["orders", "42"], { over: { store: { readAll } } })).error).toBeUndefined();
+    expect((await run(["orders", "42"], { store: { readAll } })).error).toBeUndefined();
     expect(readAll).toHaveBeenCalledTimes(1);
   });
 });
@@ -637,12 +659,13 @@ wait`);
 
   it("does not start after a signal during the checks or the read of the store, and leaves no folder and no lock", async () => {
     const starts: string[] = [];
-    const never: BrokerDeps["start"] = (file) => { starts.push(file); throw new Error("started"); };
-    for (const at of ["config", "store"] as const) {
+    const never: StartProgram = (file) => { starts.push(file); throw new Error("started"); };
+    for (const at of ["checks", "store"] as const) {
       const { onSignal, send } = signals();
       const store = { readAll: async () => { if (at === "store") send(); return new Map([["db-url", VALUE]]); } };
-      const config = async () => { if (at === "config") send(); return parseConfig({}); };
-      expect((await run(["orders", "42"], { over: { onSignal, store, config, start: never } })).error, at).toContain("was stopped");
+      // The first moment the checks wait for something.
+      const early: BrokerDeps["onSignal"] = (handler) => { const release = onSignal(handler); if (at === "checks") queueMicrotask(send); return release; };
+      expect((await run(["orders", "42"], { store, over: { onSignal: early, start: never } })).error, at).toContain("was stopped");
       expect(await runFolders()).toEqual([]);
       expect(await exists(join(w.paths.stateDir, "sessions", SESSION, "broker.lock"))).toBe(false);
     }

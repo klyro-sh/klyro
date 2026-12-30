@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
+import type { BrokerDeps, BrokerParts } from "./broker.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
 import { recordAskRun } from "./ask-runs.js";
@@ -143,6 +144,8 @@ export interface ContextDeps {
   readonly egressFiles?: EgressFileSystem;
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
+  /** How `klyro worker run` starts and ends its program; tests pass their own parts. Defaults to this process's. */
+  readonly broker?: BrokerParts;
 }
 
 /** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
@@ -328,6 +331,31 @@ export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
     });
   outgoingChecks.set(deps, made);
   return made;
+}
+
+/** What `klyro worker run` works with. Its home folder is the account's, never `$HOME`. */
+export function brokerDeps(deps: ContextDeps): BrokerDeps {
+  const { stateDir, configDir, configFile } = deps.paths;
+  return {
+    platform: process.platform,
+    onSignal: (handler) => {
+      const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+      for (const signal of signals) process.on(signal, handler);
+      return () => {
+        for (const signal of signals) process.off(signal, handler);
+      };
+    },
+    ...deps.broker,
+    env: deps.env,
+    home: deps.home ?? userInfo().homedir,
+    stateDir,
+    configDir,
+    cwd: () => deps.cwd ?? process.cwd(),
+    config: async () => (await loadConfig(configFile)).config,
+    environments: environmentStore(deps),
+    store: secretStore(deps),
+    clock: deps.clock ?? systemClock,
+  };
 }
 
 /** The owner's environments, checked against the Mac's passkey. */
