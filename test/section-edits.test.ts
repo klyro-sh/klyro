@@ -144,6 +144,27 @@ describe("the item of an edit", () => {
     expect(JSON.stringify(item)).not.toContain(MARKER);
   });
 
+  it("names the draft of an edit whose ticket has no usable key, and keeps the other edits", async () => {
+    const w = await world();
+    const edit = { draft: "dr-0a1b2c3d", number: 1, key: "o/r#2", hash: sha("one"), at: EDITED, editedAt: EDITED };
+    const views = new WebViews({
+      registry: { list: async () => [] },
+      tracks: async () => ({}) as never,
+      sessions: async () => ({ list: async () => [] }) as never,
+      store: { list: async () => [] },
+      settled: async () => false,
+      events: { read: async () => [], cursor: async () => 0 },
+      doctor: async () => [],
+      config: async () => configSchema.parse({}),
+      settings: { recent: async () => [] },
+      clock: w.clock,
+      sectionEdits: async () => ({ edits: [{ ...edit, draft: "dr-00000001", key: MARKER }, edit], problems: [] }),
+    });
+    const { needsYou } = await views.now();
+    expect(needsYou.map(({ id }) => id)).toEqual(["section-edit:dr-0a1b2c3d:1", "draft:dr-00000001"]);
+    expect(JSON.stringify(needsYou)).not.toContain(MARKER);
+  });
+
   it("gives one per entry; a settled one stays away after a restart, and a later edit gives a new one", async () => {
     const w = await world();
     const id = await w.published();

@@ -393,12 +393,24 @@ export class WebViews {
 
   /** An item per recorded edit of an approved section, whatever became of its ticket or track, and one per draft that cannot be read. */
   private async sectionEditItems(): Promise<NeedDraft[]> {
+    let read: SectionEdits | undefined;
     try {
-      const { edits, problems } = (await this.deps.sectionEdits?.()) ?? { edits: [], problems: [] };
-      return [...edits.map(sectionEditNeed), ...problems.map(({ draft }) => unreadDraftNeed(draft))];
+      read = await this.deps.sectionEdits?.();
     } catch {
       return [unreadDraftsNeed()];
     }
+    const { edits, problems } = read ?? { edits: [], problems: [] };
+    const items: NeedDraft[] = [];
+    const unread = new Set(problems.map(({ draft }) => draft));
+    for (const edit of edits) {
+      try {
+        items.push(sectionEditNeed(edit));
+      } catch {
+        // A key that is no ticket's hides this edit alone, and its draft's item says so.
+        unread.add(edit.draft);
+      }
+    }
+    return [...items, ...[...unread].map(unreadDraftNeed)];
   }
 
   /** The triage's pull requests; undefined when there is none. No failed read fails the view. */

@@ -471,7 +471,8 @@ export class DraftStore {
         problems.push({ draft: id, problem: error.message });
       }
     };
-    const listed = new Set([...drafts, ...problems.map(({ draft }) => ({ id: draft }))].map(({ id }) => id));
+    // Taken before the loops: `read` adds to `problems`.
+    const listed = new Set([...drafts.map(({ id }) => id), ...problems.map(({ draft }) => draft)]);
     for (const draft of drafts) {
       await read(draft.id, async () => {
         const recorded = this.editsOf(draft, await this.readSections(draft.id));
