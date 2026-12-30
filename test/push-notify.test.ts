@@ -2,6 +2,7 @@
 import { chmod, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
 import { type ContextDeps, decisionStore, eventBus, pushNotifier, pushQueue, trackRegistry } from "../src/context.js";
 import type { NewEvent } from "../src/events/bus.js";
 import { withLock } from "../src/lock.js";
@@ -9,6 +10,7 @@ import { type AppleCredential, appleValue, type GoogleCredential, googleValue, P
 import type { PushNotifier } from "../src/push/notify.js";
 import { keptPushes, type MadePush, type PushQueue } from "../src/push/queue.js";
 import { formatTicketRef, parseTicketRef } from "../src/refs.js";
+import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { type Act, ANDROID, APPLE_HOST, appleKey, FCM_HOST, googleKey, IOS, pushWorld, TOKEN_HOST } from "./push-world.js";
 
@@ -305,6 +307,15 @@ describe("a crash and a second process", () => {
     }
     expect(w.titles()).toEqual(["Klyro: 1 decision, 2 failed checks"]);
     expect(w.lines).toEqual([]);
+  });
+
+  it("does not stand in the way of a run of the clerk while its lock is held", async () => {
+    const w = await rig();
+    let failed = 0;
+    const program = buildProgram({ ...w.deps, env: { GITHUB_TOKEN: "t" }, github: { fetch: new FakeGitHub().fetch, throttle: false }, run: async () => ({ code: 1, stdout: "", stderr: "no server running" }), out: () => {}, fail: () => void (failed += 1), interactive: async () => 0, stdin: async () => "" });
+    await trackRegistry(w.paths).remove(TRACK);
+    await withLock(w.queue.lock, { clock: w.clock, waitMs: 0 }, async () => void (await program.parseAsync(["node", "klyro", "clerk"])));
+    expect(failed).toBe(0);
   });
 
   it("logs a failure once until a pass went well", async () => {
