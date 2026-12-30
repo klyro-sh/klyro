@@ -2937,7 +2937,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and no worker outside the proxy beside a session with secrets, built |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders), built: one variable per secret in a worker's shell, `klyro worker secrets`, and what the playbooks say of secrets |
 | klyro-sh/klyro#1191 | [Placeholders](#placeholders), built: a brief names the secrets its ticket needs, and its check looks for them in the environment |
-| klyro-sh/klyro#1192 | [Placeholders](#placeholders): the refusal of "Text for the tracker and the code host" |
+| klyro-sh/klyro#1192 | [Injection](#injection), built: a worker's text for the tracker and the code host is refused when it holds a placeholder of its session |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands): the run |
@@ -3092,7 +3092,7 @@ A secret that only broker commands use names no host, header or variable (see [B
 A placeholder stands in the worker's environment where the value would be, and names the secret, such as `OPENAI_API_KEY=klyro-secret:openai`.
 It is not a secret, and it gives nobody access: only the proxy turns it into a value, for a session that has the secret and by the rules of [Injection](#injection).
 
-This is built, but for the last item.
+This is built.
 
 - **Which secrets.**
   Those that the session's egress file names and whose entries count now, in the environment that the file names and that is still bound to the track or repo.
@@ -3117,7 +3117,7 @@ This is built, but for the last item.
   - What cannot be read, the environments, the secret store or the ticket's track, counts as a problem, never as "all there".
   - The texts name only secrets that the brief names, and the environment: no other secret, host, header, variable or value, and not why an entry does not count.
   - It checks nothing for a brief without the line, for a `klyro:ready` label set by hand, or again at the claim: the `claimed` event says which secrets a worker did not get.
-- **Text for the tracker and the code host** is not checked for placeholders yet (klyro-sh/klyro#1192, "Text for the tracker and the code host" in [Injection](#injection)).
+- **Text for the tracker and the code host** is refused when it holds a placeholder of the session ("Text for the tracker and the code host" in [Injection](#injection)).
 
 ### The egress proxy
 
@@ -3514,9 +3514,26 @@ In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed.
 What leaves there is the name, never the value.
 
 **Text for the tracker and the code host.**
-This part is not built yet: klyro-sh/klyro#1192 builds it.
 A worker's Klyro commands that post text there refuse text that holds the exact placeholder of a secret in its environment.
 An example with another name passes.
+klyro-sh/klyro#1192 built this, in the check that every request that writes passes (`src/secret-store/outgoing.ts`, "[Redaction and leak detection](#redaction-and-leak-detection)"), so no command has a check of its own.
+
+- **Whose.**
+  Only in a worker's session, and only the names in that session's egress file, whether or not the owner's entries still count, since its shell can still hold the placeholders.
+  The owner, the clerk, the runner, a manager and the triage are not checked for placeholders.
+- **What is found.**
+  A placeholder as "What a placeholder is" above says, anywhere in a text.
+  One that is split, encoded or in other letter case goes out.
+- **On a hit** the whole request is not sent, and the error names the secrets and says to write a name without `klyro-secret:` before it.
+  A quality gate report made from a text that holds one sets no status, so the head keeps the one it had.
+- **When it lets a text pass.**
+  The file is read only for a text that holds `klyro-secret:`.
+  When it is missing, bad, cannot be read or names no environment, the text goes out: a placeholder opens nothing, so this must not stop a worker's pull request.
+- **What it is not.**
+  It stops a slip, not a worker that wants to get past it.
+  The role and the session come from the command's own environment, and nothing here proves them, so a command that runs with other values of `KLYRO_ROLE` or `KLYRO_SESSION` is not checked.
+  What could get out that way is a secret's name, which opens nothing; the check for stored values does not depend on them.
+- **Not checked:** what `klyro worker push` pushes, since code may name an example, and what a session hands to Klyro, such as `klyro worker ask`, since a worker has to be able to say which placeholder does not work.
 
 ### Broker commands
 
@@ -3601,7 +3618,9 @@ This is the second line of defence, for a value that got past the rules above.
     The names are listed at every check, so an added or removed secret counts at once; a value that another process replaced can be missed for that time.
   - **A report.**
     `klyro check report` cuts and changes texts, so what it was made from is checked first, as it was read.
-    A report withheld for a stored secret still fails `klyro/security` when the pull request's body already holds the value and so cannot be written.
+    A report withheld for a stored secret still fails `klyro/security` when the pull request's body already holds the value, or a placeholder of the worker's session, and so cannot be written.
+  - **A second check, for placeholders,** comes after this one in a worker's session: "Text for the tracker and the code host" in [Injection](#injection).
+    Unlike this one, it lets the text pass when it cannot read what it needs.
 - **What a session hands to Klyro** is refused when it holds a stored value, in one of the same forms, before it gets into Klyro's records or another session.
   klyro-sh/klyro#985 built this part (`src/commands/session-texts.ts`).
   - **The commands.**

@@ -47,6 +47,7 @@ import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { SecretStore } from "../src/secret-store/store.js";
+import { content, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
@@ -1872,6 +1873,37 @@ describe("klyro check report", () => {
       const w = await appWorld({ config: { ...config, github: {} } });
       await saveScan(w.paths.stateDir, scan([semgrep, { ...stored, detail: "0 findings", findings: [] }] as unknown as ScanRecord["tools"]));
       expect((await w.report("security", await w.file([settled]))).failed).toBe(false);
+    });
+
+    describe("with a placeholder of the worker's session in what it sends", () => {
+      const S = "klyro-worker-a";
+      const HELD = "Uses klyro-secret:openai.";
+      const REFUSED = "This was not sent to GitHub: it holds the placeholder of this session's secret openai. Write the secret's name without `klyro-secret:` before it.";
+      const session = async (options: Parameters<typeof appWorld>[0]) => {
+        const w = await appWorld({ env: { KLYRO_ROLE: "worker", KLYRO_SESSION: S }, ...options });
+        await put(w.paths.stateDir, S, content(S, 26_001, { secrets: part() }));
+        return w;
+      };
+      const CONFIG = { qualityGate: { requiredScanners: [] } };
+
+      it("writes nothing and sets no status for one in the findings file", async () => {
+        for (const config of [CONFIG, { ...CONFIG, github: {} }]) {
+          const w = await session({ config });
+          await saveScan(w.paths.stateDir, scan(ALL_RAN));
+          expect(await attempt(w, async () => w.report("security", await w.file([{ ...REVIEW_FINDING, title: HELD }])))).toMatchObject({ failed: true, error: REFUSED });
+          expect(w.gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+          expect(w.gh.statuses).toEqual([]);
+        }
+      });
+
+      it("fails the gate for a report withheld for a stored secret though the body holds one", async () => {
+        const held = scan([{ tool: "secret-store", status: "ran", detail: "1 finding", findings: [{ tool: "secret-store", rule: "stored-value:mail", severity: "critical", file: "src/k.ts", line: 3, message: "a stored secret, plain, in commit 0123456789ab" }] }] as unknown as ScanRecord["tools"]);
+        const w = await session({ body: `${HELD}\n\nCloses o/r#2`, config: { ...CONFIG, github: {} } });
+        await saveScan(w.paths.stateDir, held);
+        expect(await attempt(w, async () => w.report("security", await w.file([])))).toMatchObject({ failed: true, error: REFUSED });
+        expect(bodyWrites(w)).toEqual([]);
+        expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual([["klyro/security", "failure"]]);
+      });
     });
 
     describe("with a stored secret in what it sends", () => {

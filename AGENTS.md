@@ -205,7 +205,7 @@ flowchart LR
   - `allowlist.ts`: whether a list allows a host and port.
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment; the only importer of `@peculiar/x509` and the packages it needs.
-  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
+  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body, and the one rule for which placeholders a text holds, which `src/secret-store/outgoing.ts` uses too.
   - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
@@ -418,7 +418,7 @@ flowchart LR
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
-  - `outgoing.ts`: the checks that look for stored values, which `outgoingCheck` in `src/context.ts` builds.
+  - `outgoing.ts`: the checks that look for stored values, and in what a worker's session sends to GitHub or Linear for the placeholders of its secrets, which `outgoingCheck` in `src/context.ts` builds.
   - `registry.ts`: the registry keyed by store id.
   - `sops-age.ts`: the SOPS and age store, which also rotates its key (`klyro secret rotate-key`).
   - `store.ts`: the `SecretStore` interface with the rules for names and values.
