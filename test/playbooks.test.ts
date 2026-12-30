@@ -3103,6 +3103,18 @@ describe("quality gate reviewer agents", () => {
     const notReviewed = rows.findIndex((r) => r.startsWith("| `brief-not-reviewed` |"));
     expect(rows[notReviewed + 1]).toContain("| `overlap` | The runner holds this ready ticket");
     expect(rows[notReviewed + 1]).toContain("klyro overlaps accept <ticket> <other>");
+    // The runner's hold on a changed approved section, right after overlap.
+    const changed = rows[notReviewed + 2] ?? "";
+    expect(changed).toMatch(/^\| `section-changed` \|/);
+    for (const rule of [
+      "write no brief from the changed text",
+      "never edit the approved section",
+      "counts as the owner's approval",
+      "Keep one open decision per ticket: on a further event for it post no second one",
+      "withdraw it once the ticket is claimed",
+      "compare the brief with the section as it is now",
+      "tell the owner, with the file",
+    ]) expect(changed).toContain(rule);
     expect(worker).toContain("klyro check report --kind scenario");
   });
 

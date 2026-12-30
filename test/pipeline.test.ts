@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { clerkScreens, clerkSignedIn, createClerk } from "../src/context.js";
+import { clerkScreens, clerkSignedIn, createClerk, publishedSections } from "../src/context.js";
+import { DraftStore } from "../src/drafts/store.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -392,6 +393,7 @@ async function world(
       sessions: sessionHost,
       events: runnerEvents,
       overlaps,
+      sections: publishedSections(new DraftStore({ stateDir: dir, clock }), createTrackers(client)),
       stalls: async () => {
         if (stalls.error !== undefined) throw stalls.error;
         return stalls.list;
@@ -1278,6 +1280,7 @@ describe("runner claim order", () => {
           return { tickets, accepted: [], notes: [] };
         },
       },
+      sections: { published: async () => ({ tickets: [], problems: [] }) },
       stalls: async () => [],
       config: { maxWorkingSessions: max, budgetGuardPercent: 0 },
       stateDir: dir,

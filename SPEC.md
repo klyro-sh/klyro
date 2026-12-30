@@ -857,6 +857,7 @@ new ──brief──▶ ready ──claim──▶ working ──PR──▶ re
    With `--ticket` it still reads every track, but only the PRs and briefs of tickets in that ticket's repo.
 2. **Claim.**
    The runner picks the top startable `ready` ticket (see "Order" below) of an active track whose brief is complete and, with `require_brief_review` on, reviewed as it stands (a ready label set by hand or a brief edited after its review is skipped), while the number of working sessions stays under `max_working_sessions` (a sleeping worker is not counted, see "Slots and sleeping workers").
+   Before it reads the brief, it checks the approved section of a ticket that Klyro published from a draft, and skips the ticket when somebody else than the owner changed it (see [After publishing](#after-publishing)); no switch turns that off, and such a ticket holds no other.
    It labels the ticket `klyro:working` and starts a worker.
    `klyro runner --ticket <issue>` (the page's Start worker on a ready ticket) claims that one ticket now, with the same checks, and says which one refused it.
    The runner does not claim a ticket whose brief names a file that a ticket in flight changes: an open `working` ticket, or a `review` or `held` one with the owner's open PR, on any registered track of the same repo, its files found as in step 1.
@@ -986,7 +987,7 @@ On "keep", or when the owner withdraws the question, it asks again only once the
 A new or reopened ticket withdraws an open question and a "close" not acted on yet, and so does removing the track by hand.
 A finished track gets no `ready-low` from the ready floor.
 
-Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `finding-kept` (the AI review keeps a finding the worker was told to fix on two or more earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question; see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
+Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `section-changed` (the approved section of a ready ticket that Klyro published changed, and the ticket is held, or the owner's login changed it, which counts as approved; or a draft of the track cannot be read, and the ticket is held; once per ticket and change, see [After publishing](#after-publishing)), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `finding-kept` (the AI review keeps a finding the worker was told to fix on two or more earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question; see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
 Each is sent once per cause; one about a PR's head is sent again after a new push.
 On the same head, `changes-requested` is sent again for each newer writer change request (by its review id and `submittedAt`; one an approval exposes does not count), and once per run that sees a review thread opened by a Bot or a writer reviewer (never the clerk's own login), or a thread it saw resolved reopened, whatever GitHub's review decision; its detail names only those thread ids.
 That review activity restarts the `review-stuck` wait.
@@ -2297,7 +2298,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1015 | The run that publishes by that record, and the plan it shows, in [Publishing a draft](#publishing-a-draft), as a library. Built |
 | klyro-sh/klyro#1014 | The texts of the issues, in [Publishing a draft](#publishing-a-draft), finding and hashing the approved section, in [After publishing](#after-publishing), and the lengths in [Tracker limits](#tracker-limits). Built |
 | klyro-sh/klyro#1193 | Who changed an approved section, the tickets Klyro published and the hashes approved after publishing, in [After publishing](#after-publishing), as a library. Built |
-| klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and its Inbox notice, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and the manager's event, in [After publishing](#after-publishing). Built |
+| klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#706 | The approved plan for the reviewers and the playbooks, and the follow-up tickets, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
@@ -2635,8 +2637,9 @@ A part with nothing in it, and an empty field, says "None".
 
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
-Built is a library that nothing calls yet: finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-klyro-sh/klyro#1194 makes the runner check the section, records the owner's edits and shows them in the Inbox, klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#706 shows the approved plan to the reviewers and adds the follow-up tickets.
+Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below.
+Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#706 shows the approved plan to the reviewers and adds the follow-up tickets.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2664,11 +2667,31 @@ A track with no draft behind it works as it does today.
 What follows depends on who changed the section:
 
 - **The owner's login:** the change counts as approved.
-  Klyro records it and shows it once in the Inbox.
+  The runner writes the event `section-changed` for the manager, records the hash with the time of the edit, and goes on with the ticket.
+  When either cannot be written, the ticket is not claimed, and the next run tries again.
+  klyro-sh/klyro#1212 will also show the change once in the Inbox.
+  When the section is missing or unreadable after the owner's edit, there is no text to approve: the ticket is held as below.
 - **Anyone else, or an editor Klyro cannot tell:** the runner does not claim the ticket until the owner approves the section again.
   The owner does so with a passkey-signed decision over the ticket and the hash of the section as it is now, or by editing the section themselves.
+  The signed decision is klyro-sh/klyro#1195 and not built yet; until then the owner edits the section, or the approved text is put back.
+  When the section is missing or unreadable, the approved text put back between its markers releases the ticket; for another text the owner first makes the section readable, and then edits its text in a second edit.
+  On Linear, where every editor is unknown, only the approved text put back releases it until klyro-sh/klyro#1195.
+  An owner's edit whose time the tracker does not give counts as one by an unknown editor.
 - **Klyro's own writes** to the issue never approve a change that was already there.
   `klyro brief write` refuses a write that would change the section, with nothing written.
+
+**The runner's check** comes before the brief is read, in every run and in `klyro runner --ticket` (the page's Start worker on a ready ticket), and no switch turns it off.
+
+- It costs one request for each published ticket it looks at, and none for another.
+  `klyro runner --peek` checks the same and writes nothing.
+- A held ticket stays `klyro:ready`, holds no other ticket, and gets no `brief-not-reviewed` event.
+  The manager hears with `section-changed` once per ticket and change: who changed the section and when, whether it is missing or unreadable, and what releases the ticket, never a text of the ticket.
+- When the history of the body cannot be read, the ticket is not claimed in that run, with a note and no event.
+- **A draft that cannot be read** may have published a ticket that Klyro then does not know.
+  So a ticket on no record is held while its track's log has a `track-published` event that names such a draft, and the manager hears once which file it is.
+  When the folder of the drafts cannot be read, that goes for every track with such an event, and when the log cannot be read, the ticket is held with a note.
+  Tickets of other tracks go on.
+- A worker started by hand (`klyro session start worker`) is not checked, and neither is an edit made after the claim.
 
 A manager may add a follow-up ticket inside the approved scope, marked as added.
 Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
@@ -2676,6 +2699,7 @@ Any other change of scope is a decision for the owner, and a published draft tak
 **Known limit.**
 A manager writes to the tracker with the owner's login, so Klyro cannot tell a manager's edit of an approved section from the owner's, and counts it as approved.
 The Inbox notice makes such an edit visible; it does not stop it.
+That notice is klyro-sh/klyro#1212 and not built yet; until then only the manager hears of such an edit.
 The owner accepted this on 24 December 2026.
 
 ### Tracker limits

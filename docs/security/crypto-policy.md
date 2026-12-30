@@ -158,6 +158,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/pipeline/overlaps.ts`: the mark of an overlap event, one per pair of tickets.
 - `src/pipeline/repo-trust.ts`: the id of a repository's standing folder-trust decision.
 - `src/pipeline/runner.ts`: the mark of a wait event, and the hash of a brief that was not reviewed.
+- `src/pipeline/section-gate.ts`: the mark of an event about a changed approved section, or about a draft that cannot be read.
 - `src/pipeline/trust.ts`: the id of a session's folder-trust decision.
 - `src/quality/scenario.ts`: the digest of a brief's scenario, which the commit status carries.
 - `src/runtimes/claude-code/plugin.ts`: the folder names of the role plugin and the helper plugin, over what they hold.
