@@ -157,6 +157,8 @@ const SAMPLES: readonly Sample[] = [
   onId("draft return", "dr-0a1b2c3d", "--reason", M),
   { argv: ["draft", "publish", "dr-0a1b2c3d", "--parent-repo", M, "--yes"], subject: "dr-0a1b2c3d", failed: "dr-0a1b2c3d" },
   { argv: ["draft", "publish", M] },
+  { argv: ["draft", "settle", "dr-0a1b2c3d", "2"], subject: "dr-0a1b2c3d 2", failed: "dr-0a1b2c3d" },
+  { argv: ["draft", "settle", M, "2"] },
   onId("env create", "prod"),
   onId("env rm", "prod"),
   { argv: ["env", "rm", "prod", "openai"], subject: "prod openai" },

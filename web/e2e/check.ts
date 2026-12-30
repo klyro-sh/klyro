@@ -11,7 +11,7 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
+ * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the Inbox item about an edit of an approved section with its dialog (`sectionEditProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, Access with everything open, and the other tabs of Settings (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
@@ -75,6 +75,7 @@ import {
   TAILSCALE_READ_FIXTURES,
   TAILSCALE_SIGN_IN_FIXTURES,
   TRACK,
+  SECTION_EDIT,
 } from "./fixtures.ts";
 import {
   axeCheck,
@@ -2082,6 +2083,53 @@ async function sendDialogProblems(page: Page, width: number): Promise<Problem[]>
 }
 
 /**
+ * `section-edit`: the Inbox item about an edit of an approved section and the dialog of its "Settle", on a phone and at 1280px:
+ * the dialog stays inside the window, on a phone a thumb hits each control, and nothing is sent. With `shoot` a picture of
+ * each goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function sectionEditProblems(browser: Browser, shoot: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  const view = `/inbox?id=${encodeURIComponent(SECTION_EDIT)}`;
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const label = `${view} ${theme} ${width}`;
+      const { context, page, errors } = await open(browser, theme, width);
+      const picture = async (part: string) => {
+        if (shoot) await page.screenshot({ path: join(OUT_DIR, `section-edit-${part}-${theme}-${width}.png`), animations: "disabled", caret: "hide", scale: "css" });
+      };
+      try {
+        await context.route(`${ORIGIN}/**`, (route) => answer(route, "/inbox", label));
+        await page.goto(`${ORIGIN}${view}`, { waitUntil: "networkidle" });
+        const problems: Problem[] = [];
+        page.on("request", (request) => {
+          if (request.method() !== "GET") problems.push({ selector: "dialog", detail: `sent ${request.method()} ${new URL(request.url()).pathname}` });
+        });
+        const item = page.locator(".inbox-need");
+        try {
+          await item.waitFor({ timeout: STEP_MS });
+          await settle(page);
+          await picture("item");
+          await item.getByRole("button", { name: "Settle", exact: true }).click({ timeout: STEP_MS });
+          await page.locator("dialog[open]").waitFor({ timeout: STEP_MS });
+          await settle(page);
+          await picture("dialog");
+          problems.push(...(await page.evaluate(dialogProblems)));
+          if (width <= 720) problems.push(...(await lowControls(page, DIALOG_CONTROLS)));
+        } catch (error) {
+          problems.push({ selector: ".inbox-need", detail: `the item or its dialog did not open: ${(error as Error).message.split("\n")[0]}` });
+        }
+        problems.push(...errors.map((detail) => ({ selector: "page", detail })));
+        for (const p of problems) lines.push(`${label} section-edit ${p.selector} ${p.detail}`);
+        console.log(`section-edit ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  return lines;
+}
+
+/**
  * `action-dialog`: Send a message, opened from More of the open session, on a phone and at 1280px: the dialog stays inside the
  * window, does not scroll sideways, has its field focused, sends nothing, breaks no axe rule, and on a phone a thumb hits each
  * control. With `shoot` its picture goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -2783,6 +2831,10 @@ async function main(): Promise<number> {
     }
 
     for (const l of await actionDialogProblems(browser, compared)) {
+      problems.push(l);
+      console.error(l);
+    }
+    for (const l of await sectionEditProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }

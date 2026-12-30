@@ -4,6 +4,7 @@ import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import type { MisuseEntry } from "../egress/misuse.js";
+import type { SectionEdits } from "../drafts/store.js";
 import type { Notice } from "../identity/notices.js";
 import type { DueRelease } from "../release-reminder.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
@@ -11,7 +12,7 @@ import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type Klyr
 import { isClerkFindingQuestion, isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { misuseRecordNeed, misuseText, NeedNames, noticeNeed, settleMisuseAction, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
+import { misuseRecordNeed, misuseText, NeedNames, noticeNeed, settleMisuseAction, type NeedAbout, type NeedDraft, releaseNeed, sectionEditNeed, shortRef, uniqueIds, unreadDraftNeed, unreadDraftsNeed } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -31,7 +32,7 @@ import type { SettingsService } from "../settings.js";
 import type { TriageStandingsRead } from "../triage-standing.js";
 import { TRIAGE_STUCK } from "../triage-trouble.js";
 import type { HoldNote } from "../pipeline/holds.js";
-import { MAIN_FAILURE } from "../pipeline/main-failure.js";
+import { isMainFailureState } from "../pipeline/main-failure.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
@@ -126,6 +127,8 @@ export interface WebViewDeps {
   readonly notices?: () => Promise<readonly Notice[]>;
   /** The misused secrets of each session (misuse.json); it throws when the record cannot be read. */
   readonly misuses?: () => Promise<readonly MisuseEntry[]>;
+  /** The edits of approved sections with the owner's login that they have not settled; it throws when the folder of the drafts cannot be read. */
+  readonly sectionEdits?: () => Promise<SectionEdits>;
   /** What the release reminder shows, while a release is due and it is not put off; undefined too when the config cannot be read, which has a check of its own. */
   readonly dueRelease?: () => Promise<DueRelease | undefined>;
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
@@ -246,6 +249,7 @@ export class WebViews {
     }
     for (const notice of await (this.deps.notices?.() ?? Promise.resolve([]))) needsYou.push(noticeNeed(notice));
     for (const item of await this.misuseItems(entries, sessions.rows, pulls, names)) needsYou.push(item);
+    for (const item of await this.sectionEditItems()) needsYou.push(item);
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
     // The stalled session's own item names them. None when the waits cannot be read.
@@ -387,6 +391,28 @@ export class WebViews {
         related: row === undefined ? [] : sessionNeedRelated(row, rows, pulls),
       };
     });
+  }
+
+  /** An item per recorded edit of an approved section, whatever became of its ticket or track, and one per draft that cannot be read. */
+  private async sectionEditItems(): Promise<NeedDraft[]> {
+    let read: SectionEdits | undefined;
+    try {
+      read = await this.deps.sectionEdits?.();
+    } catch {
+      return [unreadDraftsNeed()];
+    }
+    const { edits, problems } = read ?? { edits: [], problems: [] };
+    const items: NeedDraft[] = [];
+    const unread = new Set(problems.map(({ draft }) => draft));
+    for (const edit of edits) {
+      try {
+        items.push(sectionEditNeed(edit));
+      } catch {
+        // A key that is no ticket's hides this edit alone, and its draft's item says so.
+        unread.add(edit.draft);
+      }
+    }
+    return [...items, ...[...unread].map(unreadDraftNeed)];
   }
 
   /** The triage's pull requests; undefined when there is none. No failed read fails the view. */
@@ -730,7 +756,7 @@ export class WebViews {
    * failing run writes them again, so their age shows a clerk that stopped.
    * A pull request of the triage that stands still (`triage-stuck`) is on no
    * track, and the clerk's text already says what to do.
-   * A failure on `main` that nobody works on (`main-failure`) links its issue.
+   * A failure on `main` that needs the owner (`main-failure`, `main-failure-cause`) links its issue.
    * A PR stuck in review (`review-stuck`) is its manager's to move, so it is no
    * item in any form, an older clerk's owner entry included.
    */
@@ -773,7 +799,7 @@ export class WebViews {
         });
         continue;
       }
-      if (e.session === CLERK_SESSION && e.state === MAIN_FAILURE) {
+      if (e.session === CLERK_SESSION && isMainFailureState(e.state)) {
         const issue = ticketOf(e.ticket);
         items.push({
           kind: "ticket",
