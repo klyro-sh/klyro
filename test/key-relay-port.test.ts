@@ -808,6 +808,19 @@ describe("a session", () => {
     expect(eight.map((program) => program.status)).toEqual(Array.from({ length: 8 }, () => 200));
   });
 
+  it.each<[string, Partial<RelayLimits>, string]>([
+    ["requests", { requests: 1 }, "has made all the requests it may"],
+    ["totalBytes", { totalBytes: BODY.length }, "has sent all it may"],
+  ])("names itself in the 429 at its limit %s, as a run does", async (_, limits, text) => {
+    const { request } = await provider(complete);
+    for (const [relay, name] of [[await openSession({ request, limits }), "this session"], [await start({ request, limits }), "this run"]] as const) {
+      expect((await post(relay)).status).toBe(200);
+      const refused = await post(relay);
+      expect(refused.status).toBe(429);
+      expect(JSON.parse(refused.body)).toEqual({ type: "error", error: { type: "rate_limit_error", message: `The key relay refused the request: ${name} ${text}` } });
+    }
+  });
+
   it("refuses a limit that is not allowed, without the key", async () => {
     const highest = { requests: 50_000, atOnce: 8, bodyBytes: 16 * MiB, totalBytes: 64 * 1024 * MiB, outputTokens: 32_000, requestMs: REQUEST_MS };
     await openSession({ limits: highest });

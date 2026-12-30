@@ -130,6 +130,7 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
   if (!isSecretValue(options.key)) throw new Error("The key relay needs a key of one line of printable ASCII characters; the one given is not, and is not repeated here");
   let secret: { readonly key: string; readonly filter: KeyFilter } | undefined = { key: options.key, filter: new KeyFilter(options.key) };
   const { model } = options;
+  const served = session === undefined ? "this run" : "this session";
   const provider = PROVIDERS[options.provider];
   const send = options.request ?? httpsRequest;
   const after = options.after ?? realAfter;
@@ -151,12 +152,12 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
 
   const takeBytes = (bytes: number): void => {
     totalBytes += bytes;
-    if (totalBytes > limits.totalBytes) throw new Refused(429, "The key relay refused the request: this run has sent all it may");
+    if (totalBytes > limits.totalBytes) throw new Refused(429, `The key relay refused the request: ${served} has sent all it may`);
   };
 
   /** Refuses what the head alone shows. */
   const checkHead = (request: IncomingMessage, target: string): void => {
-    if (counts.requests > limits.requests) throw new Refused(429, "The key relay refused the request: this run has made all the requests it may");
+    if (counts.requests > limits.requests) throw new Refused(429, `The key relay refused the request: ${served} has made all the requests it may`);
     if (open.size > limits.atOnce) throw new Refused(429, "The key relay refused the request: too many are open at once");
     if (request.method !== "POST" || !provider.targets.includes(target)) throw new Refused(404, "The key relay does not serve this address");
     if (request.headers["content-type"]?.split(";")[0]!.trim().toLowerCase() !== "application/json" || request.headers["content-encoding"] !== undefined) {
