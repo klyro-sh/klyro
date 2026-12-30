@@ -1,15 +1,28 @@
+import { Refusal } from "../refusal.js";
+
 /**
  * The mark with which a worker's reply about an AI review finding says that it
  * fixed the finding (SPEC "Held review findings"). `klyro change reply` and
  * `klyro change comment` write it with `--fixed`, and `heldFindings` reads it.
- * Pure: it makes and reads the mark, and no other code spells it.
+ * Pure: it makes and reads the mark, and no other code spells it. It also has
+ * the check of a finding id that a command takes, which the mark relies on.
  */
+
+/** A finding id as the AI reviewer writes it. */
+const FINDING_ID = "[0-9a-z]{1,16}";
+const WHOLE_ID = new RegExp(`^${FINDING_ID}$`);
+
+/** The id, when it can be one. The refusal never repeats what was given. */
+export function checkedFindingId(text: string): string {
+  if (!WHOLE_ID.test(text)) throw new Refusal("that is not a finding id: one has 1 to 16 lowercase letters and digits, as `klyro change comments` shows it");
+  return text;
+}
 
 /** What every form of the mark holds: a worker's own text may not hold it. */
 export const REPLY_FIXED_TEXT = "klyro:reply-fixed";
 
 /** One line that is exactly a mark; a line cut at `\n` may keep its `\r`. */
-const MARK = /^<!-- klyro:reply-fixed(?::([0-9a-z]{1,16}))? -->\r?$/;
+const MARK = new RegExp(`^<!-- ${REPLY_FIXED_TEXT}(?::(${FINDING_ID}))? -->\\r?$`);
 
 /** The mark of a reply in a finding's thread, or, with the finding's id, of a PR comment. */
 function markOf(findingId?: string): string {
