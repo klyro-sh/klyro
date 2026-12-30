@@ -27,7 +27,7 @@ import { parseAllowlist } from "./allowlist.js";
 
 const PORT_COUNT = SESSION_PORTS.last - SESSION_PORTS.first + 1;
 const TOKEN_BYTES = 32;
-const MAX_FILE_BYTES = 64 * 1024;
+export const MAX_FILE_BYTES = 64 * 1024;
 const MAX_HOSTS = 1_000;
 const MAX_NAMES = 50;
 const LOCK_WAIT_MS = 10_000;
@@ -128,7 +128,7 @@ export function egressFile(stateDir: string, session: string): string {
 }
 
 /** What a failed open says about the file; undefined for an error of the machine, such as EMFILE. */
-function openProblem(error: unknown): EgressFileProblem | undefined {
+export function openProblem(error: unknown): EgressFileProblem | undefined {
   const { code, errno } = error as NodeJS.ErrnoException;
   if (code === "EACCES" || code === "EPERM") return "no-access";
   if (code === "ELOOP") return "link";
@@ -149,7 +149,7 @@ function statProblem(info: BigIntStats, uid: number): EgressFileProblem | undefi
 }
 
 /** The handle's text, or undefined when the file grew past the limit since its stat. */
-async function readText(handle: EgressFileHandle): Promise<string | undefined> {
+export async function readText(handle: Pick<EgressFileHandle, "read">): Promise<string | undefined> {
   const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
   let length = 0;
   while (length < buffer.length) {

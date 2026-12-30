@@ -2948,6 +2948,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
+| klyro-sh/klyro#1200 | The `secret store` and `egress proxy` checks of `klyro doctor`, built: whether [the secret store](#the-secret-store) opens, and whether [the egress proxy](#the-egress-proxy) answers for its sessions, with a certificate limited to their hosts |
 | klyro-sh/klyro#335 | [The secret store](#the-secret-store): the contract test suite that every store passes (`test/secret-store-contract.ts`), and an in-memory store for other tests (`test/fake-secret-store.ts`) |
 | klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
 | klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
@@ -2961,6 +2962,7 @@ It is built (`src/secret-store/`).
 The quality gate's scan, `klyro secret search`, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
 `klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment; the broker will read them too.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
+`klyro doctor` and System > Health read it once per run to see that it opens, keep only the number of values, and drop the values.
 A blind pick on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
 
@@ -3027,6 +3029,13 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
   No key file exists.
 - **Other stores,** such as OpenBao or Infisical, are named here only as examples of what the interface makes possible.
   `test/secret-store-contract.ts` is what every store passes, the rotation of its key included.
+- **The check.**
+  `klyro doctor` and System > Health show a `secret store` check (`src/doctor-store.ts`).
+  Without a stored name it is `ok` and decrypts nothing.
+  Else it reads every value once, which proves that `sops` is fit, that the key is in the keychain and that it opens the file, and says how many there are.
+  It fails, which reaches the Inbox, with the store's own words when the store refuses, with fixed words at any other error, and after 30 seconds without an answer.
+  At most one such read runs at a time in a process for one config folder: a run that finds one waits for that one, within its own 30 seconds, so an open Health page never queues reads behind a locked keychain.
+  In a Klyro session it checks nothing.
 
 ### Environments
 
@@ -3277,6 +3286,16 @@ Which sessions use it, and when (`src/sessions/service.ts`):
   With it off, the job stays, or comes back, while a session's file is left, and `klyro install` says so; once none is, `klyro install` removes the job.
   With a config that cannot be read, `klyro install` leaves this job as it is and says so.
 - **While the proxy is down,** or restarts in an update, the workers that use it have no network, and their open connections end.
+- **The check.**
+  `klyro doctor` and System > Health show an `egress proxy` check (`src/doctor-store.ts`).
+  It looks at every session with an egress file, whatever the setting says, and sends no token.
+  It fails for a session whose port does not answer in the wait below, and when the sessions cannot be listed.
+  It warns for a bad file, for files the machine could not read, and for the certificate of a session with secrets that is `missing`, `not readable`, `expired` (also with less than a day left, or not valid yet) or `not limited to its hosts`: exactly the hosts of the file's part `secrets`, and no address.
+  It reads the certificate without following a link.
+  When one is not right it looks again after 3 seconds, since the proxy makes a new one after a restore changed the hosts.
+  A session with a finding whose egress file is then gone, or names another port or environment, was stopped or started meanwhile and is no finding.
+  It names at most 5 findings, those that fail first, and no host, port, token or name of a secret.
+  In a Klyro session it checks nothing.
 
 How a session's commands get to it:
 

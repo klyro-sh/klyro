@@ -1,6 +1,7 @@
 [
   "test/admin.test.ts",
   "test/codex-session-check-port.test.ts",
+  "test/doctor-store-port.test.ts",
   "test/egress-port.test.ts",
   "test/egress-proxy.test.ts",
   "test/egress-ready-port.test.ts",

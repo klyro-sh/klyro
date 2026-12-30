@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getCACertificates } from "node:tls";
 import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
 import { errorCode } from "./serve-log.js";
+import { MAX_FILE_BYTES, openProblem, readText } from "./session-file.js";
 
 /**
  * The certificate files of the sessions that have an authority of the egress
@@ -84,6 +85,32 @@ async function mustStand(folders: readonly Folder[]): Promise<void> {
   for (const { dir, dev, ino } of folders) {
     const now = await lstat(dir, { bigint: true });
     if (now.dev !== dev || now.ino !== ino) throw notAFolder();
+  }
+}
+
+/** The text of a session's `ca.pem`, or what stands in the way of it. */
+export type CertificateRead = { readonly kind: "text"; readonly text: string } | { readonly kind: "missing" | "not readable" };
+
+/**
+ * Reads a session's certificate for doctor (src/doctor-store.ts) and follows
+ * no link. An error of the machine, such as too many open files, is thrown.
+ */
+export async function readCertificate(stateDir: string, session: string): Promise<CertificateRead> {
+  const dir = sessionFolder(stateDir, session);
+  try {
+    if (!(await isFolder(authorityRoot(stateDir))) || !(await isFolder(dir))) return { kind: "missing" };
+    const handle = await open(join(dir, CA_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      const text = info.isFile() && info.size <= MAX_FILE_BYTES ? await readText(handle) : undefined;
+      return text === undefined ? { kind: "not readable" } : { kind: "text", text };
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (isNotFound(error)) return { kind: "missing" };
+    if (openProblem(error) !== undefined) return { kind: "not readable" };
+    throw error;
   }
 }
 
