@@ -835,8 +835,15 @@ describe("runDoctor", () => {
     const results = await runDoctor(
       await deps({ env: {}, run: fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 1 } : allToolsWork(program, args))).run }),
     );
-    expect(results.find((r) => r.name === "github")).toMatchObject({ status: "fail", detail: new NoTokenError().message });
-    expect(formatReport(results)).not.toContain("test-token");
+    expect(results.find((r) => r.name === "github")).toEqual({
+      name: "github",
+      status: "fail",
+      detail: new NoTokenError().message,
+      fixes: [{ kind: "page", page: "/settings", setting: "providers.codeHost", label: "Sign in to GitHub in Settings", command: "gh auth login" }],
+    });
+    const report = formatReport(results);
+    expect(report).toContain("; run `gh auth login`");
+    expect(report).not.toContain("test-token");
   });
 
   it("does not say you are signed out when gh was only slow to answer", async () => {
@@ -2240,7 +2247,7 @@ describe("the session sign-in check", () => {
     return { result: results.find((r) => r.name === "session sign-in"), calls };
   };
   const base = { PATH: "/bin", HOME: "/klyro-test/home", GH_HOST: "ghe.example" };
-  const loginFix = { kind: "command", command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login", why: expect.any(String) };
+  const loginFix = { kind: "page", page: "/settings", setting: "providers.codeHost", label: "Sign in to GitHub in Settings", command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login" };
 
   it.each([
     ["none set", {}],
@@ -2281,6 +2288,7 @@ describe("the session sign-in check", () => {
   it("warns with the sign-in command on an empty answer", async () => {
     const { result, calls } = await check({ ...base, GITHUB_TOKEN: VARIABLE }, { code: 0, stdout: "\n" });
     expect(result).toMatchObject({ status: "warn", detail: "GITHUB_TOKEN does not reach sessions, and gh has no sign-in of its own", fixes: [loginFix] });
+    expect(formatReport([result as CheckResult])).toContain("; run `env -u GITHUB_TOKEN -u GH_TOKEN gh auth login`");
     expect(calls).toHaveLength(1);
   });
 

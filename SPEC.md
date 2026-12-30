@@ -3735,7 +3735,7 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 
 React and Vite, served by the web server.
 The app lives in `web/`; `./zuke ui` builds it into `dist/ui`, and the server serves that folder.
-Its addresses are `/inbox` (the Inbox), `/board` (the Board), `/sessions`, `/shipped`, `/memory`, `/environments` (on the localhost page only), `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/system?tab=activity`, `/settings`, `/design`, `/more`, `/studio?draft=<id>&step=approve` (the approval of a draft, Studio below), `/runtime-sign-in?runtime=<id>` (the sign-in to an AI runtime, on the localhost page only, Safety below) and `/oauth/authorize` (an OAuth client's request, below).
+Its addresses are `/inbox` (the Inbox), `/board` (the Board), `/sessions`, `/shipped`, `/memory`, `/environments` (on the localhost page only), `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/system?tab=activity`, `/settings`, `/design`, `/more`, `/studio?draft=<id>&step=approve` (the approval of a draft, Studio below), `/runtime-sign-in?runtime=<id>` (the sign-in to an AI runtime, on the localhost page only, Safety below), `/code-host-sign-in` (the sign-in to GitHub, on the localhost page only, Providers below) and `/oauth/authorize` (an OAuth client's request, below).
 `/system` is one page, with the heading System above the tabs Health, Updates, Improve and Activity, each with its own address; choosing a tab adds a history entry and loads no page.
 With no `tab`, or an unknown one, it shows Health.
 A click on the link of the place that is open goes back to the link's own address when the page's address holds more, and otherwise scrolls to the top.
@@ -3743,7 +3743,7 @@ Each address from before the redesign redirects (302) to its new one, from one t
 A redirect keeps the query, so an old link still opens its item; one to `/system` sets `tab` and keeps the other parameters.
 It comes after the server's own checks, the Host on localhost and the device over Tailscale.
 With `remote.full` off, the Tailscale listener serves only `/inbox`, `/sessions`, `/more` and `/oauth/authorize`, redirects only `/` and `/decisions`, and answers 404 to every other page.
-With it on, it serves every page but `/environments` and `/runtime-sign-in`, which it answers with 404.
+With it on, it serves every page but `/environments`, `/runtime-sign-in` and `/code-host-sign-in`, which it answers with 404.
 The logo, and an address the app does not know, open the Inbox.
 No API path or value changes with the addresses: a health check's `page` fix still says `/updates` or `/settings`, since other clients may read them, and the web app turns `/updates` into the new address when it makes the link.
 The redesign changed no route's remote rule (see "API").
@@ -3800,7 +3800,7 @@ Every action runs through the same service or function as its `klyro` command, a
 Two actions have no command, so their dialogs show none: confirming a new device or client (`settle-notice`, see "Identity") and putting off the reminder that a release is due (`release-not-now`, see "The release reminder").
 Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, or the commit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
 Text that is also printed in a terminal, such as the clerk's events for the managers and its log, keeps its commands.
-Only what needs the operating system or another tool (installing a scanner, `gh auth login`, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
+Only what needs the operating system or another tool (installing a scanner, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
 
 - **Navigation:** eight places, Inbox (`/inbox`), Board (`/board`), Sessions, Shipped, Memory, Environments, System (its Health tab) and Settings.
   Above 720px wide they are in a yellow sidebar at the left, 208px wide and as high as the window, with System and Settings at the bottom and the away line at the foot.
@@ -4186,6 +4186,13 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     It is never in the page's bar of unsaved changes, and on the Tailscale page it only says that it is changed on the Mac (see "Linear on this machine").
     Between it and the four fields stands the row "Linear connection", no config key either and never in the bar: it says which team is connected, and connects one, with the mapping and the tracker in one signed save, or disconnects Linear.
     Without a passkey it has no button and names the terminal commands, and on the Tailscale page it only says that it is changed on the Mac.
+    Right above the row of `providers.codeHost` stands the row "GitHub sign-in", no config key either and never in the bar.
+    It says what `GET /admin/code-host` answers: its sentence, the account, which is the variable's where Klyro uses a token variable, and where to get `gh` when it is not installed.
+    It reads when General comes to show and on "Check again", never on a timer, since each read asks `gh` and GitHub.
+    Where the answer has a `command`, the row has a Sign in link to the page `/code-host-sign-in` and the command beside it; on the Tailscale page "Change this on Klyro's Mac." stands there instead.
+    That page shows the same facts and runs the sign-in in a terminal (see "API", Sign-in terminal).
+    Loading it starts nothing: the owner presses Sign in and signs with the Mac's passkey, and without a passkey the page has no such button and links to Access.
+    When the terminal has ended, the page reads the status once and says whether `gh` is signed in, which goes by `sessions` in the answer.
     `providers.repoCodeHosts` is a list of repos, each with Remove, and a field to add one as owner/repo in lower case, saved together as one value.
     A new repo gets the host in `providers.codeHost`, or the first choice when that is none of them.
     The choices are those of `providers.codeHost`.
@@ -4668,7 +4675,7 @@ An answer that needs a passkey, a settings change (switches and config keys, a s
 "Check now" for updates, the localhost passkey's registration, the web terminal's WebSocket (no WebSocket upgrade is answered here, so nobody types into a session over Tailscale), the Roles routes (a role's settings and prompt additions) and the owner's actions on tracks, sessions, tickets, findings and the jobs are not served: a prompt addition reaches every later session of its role, so it is changed only on the Mac.
 Neither are Health, Improve, Memory, Activity and the Safety, Housekeeping and Access sections of Settings, nor the runner, the providers and the part Config file in General: they run maintenance and change what guards the machine, so they stay on the Mac.
 The React app shows only its Inbox, Sessions and More views and the page that approves an OAuth client there, and More without the rows to the pages that are not served.
-With `remote.full` on it shows every view but Environments and the sign-in to an AI runtime, the owner's actions and the live terminal: it learns that from `full` in the remote `GET /decisions` answer, read once as the page opens, and shows no view until it answers.
+With `remote.full` on it shows every view but Environments and the sign-ins to an AI runtime and to GitHub, the owner's actions and the live terminal: it learns that from `full` in the remote `GET /decisions` answer, read once as the page opens, and shows no view until it answers.
 Over Tailscale the Settings page signs every settings change with a remote passkey.
 The web app stays the portal in a phone's browser, and the planned Flutter app is a separate client of `/api/v1`.
 
@@ -4906,7 +4913,7 @@ One route table lists every route with its method, path, zod body and answer sch
   At most 16 terminals are open at once.
   Close codes: 4404 the session is not Klyro's, 1008 a message the protocol does not allow, or a sign-in session that is missing or has ended (see "Identity", Browsers), 1011 the terminal could not attach or ended (try again).
 - **Sign-in terminal:** a second terminal, on the localhost page alone, runs one configured AI runtime's own sign-in or GitHub's, `gh auth login`, and nothing else (`src/web/runtime-sign-ins.ts`, `src/sessions/sign-in-terminal.ts`).
-  The page `/runtime-sign-in` shows a runtime's (see "Web UI", Safety); no page starts GitHub's yet.
+  The page `/runtime-sign-in` shows a runtime's (see "Web UI", Safety), and the page `/code-host-sign-in` GitHub's (see "Web UI", Providers in General).
   Its three routes are `local-always`: signing in stays on the Mac.
   - **Starting.**
     `POST /admin/runtime-sign-in` takes `{"runtime", "sessions", "assertion"}`, with `sessions` true for the sign-in of Klyro's own sessions, and no program, argument, variable or folder.
@@ -5703,7 +5710,7 @@ Klyro measures who spends it in one small rolling record (`src/github/budget.ts`
 - **`session sign-in` check.**
   Right after the `github budget` check, it says whether sessions, which never get a token variable ("Session sandbox"), have a GitHub sign-in.
   With neither `GITHUB_TOKEN` nor `GH_TOKEN` set where it runs, it is ok and starts no program.
-  With one set, it asks `gh auth token` once without the four token variables, and warns when `gh` has no sign-in of its own, with `env -u GITHUB_TOKEN -u GH_TOKEN gh auth login` as the fix, or when `gh` is not installed or does not answer within 30 seconds.
+  With one set, it asks `gh auth token` once without the four token variables, and warns when `gh` has no sign-in of its own, with a link to the code host in Settings > General as the fix, where the owner signs in, and `env -u GITHUB_TOKEN -u GH_TOKEN gh auth login` as its command, or when `gh` is not installed or does not answer within 30 seconds.
   It never shows a token or a text of `gh`.
   It does not cover GitHub Enterprise: with only `GITHUB_ENTERPRISE_TOKEN` or `GH_ENTERPRISE_TOKEN` set it is ok and does not say that sessions lost it, since Klyro itself signs in with neither, and its fix unsets only the two variables for github.com.
   System > Health runs in a job, which does not see a variable that only the owner's shell sets; `klyro doctor` in that shell does.
@@ -6578,8 +6585,8 @@ The CLI and stdio `klyro mcp` stay trusted as the OS user.
 The web terminal types into sessions, so it is served on the loopback listener, to the localhost page only (Host and Origin checked on the WebSocket upgrade), and only for sessions in Klyro's registry.
 Over Tailscale it is served only while `remote.full` is on, after that listener's checks; with it off a session's screen can be read but nothing can be typed (see "API").
 A second terminal, for the localhost page alone and never over Tailscale, starts only a configured runtime's own sign-in or `gh auth login`, which the owner signed with the Mac's passkey (see "API", Sign-in terminal).
-Only the HTML of the two pages with a terminal carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes.
-They are the Sessions page (`/sessions`), on the localhost page and over Tailscale while `remote.full` is on, and the sign-in to an AI runtime (`/runtime-sign-in`), on the localhost page alone; `pagePolicy` in `src/web/server.ts` names them, and the app loads each as a page of its own and leaves it the same way.
+Only the HTML of the three pages with a terminal carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes.
+They are the Sessions page (`/sessions`), on the localhost page and over Tailscale while `remote.full` is on, and the sign-ins to an AI runtime (`/runtime-sign-in`) and to GitHub (`/code-host-sign-in`), on the localhost page alone; `pagePolicy` in `src/web/server.ts` names them, and the app loads each as a page of its own and leaves it the same way.
 Scripts still come only from the page's own origin.
 Every other page and answer, and the whole Tailscale page while `remote.full` is off, keep the strict policy with `style-src 'self'`; that page shows a session's screen as plain text, without xterm.js.
 

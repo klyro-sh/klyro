@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { AdminAction } from "../../../src/web/shared-admin";
 import type { SignInState } from "../../../src/web/shared-runtime-status";
 import { ApiError, api } from "../api";
-import { Button } from "../components";
+import { Button, useToast } from "../components";
 import { signChange } from "../signed-config";
+import { sectionHref } from "./settings/areas";
 import { LiveTerminal, type TerminalEnd } from "./terminal/LiveTerminal";
 import { signInTerminalUrl } from "./terminal/protocol";
 import "./terminal/terminal.css";
@@ -21,9 +22,10 @@ interface Line {
   readonly retry?: TerminalEnd;
 }
 
-/** `open`: the terminal runs. `checking`: it ended, and the page asks whether the owner is signed in. */
-type Phase = "idle" | "starting" | "open" | "checking";
+/** `open`: the terminal runs. `checking`: it ended, and the page asks whether the owner is signed in. `reading`: "Check again" with no sign-in before it. */
+type Phase = "idle" | "starting" | "open" | "checking" | "reading";
 
+const couldNotCheck = (e: unknown) => `Klyro could not check whether you are signed in: ${(e as Error).message}`;
 const COULD_NOT_TELL = "Klyro could not tell whether you are signed in.";
 
 /** What came of a sign-in: how its terminal ended, and what the status says of it now. */
@@ -51,6 +53,8 @@ export interface SignInRunProps {
   readonly label: string;
   /** Whether a sign-in can start. When none can any more, the ended terminal and the status line stay. */
   readonly canStart: boolean;
+  /** Whether "Check again" shows with no ended sign-in to look at: for a status that could not tell. */
+  readonly canCheck?: boolean;
   /** Reads the status anew and updates the page's facts; undefined when it cannot tell. It throws when the read failed. */
   readonly readState: () => Promise<SignInState | undefined>;
 }
@@ -59,7 +63,7 @@ export interface SignInRunProps {
  * One sign-in in a terminal, from the press on "Sign in" to the line that says what came of it: the shared part of the
  * pages that sign in to a runtime and to GitHub. Nothing starts before the owner presses "Sign in" and signs.
  */
-export function SignInRun({ action, path, body, name, label, canStart, readState }: SignInRunProps) {
+export function SignInRun({ action, path, body, name, label, canStart, canCheck = false, readState }: SignInRunProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [started, setStarted] = useState<Started>();
   const [line, setLine] = useState<Line>();
@@ -106,7 +110,21 @@ export function SignInRun({ action, path, body, name, label, canStart, readState
     } catch (e) {
       if (!mounted.current) return;
       const why = "error" in end ? `${sentence(end.error)} ` : "";
-      setLine({ text: `${why}Klyro could not check whether you are signed in: ${(e as Error).message}`, error: true, retry: end });
+      setLine({ text: `${why}${couldNotCheck(e)}`, error: true, retry: end });
+    }
+    setPhase("idle");
+  };
+
+  /** Reads the status with no sign-in to judge: the facts say what it found. */
+  const reread = async () => {
+    setPhase("reading");
+    try {
+      await readState();
+      if (!mounted.current) return;
+      setLine(undefined);
+    } catch (e) {
+      if (!mounted.current) return;
+      setLine({ text: couldNotCheck(e), error: true });
     }
     setPhase("idle");
   };
@@ -142,7 +160,42 @@ export function SignInRun({ action, path, body, name, label, canStart, readState
             Check again
           </Button>
         )}
+        {canCheck && retry === undefined && (phase === "idle" || phase === "reading") && (
+          <Button variant="secondary" busy={phase === "reading"} onClick={() => void reread()}>
+            Check again
+          </Button>
+        )}
       </div>
+    </>
+  );
+}
+
+/** The command that makes the same sign-in in a terminal, with Copy. */
+export function TerminalCommand({ command }: { command: string }) {
+  const toast = useToast();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      toast.show("Copied", "good");
+    } catch {
+      toast.show("Could not copy", "bad");
+    }
+  };
+  return (
+    <span className="pending">
+      <code>{command}</code>
+      <Button variant="secondary" aria-label={`Copy ${command}`} onClick={() => void copy()}>
+        Copy
+      </Button>
+    </span>
+  );
+}
+
+/** Why a page offers no "Sign in" on a Mac with no passkey; the page shows the command above it. */
+export function NeedsPasskey() {
+  return (
+    <>
+      Signing in here needs your passkey, and this Mac has none: <a href={sectionHref("access")}>register one under Access in Settings</a>, or run the command above in a terminal.
     </>
   );
 }

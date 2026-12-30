@@ -1,16 +1,23 @@
 import { readdir } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeHostSignIn } from "../src/codehost/sign-in-row.js";
 import { createAdminService } from "../src/commands/admin.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
+import { runDoctor } from "../src/doctor.js";
 import type { RunOptions, RunResult } from "../src/exec.js";
 import { obtainCredentials } from "../src/github/codehost.js";
 import { githubSignIn, githubSignInPlan } from "../src/github/sign-in.js";
 import type { Env } from "../src/paths.js";
 import { Refusal } from "../src/refusal.js";
-import { codeHostViewSchema } from "../src/web/schemas-admin.js";
-import { FakeClock, tempPaths } from "./helpers.js";
+import type { Recording } from "../src/web/activity.js";
+import { API_PREFIX } from "../src/web/api.js";
+import { codeHostViewSchema, healthSchema } from "../src/web/schemas-admin.js";
+import { dispatch, type Handling, localhostHandlers } from "../src/web/server.js";
+import { WebViews, type WebViewDeps } from "../src/web/views.js";
+import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 /** The judge of the sign-in to GitHub, for each row of the table in SPEC.md's `GET /admin/code-host`. */
 
@@ -261,5 +268,34 @@ describe("the page's read of the sign-in", () => {
     expect(signIn).toMatchObject({ uses: "gh-cli", state: "ok", account: "octo-owner" });
     expect([starts, requests]).toEqual([3, 1]);
     expect(await readdir(paths.stateDir)).toEqual(["github-budget"]);
+  });
+});
+
+describe("Health after a sign-in", () => {
+  it("turns the github check from fail to ok on Check again, in the same server", async () => {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    let gh = GH["signed out"];
+    const run = fakeRunner((program) => (program === "gh" ? gh : { code: 127 })).run;
+    const github = { fetch: (async () => takes(undefined)) as typeof fetch, throttle: false };
+    const deps = { env: {}, paths, clock, run, github };
+    const doctor = () => runDoctor({ ...deps, platform: "darwin", nodeVersion: "v26.13.1", keyExchange: async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" }) });
+    const views = new WebViews({ clock, doctor } as unknown as WebViewDeps);
+    const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
+    const handlers = localhostHandlers({ passkeys, clock, admin: createAdminService(deps, views, passkeys) } as unknown as Handling);
+    const check = async (query = "") => {
+      const url = `${API_PREFIX}/health${query}`;
+      const req = Object.assign(Readable.from([]), { method: "GET", url, headers: { "x-klyro": "1" } }) as unknown as IncomingMessage;
+      let text = "";
+      const res = { writeHead: () => res, end: (chunk?: unknown) => void (text += String(chunk ?? "")) };
+      await dispatch(req, res as unknown as ServerResponse, new URL(url, "http://localhost:6767"), handlers, "local", {} as Recording);
+      return healthSchema.parse(JSON.parse(text)).checks.find((c) => c.name === "github");
+    };
+
+    expect(await check()).toMatchObject({ status: "fail", fixes: [{ kind: "page", setting: "providers.codeHost", command: LOGIN }] });
+    gh = GH["signed in"];
+    // The kept checks still say what they found before the sign-in.
+    expect(await check()).toMatchObject({ status: "fail" });
+    expect(await check("?refresh=1")).toMatchObject({ status: "ok", detail: expect.stringContaining("signed in as octo-owner") });
   });
 });

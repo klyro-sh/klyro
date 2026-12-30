@@ -2,11 +2,11 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { adminCommand } from "../../../src/web/shared-admin";
 import { type RuntimeStatus, type RuntimesView, SIGN_IN_WORDS, type SignInState } from "../../../src/web/shared-runtime-status";
 import { api } from "../api";
-import { Button, ErrorState, FactList, LoadingState, useToast } from "../components";
+import { ErrorState, FactList, LoadingState } from "../components";
 import { macPasskey } from "../signed-config";
 import { visibleText } from "../visible-text";
 import { sectionHref, settingHref } from "./settings/areas";
-import { SignInRun } from "./SignInRun";
+import { NeedsPasskey, SignInRun, TerminalCommand } from "./SignInRun";
 import "./runtime-sign-in.css";
 
 const STATUS = "/api/admin/runtimes";
@@ -101,44 +101,18 @@ function refusalOf(row: RuntimeStatus, sessions: boolean, passkey: boolean): Rea
   if (row.signIn === "none") return `${row.displayName} has no sign-in, so there is nothing to do here.`;
   if (sessions && row.sessions === undefined) return `Klyro's sessions have no sign-in of their own on ${row.displayName}: they use yours.`;
   if (row.state === "missing") return `Klyro did not find the program of ${row.displayName}.${row.installHint === undefined ? "" : ` To get it: ${row.installHint}`}`;
-  if (!passkey) {
-    return (
-      <>
-        Signing in here needs your passkey, and this Mac has none: <a href={sectionHref("access")}>register one under Access in Settings</a>, or run the command above in a terminal.
-      </>
-    );
-  }
-  return undefined;
+  return passkey ? undefined : <NeedsPasskey />;
 }
 
 /** Which sign-in the page is about, whether it is there, the command that does the same, and the way back to the runtime's card. */
 function About({ row, sessions }: { row: RuntimeStatus; sessions: boolean }) {
-  const toast = useToast();
   const command = adminCommand({ id: "runtime-sign-in", runtime: row.id, sessions });
   const state = stateOf(row, sessions);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      toast.show("Copied", "good");
-    } catch {
-      toast.show("Could not copy", "bad");
-    }
-  };
   const facts = [
     { label: "Runtime", value: <>{row.displayName} (<code>{row.id}</code>)</> },
     { label: "Sign-in", value: sessions ? "the sign-in of Klyro's sessions" : "your own sign-in" },
     ...(state === undefined ? [] : [{ label: "Now", value: SIGN_IN_WORDS[state] }]),
-    {
-      label: "In a terminal",
-      value: (
-        <span className="pending">
-          <code>{command}</code>
-          <Button variant="secondary" aria-label={`Copy ${command}`} onClick={() => void copy()}>
-            Copy
-          </Button>
-        </span>
-      ),
-    },
+    { label: "In a terminal", value: <TerminalCommand command={command} /> },
   ];
   return (
     <>
