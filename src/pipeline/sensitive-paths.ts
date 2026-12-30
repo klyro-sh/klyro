@@ -273,6 +273,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/web/views.ts",
   "src/web/shared-settings-help.ts",
   "src/push/phones.ts",
+  "src/push/notify.ts",
   "src/push/queue.ts",
   "src/push/title.ts",
   "src/web/shared-push.ts",

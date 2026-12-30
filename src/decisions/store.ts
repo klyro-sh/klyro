@@ -120,17 +120,9 @@ export class DecisionStore {
   }
 
   async list(filter: { status?: Decision["status"]; track?: string; pr?: string } = {}): Promise<Decision[]> {
-    let names: string[];
-    try {
-      names = await readdir(this.deps.dir);
-    } catch (error) {
-      if (isNotFound(error)) return [];
-      throw error;
-    }
     const out: Decision[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const decision = await this.read(name.slice(0, -5)).catch(() => undefined);
+    for (const name of await this.names()) {
+      const decision = await this.read(name).catch(() => undefined);
       if (decision === undefined) continue;
       if (filter.status !== undefined && decision.status !== filter.status) continue;
       if (filter.track !== undefined && !sameRef(decision.posted.track, filter.track)) continue;
@@ -138,6 +130,11 @@ export class DecisionStore {
       out.push(decision);
     }
     return out.sort((a, b) => (a.postedAt < b.postedAt ? -1 : a.postedAt > b.postedAt ? 1 : a.posted.id < b.posted.id ? -1 : 1));
+  }
+
+  /** The id of every decision file, also of one that cannot be read, which `list` leaves out. */
+  async ids(): Promise<string[]> {
+    return (await this.names()).filter((id) => DECISION_ID.test(id));
   }
 
   /**
@@ -249,6 +246,16 @@ export class DecisionStore {
       const left = deadline - this.deps.clock.now();
       if (decision.status !== "open" || left <= 0) return decision;
       await this.waitForChange(this.deps.dir, Math.min(left, 30_000));
+    }
+  }
+
+  /** The names of the decision files, without their ending. */
+  private async names(): Promise<string[]> {
+    try {
+      return (await readdir(this.deps.dir)).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5));
+    } catch (error) {
+      if (isNotFound(error)) return [];
+      throw error;
     }
   }
 

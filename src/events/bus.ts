@@ -202,7 +202,8 @@ export class EventBus {
     await writeFileAtomic(this.cursorFile(track), `${id}\n`);
   }
 
-  private fileFor(track: TicketRef): string {
+  /** The track's log. */
+  fileFor(track: TicketRef): string {
     return join(this.options.dir, `${trackKey(track)}.jsonl`);
   }
 

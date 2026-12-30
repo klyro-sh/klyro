@@ -2390,6 +2390,11 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
 /** Starts the detail of every reminder event. */
 const REMINDER = "Reminder, this still stands: ";
 
+/** Whether the event only reminds a manager of a worker's question that has an event of its own. Reminders of other events start with the same words. */
+export function isQuestionReminder(event: { readonly type: string; readonly detail: string }): boolean {
+  return event.type === "worker-question" && event.detail.startsWith(REMINDER);
+}
+
 /** What the manager reads when a worker it was told about is still stuck. */
 function reminderText(cause: WorkerCause, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {
   const hint = cause === "worker-question"

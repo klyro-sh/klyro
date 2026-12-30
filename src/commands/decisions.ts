@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, releaseNotNowAction, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, pushNotifier, pushQueue, releaseNotNowAction, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -294,8 +294,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
       // One for both listeners.
       const activity = activityLog(deps);
-      const running = await startInboxServer({ activity, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const pushes = pushQueue(deps);
+      const running = await startInboxServer({ activity, pushes, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
+      const notifier = pushNotifier(deps, print);
+      notifier.start();
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
       const tailscale = new Tailscale(deps.run);
@@ -319,6 +322,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             signInConfig: signIn,
             openSessions: open,
             activity,
+            pushes,
             mcp,
             feed,
             terminal,
@@ -343,11 +347,13 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const timer = setInterval(tick, REBIND_EVERY_MS);
       timer.unref();
       await (io.untilStopped ?? untilSignal)();
+      const notified = notifier.stop();
       clearInterval(timer);
       await ticking;
       await remote.stop();
       feed.close();
       await running.close();
+      await notified;
     });
 
   server

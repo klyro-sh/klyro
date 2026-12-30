@@ -326,6 +326,20 @@ export const configSchema = z.strictObject({
       minActivity: z.number().int().min(1).max(1000).default(3),
     })
     .prefault({}),
+  push: z
+    .strictObject({
+      /** Send a push to the owner's phones for each new decision but a merge's. */
+      decisions: z.boolean().default(true),
+      /** The same for each merge that asks for the owner's approval. */
+      merges: z.boolean().default(true),
+      /** The same for each question of a worker. */
+      questions: z.boolean().default(true),
+      /** The same for each failed CI run on a ticket. */
+      failedChecks: z.boolean().default(true),
+      /** Send nothing inside awayHours, and one push for all that still waits after them. */
+      quietHours: z.boolean().default(false),
+    })
+    .prefault({}),
   remote: z
     .strictObject({
       /** Serve Klyro to the owner's other devices over Tailscale, through `tailscale serve`. */

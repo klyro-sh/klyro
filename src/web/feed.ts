@@ -242,7 +242,7 @@ function endStream(res: ServerResponse, after: After): void {
 }
 
 /** What changes when a file or folder is written, renamed over or removed. */
-async function fileStamp(path: string): Promise<string> {
+export async function fileStamp(path: string): Promise<string> {
   const info = await stat(path).catch(() => undefined);
   return info === undefined ? "" : `${info.ino}:${info.size}:${info.mtimeMs}`;
 }
