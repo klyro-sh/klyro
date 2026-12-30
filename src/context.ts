@@ -513,6 +513,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
     misuses: () => readMisuses(deps.paths.stateDir),
+    sectionEdits: () => new DraftStore({ stateDir: deps.paths.stateDir, clock }).openEdits(),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });

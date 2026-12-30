@@ -18,15 +18,16 @@ import { commitFile, LOCKFILES } from "./scan.js";
 import { FILE_NAME, openStoredSecrets } from "./stored-secrets.js";
 
 /**
- * The SBOMs of the two commits a pull request lies between, made with
- * `cve-lite` after `klyro check scan` saved its result. Plain code: no model
+ * The SBOM of one commit, made with `cve-lite`, and those of the two commits a
+ * pull request lies between, made after `klyro check scan` saved its result.
+ * `sbom-default.ts` makes those of the default branches. Plain code: no model
  * runs, and nothing here can change what the scan found. A JavaScript lockfile
  * is read offline; a Python one only online, so only when the pull request
  * changes it.
  */
 
-/** For both commits together, from before the first checkout. */
-const TIME_MS = 5 * 60_000;
+/** For both commits of a scan together, or for one of a default branch, from before the first checkout. */
+export const SBOM_TIME_MS = 5 * 60_000;
 const MB = 1024 * 1024;
 /** Per commit. */
 const MAX_LOCKFILES = 20;
@@ -39,8 +40,8 @@ const MAX_LEFT_OUT = 200;
 const MAX_LISTED = 5;
 const TEXT_MAX = 200;
 
-const OUT_OF_TIME = "out of time";
-const NOT_READ = "not read: the pull request does not change it, and reading it would send its package names out";
+export const OUT_OF_TIME = "out of time";
+export const NOT_READ = "not read: the pull request does not change it, and reading it would send its package names out";
 const NOASSERTION = "NOASSERTION";
 const DECLARED = "Declared license: ";
 
@@ -87,7 +88,11 @@ export type SbomRecord = z.infer<typeof sbomRecordSchema>;
  * escapes and cuts them wherever it shows them.
  */
 export async function loadSbom(stateDir: string, repo: string, commit: string): Promise<SbomRecord | undefined> {
-  const file = commitFile(stateDir, "sboms", repo, commit);
+  return readSbom(commitFile(stateDir, "sboms", repo, commit));
+}
+
+/** The record in such a file, or undefined when there is none. */
+export async function readSbom(file: string): Promise<SbomRecord | undefined> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -103,27 +108,42 @@ export async function loadSbom(stateDir: string, repo: string, commit: string): 
   }
 }
 
-export interface SbomOptions {
+export interface SbomToolOptions {
   /** How cve-lite starts for a commit whose files are in `dir`: as the scan starts it. */
   readonly place: (dir: string) => Place;
-  readonly clock: Clock;
   readonly stateDir: string;
+  readonly secretStore: SecretStore;
+}
+
+export interface SbomOptions extends SbomToolOptions {
+  readonly clock: Clock;
   /** Klyro's copy of the repo, which holds both commits. */
   readonly checked: CheckedRepo;
-  readonly secretStore: SecretStore;
   readonly repo: string;
   readonly mergeBase: string;
   readonly head: string;
 }
 
-/** What both commits share. */
-interface Making extends SbomOptions {
+/** What every SBOM needs before the first one is made. */
+export interface SbomTool {
   readonly values: StoredValues | undefined;
+  /** The version of cve-lite. */
   readonly tool: string;
-  /** Every file that differs between the two commits. */
-  readonly changed: ReadonlySet<string>;
+}
+
+/** What the records of one repo that are made together share. */
+export interface SbomMaking extends SbomTool, Pick<SbomOptions, "place" | "clock" | "stateDir" | "checked" | "repo"> {
+  /**
+   * What becomes of a Python lockfile of the commit, which the tool reads only
+   * online: `online` reads it so, anything else is its entry. `name` is its
+   * path as it may be stored.
+   */
+  readonly python: (lockfile: string, name: string, commit: string) => Promise<"online" | SbomLockfile>;
   readonly timeLeft: () => number;
 }
+
+/** The record as it was stored and the line about it, or why there is none; both safe for a terminal. */
+export type SbomMade = { readonly record: SbomRecord; readonly line: string } | { readonly none: string };
 
 /** Makes and stores the SBOMs when the pull request changes a lockfile the tool reads. The lines to print, safe for a terminal. Never throws. */
 export async function makeSboms(options: SbomOptions): Promise<string[]> {
@@ -135,36 +155,59 @@ export async function makeSboms(options: SbomOptions): Promise<string[]> {
 }
 
 /** Only the code: another error's own text could hold anything. */
-const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+export const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+
+/** The lockfiles that differ between two commits, those the tool leaves out too. Throws when git cannot compare them. */
+export async function changedLockfiles(git: WorktreeGit, from: string, to: string): Promise<string[]> {
+  return (await changedFiles(git, from, to)).filter((file) => isRead(file) || isLeftOut(file));
+}
+
+/** A renamed file under both its names. */
+const changedFiles = (git: WorktreeGit, from: string, to: string) => filesOf(git, ["diff", "--name-only", "--no-renames", "-z", from, to]);
 
 const isRead = (file: string) => JAVASCRIPT.has(basename(file)) || PYTHON.has(basename(file));
 const isLeftOut = (file: string) => !isRead(file) && (LOCKFILES.has(basename(file)) || basename(file) === "bun.lockb");
 
-async function makeBoth(options: SbomOptions): Promise<string[]> {
-  const { git } = options.checked;
-  // A renamed file under both its names.
-  const changed = await filesOf(git, ["diff", "--name-only", "--no-renames", "-z", options.mergeBase, options.head]);
-  if (!changed.some(isRead)) return [];
-
+/** Asks the tool for its version and reads the stored secrets, or says why no SBOM can be made, safe for a terminal. */
+export async function prepareSbomTool(options: SbomToolOptions): Promise<SbomTool | { readonly problem: string }> {
   const probe = await withRunFolder(options.stateDir, "sbom", (folder) => probeCveLite(quietPlace(options, join(folder, "files"))));
-  if (probe.code === 127) return [`No SBOM: ${TOOL} is not installed`];
+  if (probe.code === 127) return { problem: `${TOOL} is not installed` };
   const stored = await openStoredSecrets(options.secretStore);
-  if (stored.values === undefined && stored.run.status === "error") return [`No SBOM: ${shown(stored.run.detail, undefined)}`];
+  if (stored.values === undefined && stored.run.status === "error") return { problem: shown(stored.run.detail, undefined) };
   const probed = probedVersion(probe, cleaner(stored.values));
-  if ("problem" in probed) return [`No SBOM: ${TOOL}: ${shown(probed.problem, stored.values)}`];
+  if ("problem" in probed) return { problem: `${TOOL}: ${shown(probed.problem, stored.values)}` };
+  return { values: stored.values, tool: probed.version };
+}
+
+async function makeBoth(options: SbomOptions): Promise<string[]> {
+  const changed = new Set(await changedFiles(options.checked.git, options.mergeBase, options.head));
+  if (![...changed].some(isRead)) return [];
+  const tool = await prepareSbomTool(options);
+  if ("problem" in tool) return [`No SBOM: ${tool.problem}`];
 
   const started = options.clock.now();
-  const making: Making = { ...options, values: stored.values, tool: probed.version, changed: new Set(changed), timeLeft: () => started + TIME_MS - options.clock.now() };
+  const making: SbomMaking = {
+    ...options,
+    ...tool,
+    python: async (lockfile, name) => (changed.has(lockfile) ? "online" : { file: name, problem: NOT_READ }),
+    timeLeft: () => started + SBOM_TIME_MS - options.clock.now(),
+  };
   const lines: string[] = [];
   for (const commit of [options.head, options.mergeBase]) {
-    const line = await makeOne(making, commit).catch((error: unknown) => ({ none: `it could not be made or written (${codeOf(error)})` }));
-    lines.push(typeof line === "string" ? line : `No SBOM of ${commit.slice(0, 7)}: ${shown(line.none, stored.values)}`);
+    const made = await makeSbom(making, commit);
+    lines.push("none" in made ? `No SBOM of ${commit.slice(0, 7)}: ${made.none}` : made.line);
   }
   return lines;
 }
 
+/** Makes and stores one commit's record. Never throws. */
+export async function makeSbom(making: SbomMaking, commit: string): Promise<SbomMade> {
+  const made = await makeOne(making, commit).catch((error: unknown) => ({ none: `it could not be made or written (${codeOf(error)})` }));
+  return "none" in made ? { none: shown(made.none, making.values) } : made;
+}
+
 /** The tool's place, with its question to npm for updates turned off: `advisories init` would ask it. */
-function quietPlace({ place }: SbomOptions, dir: string): Place {
+function quietPlace({ place }: Pick<SbomToolOptions, "place">, dir: string): Place {
   const at = place(dir);
   return { ...at, run: (program, args, options) => at.run(program, args, { ...options, env: { ...options?.env, NO_UPDATE_NOTIFIER: "1" } }) };
 }
@@ -176,8 +219,7 @@ async function filesOf(git: WorktreeGit, args: readonly string[]): Promise<strin
   return listed.stdout.split("\0").filter((file) => file !== "" && !dirname(file).split("/").includes("node_modules"));
 }
 
-/** Makes and stores one commit's record: the line about it, or why there is none. */
-async function makeOne(making: Making, commit: string): Promise<string | { readonly none: string }> {
+async function makeOne(making: SbomMaking, commit: string): Promise<SbomMade> {
   const { values, stateDir, repo, tool, clock } = making;
   if (making.timeLeft() <= 0) return { none: OUT_OF_TIME };
   const files = await filesOf(making.checked.git, ["ls-tree", "-r", "-z", "--name-only", commit]);
@@ -234,7 +276,7 @@ async function makeOne(making: Making, commit: string): Promise<string | { reado
   await ensurePrivateDir(dirname(dirname(file)));
   await ensurePrivateDir(dirname(file));
   await writeFileAtomic(file, text);
-  return recordLine(record, failedAgain, values);
+  return { record, line: recordLine(record, failedAgain, values) };
 }
 
 function withoutOwnTool({ tool, ...entry }: ReadLockfile, own: string): ReadLockfile {
@@ -249,9 +291,12 @@ interface About {
 }
 
 /** Runs the tool on one lockfile of the commit in `dir`. `name` is its path as it may be stored. */
-async function readLockfile(making: Making, about: About, dir: string, lockfile: string, name: string): Promise<SbomLockfile> {
+async function readLockfile(making: SbomMaking, about: About, dir: string, lockfile: string, name: string): Promise<SbomLockfile> {
   const python = PYTHON.has(basename(lockfile));
-  if (python && !making.changed.has(lockfile)) return { file: name, problem: NOT_READ };
+  if (python) {
+    const entry = await making.python(lockfile, name, about.commit);
+    if (entry !== "online") return entry;
+  }
   if (making.timeLeft() <= 0) return { file: name, problem: OUT_OF_TIME };
   const place = quietPlace(making, dir);
   const clean = cleaner(making.values);
@@ -295,6 +340,9 @@ const cleaner = (values: StoredValues | undefined) => (text: string) => withoutS
 /** One line of a text that may hold anything, for the record: without a path of this machine too. */
 const oneLine = (text: string, values: StoredValues | undefined) => cut(firstLine(withoutPaths(cleaner(values)(text))), TEXT_MAX);
 
+/** The first line of a text that may hold anything, for a printed line. */
+export const shownCause = (text: string, values: StoredValues | undefined) => shown(oneLine(text, values), values);
+
 /** A text of a printed line. */
 const shown = (text: string, values: StoredValues | undefined) => cut(safeText(cleaner(values)(text)), TEXT_MAX);
 
@@ -324,7 +372,7 @@ interface Documents {
 }
 
 /** The two documents of a run, from its own output folder only: whatever path the tool prints is not looked at. */
-async function readDocuments(out: string, result: RunResult, { values, tool }: Making): Promise<Documents | { readonly problem: string }> {
+async function readDocuments(out: string, result: RunResult, { values, tool }: SbomMaking): Promise<Documents | { readonly problem: string }> {
   const names = await readdir(out);
   const texts: string[] = [];
   for (const ending of [".cdx.json", ".spdx.json"]) {
