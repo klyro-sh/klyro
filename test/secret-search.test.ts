@@ -310,7 +310,8 @@ describe("a second search and the scan after it", () => {
     for (const ref of ["klyro-history/pull/5", "klyro-history/tags/v1"]) {
       for (const named of [ref, `refs/${ref}`]) await expect(scan(named)).rejects.toThrow(`--base must name a branch on GitHub, such as origin/main; "${named}" is not one of the branches fetched from GitHub`);
     }
-    await expect(scan(head)).rejects.toThrow(`"${head}" is not one of the branches fetched from GitHub`);
+    // Git reads the second as the output of `git describe`, whatever stands before the id.
+    for (const named of [head, `main-0-g${head}`, "main~0", "origin/main^{commit}"]) await expect(scan(named), named).rejects.toThrow(`"${named}" is not one of the branches fetched from GitHub`);
   });
 });
 

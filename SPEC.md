@@ -1817,6 +1817,7 @@ The clerk does nothing with the two results yet.
     It exits 0 only when everything was read and nothing was found.
     It does not look at issues, comments, releases, the wiki, logs of Actions, names of branches and tags, submodules or files in Git LFS, and its last line says so.
     A commit that no ref of GitHub reaches any more is not found either.
+    A long history takes long, about a minute for some thousand commits, since each needs a few calls of git one after another; there is no limit on the whole, a terminal shows the count, and Ctrl-C ends it with nothing to clean up.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.

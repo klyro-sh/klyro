@@ -105,7 +105,7 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
       }
       const { values } = stored;
       // A key can look like owner/repo: it may neither go to GitHub nor name a folder.
-      if (values.holds(`${owner}/${repo}`)) throw new InvalidRequest(SEARCH_USE);
+      if (words.some((word) => values.holds(word))) throw new InvalidRequest(SEARCH_USE);
       const clock = deps.clock ?? systemClock;
       const count = io.errIsTerminal() ? countLine(io.err, clock) : undefined;
       let result: { readonly refs: HistoryRefs; readonly search: HistorySearch };

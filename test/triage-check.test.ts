@@ -54,7 +54,7 @@ function usualGit(command: string): Partial<RunResult> {
   if (command === "remote get-url origin") return { stdout: "git@github.com:o/r.git\n" };
   if (command === "symbolic-ref --short refs/remotes/origin/HEAD") return { stdout: "origin/main\n" };
   if (command === "rev-parse HEAD") return { stdout: `${HEAD}\n` };
-  if (command.startsWith("rev-parse --verify")) return command.endsWith(" refs/remotes/origin/main^{commit}") ? { stdout: `${MB}\n` } : { code: 1 };
+  if (command.startsWith("show-ref --verify")) return { code: command.endsWith(" refs/remotes/origin/main") ? 0 : 1 };
   if (command === `merge-base origin/main ${HEAD}`) return { stdout: `${MB}\n` };
   if (command.startsWith("diff --name-only")) return { stdout: "src/a.ts\0" };
   if (command.startsWith("diff ")) return { stdout: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,0 +2 @@\n+a\n" };

@@ -301,9 +301,9 @@ async function namedBase(git: WorktreeGit, base: string): Promise<string> {
   throw new ScanError(`--base must name a branch on GitHub, such as origin/main; "${base}" is not one of the branches fetched from GitHub`);
 }
 
-/** Spelt in full: the copy also holds tags and pull requests' heads after a search, and one of those as the base would hide the commits to scan. */
+/** Looked up as a ref, spelt in full, since `rev-parse` would also take an expression that names any commit: the copy also holds tags and pull requests' heads after a search, and one of those as the base would hide the commits to scan. */
 async function isBranch(git: WorktreeGit, branch: string): Promise<boolean> {
-  return (await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/remotes/origin/${branch}^{commit}`])).code === 0;
+  return (await git(["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`])).code === 0;
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */
