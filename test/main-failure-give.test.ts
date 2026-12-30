@@ -13,7 +13,9 @@ import { appendBudget } from "../src/github/budget.js";
 import { giveMainFailures, type MainFailureDeps } from "../src/pipeline/main-failure.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import { activityFile } from "../src/sessions/activity.js";
+import { MACOS_NOTE } from "../src/tracks/failure-report.js";
 import { tracksFile } from "../src/tracks/registry.js";
+import { TrackService } from "../src/tracks/service.js";
 import { recordTriageStart, recordTriageStartForFailures, TRIAGE_SESSION } from "../src/triage-cost.js";
 import { GATE_OFF_PROMPT } from "../src/triage-start.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -781,6 +783,24 @@ describe("a later report with a new name", () => {
     disk.full = false;
     await w.go(0.2);
     expect(w.messages).toHaveLength(2);
+  });
+
+  it("is not told of a bot's report that ends with the note on macOS, also when the read lets it through", async () => {
+    const w = await working();
+    const read = vi.spyOn(TrackService.prototype, "readTrustedConversation");
+    try {
+      const comment = { id: "1", author: "github-actions", bot: true, createdAt: "", url: "" };
+      const answer = (body: string) => ({ conversation: { title: "", body: report([A]), comments: [{ ...comment, body }] }, leftOut: 0 }) as unknown as Awaited<ReturnType<TrackService["readTrustedConversation"]>>;
+      read.mockResolvedValue(answer(`${report([B])}${MACOS_NOTE}`));
+      await w.go(0.1);
+      expect(read).toHaveBeenCalled();
+      expect(w.told()).toHaveLength(1);
+      read.mockResolvedValue(answer(report([B])));
+      await w.go(0.2);
+      expect(w.told()).toHaveLength(2);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("is not told on a run that cannot read the conversation, which a note says", async () => {
