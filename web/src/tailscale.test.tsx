@@ -501,7 +501,7 @@ describe("what stays on the Mac", () => {
     serve(true, configView({ "runtimes.claude-code.plugin": "false" }));
     await open("/settings?section=safety");
     expect(controls(rowOf("runtimes.claude-code.plugin"))).toBe(0);
-    const badge = (name: string) => screen.getByRole("group", { name }).querySelector(".setting-block-head > .k-badge")?.textContent;
+    const badge = (name: string) => screen.getByRole("group", { name: `Settings: ${name}` }).querySelector(".setting-block-head > .k-badge")?.textContent;
     expect(badge("Runtimes")).toBe("1 changed");
     expect(badge("Sandbox")).toBeUndefined();
   });

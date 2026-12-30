@@ -10,7 +10,7 @@ import { chosen, fill, optionsOf } from "../../test-select";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { flipKey, saveKey, saveOf } from "./test-bar";
-import { CONTROL, expectRow } from "./test-row";
+import { expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -94,7 +94,7 @@ const resetOf = (key: string) => button(key, `Reset ${settingLabel(key)} to defa
 const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status');
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
-const field = (key: string) => screen.getByLabelText(settingLabel(key), CONTROL) as HTMLInputElement;
+const field = (key: string) => screen.getByLabelText(settingLabel(key)) as HTMLInputElement;
 const type = (key: string, value: string) => fill(field(key), value);
 const addField = (key: string) => screen.getByLabelText(`Add to ${settingLabel(key)}`) as HTMLInputElement;
 function add(key: string, item: string) {
@@ -116,7 +116,7 @@ async function open(path = "/settings?section=housekeeping", view?: ConfigView) 
   if (view !== undefined) routes["GET /api/admin/config"] = view;
   at(path);
   const page = render(<App />);
-  await screen.findByLabelText("Janitor", CONTROL);
+  await screen.findByLabelText("Janitor");
   return page;
 }
 
@@ -376,7 +376,7 @@ describe("over Tailscale with the full portal on", () => {
     routes["GET /api/admin/config"] = configView({}, passkey);
     at("/settings?section=housekeeping");
     render(<App remote />);
-    await screen.findByLabelText("Janitor", CONTROL);
+    await screen.findByLabelText("Janitor");
   }
 
   it("changes a key without an assertion while no passkey is registered", async () => {

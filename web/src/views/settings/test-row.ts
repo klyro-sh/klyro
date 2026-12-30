@@ -4,9 +4,6 @@ import { type SettingHelp, settingHelp } from "../../../../src/web/shared-settin
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
 
-/** For a query by a setting's label: its control, and not the block, whose heading may be the same word ("Janitor"). */
-export const CONTROL = { selector: ":not([role=group])" };
-
 export const CHANGED = "Changed from the default.";
 
 /** What a row says of when a change applies, by the catalogue's word for it. */

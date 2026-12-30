@@ -25,16 +25,15 @@ export function CountedChanges({ children }: { children: (badge: ReactNode) => R
   return <AddChanged value={add}>{children(count > 0 && <Badge>{`${count} changed`}</Badge>)}</AddChanged>;
 }
 
-/** One group of a tab: its heading with the number of changed settings beside it, one line that says what it is for, and its rows. */
+/** One group of a tab: its heading with the number of changed settings beside it, one line that says what it is for, and its rows. Its name is not the title alone, which can be the label of a control in it, such as "Janitor". */
 export function SettingBlock({ title, about, children }: { title: string; about: string; children: ReactNode }) {
-  const id = useId();
-  const [heading, line] = [`${id}-heading`, `${id}-line`];
+  const line = useId();
   return (
     <CountedChanges>
       {(badge) => (
-        <div className="setting-list setting-block" role="group" aria-labelledby={heading} aria-describedby={line}>
+        <div className="setting-list setting-block" role="group" aria-label={`Settings: ${title}`} aria-describedby={line}>
           <div className="setting-block-head">
-            <h3 id={heading}>{title}</h3>
+            <h3>{title}</h3>
             {badge}
           </div>
           <p id={line} className="muted small">

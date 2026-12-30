@@ -72,7 +72,7 @@ function headOf(block: HTMLElement): readonly [name: string | null | undefined, 
   return [heading?.textContent, next?.matches("p.muted.small") === true && heading?.matches("h2, h3") === true ? (next.textContent ?? undefined) : undefined];
 }
 const lines = (groups: readonly SettingGroup[]) => groups.map(({ title, about }) => [title, about]);
-const block = (title: string) => screen.getByRole("group", { name: title });
+const block = (title: string) => screen.getByRole("group", { name: `Settings: ${title}` });
 const badge = (title: string) => block(title).querySelector(".setting-block-head > .k-badge")?.textContent;
 const summaryOf = (key: string, scope?: string) => {
   const row = [...document.querySelectorAll<HTMLElement>(`[data-setting="${key}"]`)].find((r) => scope === undefined || r.dataset.scope === scope);
@@ -103,7 +103,7 @@ describe("the blocks of Settings", () => {
     expect(blocksOf(tab).map(headOf)).toEqual(expected);
   });
 
-  it.each(["general", "roles", "tracks", "safety", "housekeeping", "access"])("are on %s groups named by their heading alone, at the level of today", async (section) => {
+  it.each(["general", "roles", "tracks", "safety", "housekeeping", "access"])("are on %s groups named Settings: and their heading, at the level of today", async (section) => {
     const tab = await open(section, { maxWorkingSessions: 7 });
     for (const element of blocksOf(tab)) {
       if (element.tagName === "SECTION") {
@@ -113,10 +113,22 @@ describe("the blocks of Settings", () => {
       if (element.tagName === "DETAILS") continue;
       const heading = element.querySelector(":scope > .setting-block-head > h3");
       expect(element.getAttribute("role")).toBe("group");
-      expect(document.getElementById(element.getAttribute("aria-labelledby") ?? "")).toBe(heading);
+      expect(element.getAttribute("aria-label")).toBe(`Settings: ${heading?.textContent}`);
       expect(heading?.children).toHaveLength(0);
       expect(document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent).toBe(headOf(element)[1]);
     }
+  });
+
+  it.each([
+    ["Janitor", "janitor.enabled"],
+    ["Memory digest", "memoryDigest.enabled"],
+    ["Release reminder", "releaseReminder.repo"],
+  ])("leave the label %s to the control in the group", async (label, key) => {
+    await open("housekeeping");
+    const control = screen.getByLabelText(label);
+    expect(control.getAttribute("role")).not.toBe("group");
+    expect(rowOf(key).contains(control)).toBe(true);
+    expect(block(label).contains(control)).toBe(true);
   });
 });
 

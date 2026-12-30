@@ -1,6 +1,5 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { settingLabel } from "./SettingRow";
-import { CONTROL } from "./test-row";
 
 // What the suites read of the bar that has the page's one Save.
 
@@ -41,7 +40,7 @@ export const saveKey = (key: string, scope?: string) => saveLabel(settingLabel(k
 
 /** Presses the switch labelled `label`, then the bar's Save. */
 export async function flipLabel(label: string): Promise<void> {
-  await act(async () => void fireEvent.click(screen.getByLabelText(label, CONTROL)));
+  await act(async () => void fireEvent.click(screen.getByLabelText(label)));
   await saveLabel(label);
 }
 export const flipKey = (key: string, scope?: string) => flipLabel(settingLabel(key, scope));
