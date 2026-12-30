@@ -480,7 +480,10 @@ describe("klyro daily", () => {
       asks.push({ args, options });
       return { code: 0, stdout: claude(JSON.stringify({ findings: [finding(1)] })), stderr: "" };
     };
-    const deps = { env: { PATH: "/bin", HOME: await tempDir(), KLYRO_SESSION: "s", KLYRO_ROLE: "manager", KLYRO_REF: TRACK }, paths, clock: new FakeClock(), root: await tempDir(), run } satisfies ContextDeps;
+    const home = await tempDir();
+    // `klyro stats --cost` refuses without the folder of the transcripts.
+    await mkdir(join(home, ".claude", "projects"), { recursive: true });
+    const deps = { home, env: { PATH: "/bin", HOME: home, KLYRO_SESSION: "s", KLYRO_ROLE: "manager", KLYRO_REF: TRACK }, paths, clock: new FakeClock(), root: await tempDir(), run } satisfies ContextDeps;
     const klyro = async (...args: string[]) => {
       let out = "";
       await buildProgram({ ...deps, out: (t) => (out += t), err: () => {}, fail: () => {}, interactive: async () => 0 }).parseAsync(["node", "klyro", ...args]);
