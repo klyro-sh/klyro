@@ -290,6 +290,7 @@ flowchart LR
   - `merge-rules.ts`: the clerk's merge rules that need only the pull request (the settle time, what its files hold, whether it is ready, the quality gate and the evidence of a merge question).
   - `overlaps.ts`: the overlap check: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`.
   - `owner-merge.ts`: when a pull request waits only for the owner's own merge on GitHub, because the AI reviewer approves none with an accepted finding, and the texts of its Inbox item.
+  - `reminders.ts`: the words with which the clerk repeats an event that still stands, and what tells a worker's question from its reminder.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.

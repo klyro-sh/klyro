@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, mkdir, open, rename, rm } from "node:fs/promises";
+import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /** Owner-only permissions for Klyro's own directories and files. */
@@ -97,4 +97,10 @@ export async function readTail(file: string, maxBytes: number): Promise<string> 
   } finally {
     await handle.close();
   }
+}
+
+/** What changes when a file or folder is written, renamed over or removed. */
+export async function fileStamp(path: string): Promise<string> {
+  const info = await stat(path).catch(() => undefined);
+  return info === undefined ? "" : `${info.ino}:${info.size}:${info.mtimeMs}`;
 }
