@@ -22,7 +22,7 @@ import { exitedFile, SessionService, type TmuxHost } from "../src/sessions/servi
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { APPROVE_COMMAND, EMPTY, TRUST, USAGE_BANNER } from "./fixtures/codex/screens-0.180.0.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, offlineTracks, tempDir, tempPaths } from "./helpers.js";
 
 /** The check at the start of a worker on Codex (klyro-sh/klyro#835): one call that Klyro's hook must refuse before the worker gets its task. */
 
@@ -245,7 +245,7 @@ async function clerkWorld() {
   const run = (dryRun = false) =>
     new Clerk({
       budgetGuardPercent: 20,
-      tracks: { read: offline, readTicket: offline, readBrief: offline, readResult: offline, setStatus: async () => {} },
+      tracks: { ...offlineTracks, read: offline, readTicket: offline, readBrief: offline, readResult: offline, setStatus: async () => {} },
       registry: tracks,
       sessions: svc,
       events: {

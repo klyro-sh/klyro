@@ -109,6 +109,12 @@ export const specs = {
     runLabel: "Settle",
     rereads: true,
   }),
+  settleSectionEdit: (draft: string, number: number, issue: string): ActionSpec => ({
+    title: `Settle the edits of ${issue}?`,
+    text: "The item goes away, and a later edit makes a new one. It approves nothing. If an edit was not yours, first stop the ticket's worker if one runs and put the approved text back on GitHub.",
+    build: () => ({ kind: "settle-section-edit", draft, number }),
+    runLabel: "Settle",
+  }),
   priority: (issue: string, on: boolean, blockers: { readonly open: readonly string[]; readonly unread: number } = { open: [], unread: 0 }): ActionSpec => {
     const waits = blockersText(blockers.open, blockers.unread);
     return {

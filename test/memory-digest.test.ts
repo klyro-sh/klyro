@@ -686,14 +686,14 @@ describe("klyro daily and the memory digest", () => {
     };
     const first = await daily();
     expect(k.io.fails).toBe(0);
-    expect(first).toHaveLength(6);
+    expect(first).toHaveLength(7);
     expect(first[5]).toBe("memory digest: no repo memory");
     expect((await daily())[5]).toBe("memory digest: already checked today");
 
     k.clock.advance(24 * HOUR);
     await writeFile(k.stateFile, "{ nope");
     const failing = await daily();
-    expect(failing).toHaveLength(6);
+    expect(failing).toHaveLength(7);
     expect(failing[0]).toMatch(/^snapshot: /);
     expect(failing[3]).toMatch(/^updates: /);
     expect(failing[5]).toBe(`failed: memory digest: ${k.stateFile} cannot be read; fix it or move it away`);
@@ -715,7 +715,7 @@ describe("klyro daily and the memory digest", () => {
     });
     const daily = program.commands.find((c) => c.name() === "daily");
     help = daily?.helpInformation() ?? "";
-    expect(help.replace(/\s+/g, " ")).toContain("What the hourly job runs: today's snapshot, the triage, the weekly scorecard, the release reminder and the memory digest, each only when due");
+    expect(help.replace(/\s+/g, " ")).toContain("What the hourly job runs: today's snapshot, the triage, the weekly scorecard, the release reminder, the memory digest and the SBOMs of the default branches, each only when due");
   });
 
   it("with memoryDigest.enabled off, the daily step writes nothing", async () => {

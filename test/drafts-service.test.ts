@@ -273,6 +273,7 @@ describe("reading a draft", () => {
       postDraftApproveChallenge: { hash: NONE },
       postDraftApprove: { revision: 1, hash: NONE, at: "2026-12-27T00:00:00.000Z", assertion: {} },
       postDraftReturn: { revision: 1, hash: NONE, reason: "no" },
+      postDraftChangeSettle: { number: 1 },
     };
     for (const route of API_ROUTES.filter((r) => r.path.startsWith("/drafts"))) {
       for (const id of [UNKNOWN, "../x", "..%2Fx", "dr-1", "DR-0A1B2C3D"]) {

@@ -15,7 +15,7 @@ import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } f
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { ScanError } from "../quality/diff.js";
-import { differingFiles, holdLockfile, loadSbom, makeSboms } from "../quality/sbom.js";
+import { changedFiles, holdLockfile, loadSbom, makeSboms } from "../quality/sbom.js";
 import { compareSboms, renderSbomChanges } from "../quality/sbom-changes.js";
 import { type ChangeScan, cveLitePlace, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ScanRecord, type ToolRun } from "../quality/scan.js";
 import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
@@ -457,7 +457,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     let source: unknown;
     let text: string;
     try {
-      const files = await differingFiles(git, mergeBase, head);
+      const files = await changedFiles(git, mergeBase, head);
       if (!holdLockfile(files)) return undefined;
       const load = (commit: string) =>
         loadSbom(deps.paths.stateDir, repo, commit).catch((error: unknown) => {
