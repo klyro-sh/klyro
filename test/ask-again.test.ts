@@ -246,6 +246,7 @@ describe("klyro decision ask-finding", () => {
     ["a ticket with no open PR", async (w) => { w.pull.state = "MERGED"; }, "has no open pull request"],
     ["a ticket with two open PRs", async (w) => { w.gh.addPull("o/r#10", { closes: ["o/r#2"], headRefOid: NEW_HEAD }); }, "has 2 open pull requests"],
     ["a ticket on no registered track", async (w) => { w.gh.addIssue("o/r#3", { title: "Loose" }); }, "is on no registered track", { ticket: "o/r#3" }],
+    ["a manager's ticket on no registered track, with the words for another track's", async (w) => { w.gh.addIssue("o/r#3", { title: "Loose" }); await w.session("manager", TRACK); }, ASK_FINDING_MANAGER_ONLY, { ticket: "o/r#3" }],
     ["an empty reason", async () => {}, "the reason is empty", { reason: " \n" }],
     ["a reason over 600 characters", async () => {}, "keep it to 600", { reason: "x".repeat(601) }],
     ["a worker session", (w) => w.session("worker", "o/r#2"), ASK_FINDING_MANAGER_ONLY],

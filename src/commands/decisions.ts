@@ -245,7 +245,10 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const findingId = checkedFindingId(finding);
       const ticket = parseTicketRef(text);
       const track = await parentTrack(deps, ticket);
-      if (track === undefined) throw new Refusal(`${formatTicketRef(ticket)} is on no registered track`);
+      if (track === undefined) {
+        // A session learns no more than for a ticket on another track.
+        throw new Refusal(inSession(deps.env) ? ASK_FINDING_MANAGER_ONLY : `${formatTicketRef(ticket)} is on no registered track`);
+      }
       await refuseUnlessManages(deps, formatTicketRef(track), ASK_FINDING_MANAGER_ONLY);
       print((await askFinding(askAgainDeps(deps, await inbox()), { track, ticket, findingId }, options.reason)).posted.id);
     });

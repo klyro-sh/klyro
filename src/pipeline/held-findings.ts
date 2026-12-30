@@ -1007,13 +1007,7 @@ export class HeldFindings {
     const accepted = signed && newest.answer?.chosen === "accept";
     const fixes = (this.deps.gates?.upheldFindings ?? "fix") === "fix";
     const here = questionsAbout(questions, about).filter((d) => onHead(d, pull));
-    let over = false;
-    for (const d of here) {
-      if (takenBackForGate(d)) continue;
-      if (fixes && !accepted && (await this.takeBackForGate(d))) continue;
-      over = true;
-    }
-    if (over) {
+    if (await this.endedBy(here, fixes && !accepted)) {
       // The manager's own question, taken back on this very head: only the manager hears of it.
       const lost = lostQuestion(questions, about);
       if (lost !== undefined && askedWith(lost.decision) === "ask-finding" && onHead(lost.decision, pull)) this.tellLost(ticket, pull, about, lost, twoReviewers);
@@ -1032,6 +1026,20 @@ export class HeldFindings {
     } catch (error) {
       this.run.note(`${pr}: the question about finding ${finding.id} could not be posted (${errorReason(error)}); asked again next run`);
     }
+  }
+
+  /**
+   * Whether one of the questions about a finding on this head ends the matter.
+   * Each open one that the clerk asked itself is taken back first when
+   * `takeBack` is set; one taken back for the gate ends nothing.
+   */
+  private async endedBy(here: readonly Decision[], takeBack: boolean): Promise<boolean> {
+    let ended = false;
+    for (const decision of here) {
+      const takenBack = takenBackForGate(decision) || (takeBack && (await this.takeBackForGate(decision)));
+      if (!takenBack) ended = true;
+    }
+    return ended;
   }
 
   /**
