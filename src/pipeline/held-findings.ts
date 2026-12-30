@@ -970,7 +970,11 @@ export class HeldFindings {
   /** On a dry run, an open question about another head as `withdrawOtherHeads` would have left it. */
   private asWithdrawn(decision: Decision, pull: LinkedPull): Decision {
     if (decision.status !== "open" || onHead(decision, pull)) return decision;
-    return { ...decision, status: "withdrawn", withdrawn: { reason: "a new head", at: new Date(this.run.now()).toISOString(), by: "clerk" } };
+    return this.withdrawnByClerk(decision, "a new head");
+  }
+
+  private withdrawnByClerk(decision: Decision, reason: string): Decision {
+    return { ...decision, status: "withdrawn", withdrawn: { reason, at: new Date(this.run.now()).toISOString(), by: "clerk" } };
   }
 
   /** Withdraws each open question about another head than the PR has now. */
@@ -998,73 +1002,75 @@ export class HeldFindings {
    * `questions`, and at `fix` the worker is told to fix it.
    */
   private async checkFinding(ticket: string, pull: LinkedPull, finding: HeldFinding, questions: Decision[], workerName: string | undefined, twoReviewers: boolean): Promise<void> {
-    const inbox = this.deps.inbox;
-    if (inbox === undefined) return;
-    const pr = formatChangeRef(pull.ref);
+    if (this.deps.inbox === undefined) return;
     const about: FindingKey = { findingId: finding.id, mention: finding.mention };
     const newest = newestAnswer(questions, about);
     const signed = newest !== undefined && (await this.signed(newest));
-    const accepted = signed && newest.answer?.chosen === "accept";
-    const fixes = (this.deps.gates?.upheldFindings ?? "fix") === "fix";
-    const here = questionsAbout(questions, about).filter((d) => onHead(d, pull));
-    const takenBack = fixes && !accepted ? await this.takeBackOpen(here) : new Set<Decision>();
-    const ended = here.some((d) => !takenBackForGate(d) && !takenBack.has(d));
-    if (ended) {
-      // The manager's own question, taken back on this very head: only the manager hears of it.
-      const lost = lostQuestion(questions, about);
-      if (lost !== undefined && askedWith(lost.decision) === "ask-finding" && onHead(lost.decision, pull)) this.tellLost(ticket, pull, about, lost, twoReviewers);
-      return;
-    }
+    const asks = this.deps.gates?.upheldFindings === "ask" || (signed && newest.answer?.chosen === "accept");
+
+    if (!asks) await this.takeBackOpen(questions, about, pull);
+    const ending = questionsAbout(questions, about).filter((d) => onHead(d, pull) && !takenBackForGate(d));
+    if (ending.length > 0) return this.tellTakenBackHere(ticket, pull, about, questions, twoReviewers);
+
     const standing = standingOf(newest, signed, finding.severity);
     if (standing.kind === "stands") return this.stands(ticket, pull, about, standing.decision, questions, workerName);
-    if (fixes && !accepted) return this.keepFixing(ticket, pull, about, questions, workerName, twoReviewers);
+    if (!asks) return this.keepFixing(ticket, pull, about, questions, workerName, twoReviewers);
+    return this.ask(ticket, pull, finding, questions, standing.again);
+  }
+
+  /** Posts the clerk's question about a finding and adds it to `questions`. */
+  private async ask(ticket: string, pull: LinkedPull, finding: HeldFinding, questions: Decision[], again: string | undefined): Promise<void> {
+    const pr = formatChangeRef(pull.ref);
     this.run.act(`ask in the inbox whether to accept finding ${finding.id} on ${pr}`);
-    if (this.dry) return;
+    if (this.dry || this.deps.inbox === undefined) return;
     // Another reviewer's finding with the same id may have the base id on this head: this one then takes the next number.
     const fresh = questions.some((d) => onHead(d, pull) && findingOf(d)?.findingId === finding.id);
     try {
-      const { decision } = await inbox.post(findingQuestion(formatTicketRef(this.run.track), ticket, pull, finding, standing.again), { clerk: true, fresh });
+      const { decision } = await this.deps.inbox.post(findingQuestion(formatTicketRef(this.run.track), ticket, pull, finding, again), { clerk: true, fresh });
       questions.push(decision);
     } catch (error) {
       this.run.note(`${pr}: the question about finding ${finding.id} could not be posted (${errorReason(error)}); asked again next run`);
     }
   }
 
-  /** Withdraws each open question that the clerk asked itself, for the gate, and returns those it withdrew. */
-  private async takeBackOpen(questions: readonly Decision[]): Promise<Set<Decision>> {
-    const withdrawn = new Set<Decision>();
-    for (const question of questions) {
-      if (await this.takeBackForGate(question)) withdrawn.add(question);
+  /** Withdraws the open questions about a finding on this head that the clerk asked itself, for the gate, and puts what became of each in `questions`. */
+  private async takeBackOpen(questions: Decision[], finding: FindingKey, pull: LinkedPull): Promise<void> {
+    for (const question of questionsAbout(questions, finding)) {
+      if (question.status !== "open" || !onHead(question, pull) || askedWith(question) !== undefined) continue;
+      questions[questions.indexOf(question)] = await this.takeBackForGate(question);
     }
-    return withdrawn;
+  }
+
+  /** The manager's own question about a finding was taken back on this very head: only the manager hears of it. */
+  private tellTakenBackHere(ticket: string, pull: LinkedPull, finding: FindingKey, questions: readonly Decision[], twoReviewers: boolean): void {
+    const lost = lostQuestion(questions, finding);
+    if (lost === undefined || askedWith(lost.decision) !== "ask-finding" || !onHead(lost.decision, pull)) return;
+    if (this.lostGoesOut(pull, lost)) this.tellLost(ticket, pull, finding, lost, twoReviewers);
   }
 
   /**
-   * Takes back the clerk's own open question, since `gates.upheldFindings` is
-   * `fix`. True only when the store gives it back withdrawn for that reason:
-   * the owner may have answered or withdrawn it since it was read. One that
-   * the manager asked stays open.
+   * Withdraws one open question, since `gates.upheldFindings` is `fix`, and
+   * returns it as the store then has it: the owner may have answered or
+   * withdrawn it since it was read. After an error it is returned as it was.
    */
-  private async takeBackForGate(decision: Decision): Promise<boolean> {
-    if (decision.status !== "open" || askedWith(decision) !== undefined) return false;
+  private async takeBackForGate(decision: Decision): Promise<Decision> {
     const id = decision.posted.id;
     this.run.act(`withdraw ${id}: ${GATE_TAKES_BACK}`);
-    if (this.dry) return true;
+    if (this.dry || this.deps.inbox === undefined) return this.withdrawnByClerk(decision, GATE_TAKES_BACK);
     try {
-      const after = await this.deps.inbox?.store.withdraw(id, GATE_TAKES_BACK, { answerAt: undefined, by: "clerk" });
-      return after !== undefined && takenBackForGate(after);
+      return await this.deps.inbox.store.withdraw(id, GATE_TAKES_BACK, { answerAt: undefined, by: "clerk" });
     } catch (error) {
       this.run.note(`${id}: not withdrawn (${errorReason(error)}); looked at again next run`);
-      return false;
+      return decision;
     }
   }
 
   /** Nobody asks the owner about this finding: the worker is told to fix it, and from the third head on to leave it to the manager, who gets an event. */
   private async keepFixing(ticket: string, pull: LinkedPull, finding: FindingKey, questions: readonly Decision[], workerName: string | undefined, twoReviewers: boolean): Promise<void> {
     // A question about another head that could not be withdrawn: the next run reads it again.
-    if (questionsAbout(questions, finding).some((d) => d.status === "open" && !onHead(d, pull))) return;
+    if (questionsAbout(questions, finding).some((d) => d.status === "open")) return;
     const lost = lostQuestion(questions, finding);
-    if (lost !== undefined && this.tellLost(ticket, pull, finding, lost, twoReviewers)) return;
+    if (lost !== undefined && this.lostGoesOut(pull, lost)) return this.tellLost(ticket, pull, finding, lost, twoReviewers);
     const earlier = this.toldElsewhere(pull, finding);
     const worker = await this.tellKept(pull, finding, earlier, workerName);
     if (earlier < TRIES_BEFORE_MANAGER) return;
@@ -1101,19 +1107,22 @@ export class HeldFindings {
   }
 
   /**
-   * Tells the manager, once per question, that its question was taken back
-   * without an answer that counts. True on the head on which that event goes
-   * out: the worker then hears nothing about the finding there. One taken back
-   * longer ago than the sent keys last counts as told.
+   * Whether the event about a taken back question goes out, or went out, on
+   * this head: the worker then hears nothing about the finding here. It goes
+   * out once per question, and one taken back longer ago than the sent keys
+   * last counts as told.
    */
-  private tellLost(ticket: string, pull: LinkedPull, finding: FindingKey, lost: LostQuestion, twoReviewers: boolean): boolean {
-    const { id } = lost.decision.posted;
-    const keys = `${KEPT_EVENT}${id}`;
+  private lostGoesOut(pull: LinkedPull, lost: LostQuestion): boolean {
+    const keys = `${KEPT_EVENT}${lost.decision.posted.id}`;
     const told = Object.keys(this.run.state.sent).filter((key) => key.startsWith(`${keys}:`));
     if (told.length > 0) return told.includes(`${keys}:${formatChangeRef(pull.ref)}:${pull.headSha}`);
-    if (this.run.now() - Date.parse(lost.decision.withdrawn?.at ?? "") > SENT_RETENTION_MS) return false;
-    this.emitKept(keys, ticket, pull, finding, { earlier: this.toldElsewhere(pull, finding), twoReviewers, lost: { id, by: lost.by } });
-    return true;
+    return this.run.now() - Date.parse(lost.decision.withdrawn?.at ?? "") <= SENT_RETENTION_MS;
+  }
+
+  /** Tells the manager that its question was taken back without an answer that counts. */
+  private tellLost(ticket: string, pull: LinkedPull, finding: FindingKey, lost: LostQuestion, twoReviewers: boolean): void {
+    const { id } = lost.decision.posted;
+    this.emitKept(`${KEPT_EVENT}${id}`, ticket, pull, finding, { earlier: this.toldElsewhere(pull, finding), twoReviewers, lost: { id, by: lost.by } });
   }
 
   /** Queues a `finding-kept` event, once per `key`, PR and head. */
