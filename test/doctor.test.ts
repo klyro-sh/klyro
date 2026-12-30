@@ -401,7 +401,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "environments", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "push", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "environments", "secret store", "egress proxy", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "push", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -1244,8 +1244,11 @@ describe("doctor: the AI runtime check", () => {
         },
       });
       await withConfig(d, config);
+      const [read, readAll] = [vi.spyOn(secrets, "read"), vi.spyOn(secrets, "readAll")];
       const results = await runDoctor(d);
-      expect(secrets.data.reads).toBe(0);
+      // The runtime's check reads the names alone. The `secret store` check opens the store once, when it has a name.
+      expect(read).not.toHaveBeenCalled();
+      expect(readAll).toHaveBeenCalledTimes(names.length > 0 ? 1 : 0);
       return results.filter((r) => r.name === "runtime oc");
     };
 
