@@ -43,7 +43,7 @@ const SETTING: Readonly<Record<PushKind, Exclude<keyof KlyroConfig["push"], "qui
   "failed-checks": "failedChecks",
 };
 
-const HOLD_LINE = "push notifications: a push was not tried, since the phones, their sign-ins or the secret store could not be read; the next try is in 10 minutes";
+const HOLD_LINE = `push notifications: a push was not tried, since the phones, their sign-ins or the secret store could not be read; the next try is in ${HOLD_MS / MINUTE} minutes`;
 const DAMAGED_LINE = "push notifications: the list of what waits was damaged, so it starts anew; what waited is not sent";
 
 type Settings = Pick<KlyroConfig, "push" | "awayHours" | "timeZone">;
