@@ -4,6 +4,7 @@ import { checkSection, sectionChange } from "../src/drafts/approved-sections.js"
 import { approvedSection, issueTexts } from "../src/drafts/issue-text.js";
 import { contentSchema } from "../src/drafts/model.js";
 import { formatTicketRef } from "../src/refs.js";
+import { Refusal } from "../src/refusal.js";
 import { BRIEF_END, BRIEF_START, briefHash, parseBrief } from "../src/tickets/brief.js";
 import type { BodyEdit, BodyHistory } from "../src/tracker/tracker.js";
 import { TrackService, type TrackServiceDeps } from "../src/tracks/service.js";
@@ -261,6 +262,7 @@ describe("writeBrief on a ticket with an approved section", () => {
     const text = brief("Do it all.");
     const review = { briefSha256: briefHash(parseBrief(text, "write"), w.ref) } as never;
     const error = await w.service.writeBrief(w.ref, text, { note: "n", ready: true, review }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Refusal);
     expect((error as Error).message).toMatch(/would change the approved section of o\/r#2; put the issue's own text right first/);
     expect((error as Error).message).not.toContain(PROBLEM);
     expect(await w.tracker.readBodyHistory(w.ref)).toEqual(before);

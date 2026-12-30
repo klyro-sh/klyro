@@ -198,6 +198,9 @@ export function stepKind(name: string): StepKind | undefined {
   return (alone ?? perTicket ?? link) as StepKind | undefined;
 }
 
+/** The id of the ticket whose issue the step with this name opens; undefined for every other step. */
+export const openedTicket = (name: string): string | undefined => (stepKind(name) === "ticket" ? name.slice("ticket ".length) : undefined);
+
 /** Whether a step of this kind opens an issue. */
 export const opensIssue = (kind: StepKind | undefined): boolean => kind === "parent" || kind === "ticket";
 

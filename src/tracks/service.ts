@@ -360,7 +360,7 @@ export class TrackService {
     const affirmed = found.kind === "found" && found.text === renderBrief(brief) && found.reviewed === reviewed;
     const body = withBrief(issue.body, brief, reviewed, affirmed ? new Date(this.deps.clock.now()).toISOString() : undefined);
     if (!sameSection(approvedSection(issue.body), approvedSection(body))) {
-      throw new Error(`writing this brief would change the approved section of ${name}; put the issue's own text right first, then run the command again`);
+      throw new Refusal(`writing this brief would change the approved section of ${name}; put the issue's own text right first, then run the command again`);
     }
     const again = await this.tracker(ref).readText(ref);
     if (again.body !== issue.body) throw new Error(`${name}'s body changed while the brief was being written; run the command again`);

@@ -28,6 +28,7 @@ import {
   MAX_REVISIONS,
   newSectionSchema,
   openedIssueSchema,
+  openedTicket,
   opensIssue,
   type PublishedStep,
   publishTargetSchema,
@@ -582,9 +583,9 @@ const hasSteps = (draft: Draft): boolean => (draft.publishing?.steps.length ?? 0
 /** The tickets of a draft whose step is done, each with the hash approved last: its newest of `sections`, else the one published. */
 function publishedOf({ id: draft, publishing }: Draft, sections: DraftSections["sections"]): PublishedTicket[] {
   return (publishing?.steps ?? []).flatMap(({ name, doneAt, issue, sectionHash }) => {
-    // The schema gives a ticket's step a `sectionHash`, and once it is done an issue; no other step has the first.
-    if (doneAt === undefined || issue === undefined || sectionHash === undefined || publishing === undefined) return [];
-    const id = name.slice("ticket ".length);
+    const id = openedTicket(name);
+    // The schema gives a ticket's step a `sectionHash`, and once it is done an issue.
+    if (id === undefined || doneAt === undefined || issue === undefined || sectionHash === undefined || publishing === undefined) return [];
     const approvedHash = sections.findLast(({ ticket }) => ticket === id)?.hash ?? sectionHash;
     return [{ key: issue.key, draft, revision: publishing.revision, id, approvedHash }];
   });
