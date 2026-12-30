@@ -4,6 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isEntryFile, parseChange } from "../src/changelog.js";
 import { DAY } from "../src/clock.js";
 import type { ChangeRef } from "../src/refs.js";
+import { dueRelease, releaseReminderFile } from "../src/release-reminder.js";
+import { releaseNeed } from "../src/web/needs.js";
+import { FakeClock, tempDir } from "./helpers.js";
 import { changelogEntry, git, REPO, type ReleaseWorld, releaseWorld, reminderRig } from "./release-world.js";
 
 let world: ReleaseWorld;
@@ -27,8 +30,26 @@ async function rig(files: Readonly<Record<string, string | undefined>> = FILES) 
   const r = await reminderRig(world);
   await r.release("1.2.3");
   r.clock.advance(14 * DAY);
-  r.settings.versionPullRequest = true;
   await r.land("a fix (#1)", { "changes/one.md": changelogEntry({ text: "Entry one." }), ...files });
+  return over(r);
+}
+
+/** The repositories of `still`, and the time in them. */
+let shared: { readonly remote: string; readonly root: string; readonly time: number };
+beforeAll(async () => {
+  const { remote, root, clock } = await rig();
+  shared = { remote, root, time: clock.time };
+}, 60_000);
+
+/** As `rig`, on repositories that all these tests share, so none may change a commit or a branch there. */
+async function still() {
+  const r = await reminderRig(world, { at: shared });
+  r.clock.time = shared.time;
+  return over(r);
+}
+
+function over(r: Awaited<ReturnType<typeof reminderRig>>) {
+  r.settings.versionPullRequest = true;
   const record = async () => JSON.parse((await r.file()) ?? "{}");
   /** The new part of the record. */
   const part = async () => (await record()).due?.details?.versionPull;
@@ -41,11 +62,11 @@ async function rig(files: Readonly<Record<string, string | undefined>> = FILES) 
   const main = () => git(r.remote, "rev-parse", "main");
   return { ...r, record, part, sentences, open, made, seed, main };
 }
-type Rig = Awaited<ReturnType<typeof rig>>;
+type Rig = ReturnType<typeof over>;
 
-describe.concurrent("the pull request that sets the version", () => {
+describe("the pull request that sets the version", () => {
   it("is opened once, on the commit that was judged, with the three files", async () => {
-    const r = await rig();
+    const r = await still();
     expect(await r.step()).toBe("release reminder: a release is due, since the last release is old enough; pull request #1 for the version was opened; see the Inbox");
     expect(r.ci.calls).toEqual(ALL);
     const entry = `changes/version-${X}.md`;
@@ -77,14 +98,14 @@ describe.concurrent("the pull request that sets the version", () => {
   });
 
   it("starts no other program than a step without it, and git only reads apart from the fetch", async () => {
-    const r = await rig();
+    const r = await still();
     await r.step();
     expect(r.made()).toHaveLength(1);
     /** The programs and git's subcommands since the last look. */
     const ran = () => {
       const names = r.calls.splice(0).map(([program = "", ...args]) => {
         const verb = args.find((arg, i) => !arg.startsWith("-") && !["-c", "-C"].includes(args[i - 1] ?? ""));
-        return program === "git" ? `git ${verb ?? args.join(" ")}` : program;
+        return program === "git" ? `git ${verb ?? args.at(-1)?.slice(2)}` : program;
       });
       return [...new Set(names)].sort();
     };
@@ -93,7 +114,7 @@ describe.concurrent("the pull request that sets the version", () => {
     await r.step();
     // The same as without the pull request: git, and what checks a release's tag.
     expect(verbs).toEqual(ran());
-    const reads = ["--version", "rev-parse", "symbolic-ref", "config", "remote", "ls-remote", "for-each-ref", "rev-list", "log", "cat-file", "ls-tree", "merge-base", "verify-tag", "show"].map((verb) => `git ${verb}`);
+    const reads = ["version", "rev-parse", "symbolic-ref", "config", "remote", "ls-remote", "for-each-ref", "rev-list", "log", "cat-file", "ls-tree", "merge-base", "verify-tag", "show"].map((verb) => `git ${verb}`);
     expect(verbs.filter((verb) => !reads.includes(verb))).toEqual(["git fetch", "ssh-keygen"]);
   });
 
@@ -127,7 +148,7 @@ describe.concurrent("the pull request that sets the version", () => {
   });
 });
 
-describe.concurrent("the files", () => {
+describe("the files", () => {
   /** What the step gives for these texts of the two files. */
   async function given(files: Readonly<Record<string, string>>) {
     const r = await rig({ ...FILES, ...files });
@@ -202,7 +223,7 @@ describe.concurrent("the files", () => {
   });
 
   it("leave the step as it was when git fails", async () => {
-    const r = await rig();
+    const r = await still();
     r.answers((_, args) => (args.includes("package-lock.json") ? { code: 128, stdout: "", stderr: "fatal: a marker" } : undefined));
     expect(await r.step()).toBe("release reminder: a release is due, since the last release is old enough; the pull request for the version could not be prepared; see the Inbox");
     expect(await r.part()).toBeUndefined();
@@ -210,7 +231,7 @@ describe.concurrent("the files", () => {
   });
 });
 
-describe.concurrent("a pull request that is there", () => {
+describe("a pull request that is there", () => {
   it("is found again, also as a draft and with other words, and nothing is written", async () => {
     const r = await rig();
     await r.step();
@@ -230,7 +251,7 @@ describe.concurrent("a pull request that is there", () => {
   });
 
   it("counts for the version first, then as the newest", async () => {
-    const r = await rig();
+    const r = await still();
     r.seed(5, { createdAt: "2026-12-01T00:00:00Z" });
     r.seed(6, { headRef: "version-1.3.0", createdAt: "2026-12-02T00:00:00Z" });
     r.seed(7, { headRef: "version-1.4.0", createdAt: "2026-12-03T00:00:00Z" });
@@ -251,7 +272,7 @@ describe.concurrent("a pull request that is there", () => {
     ["from version-1.2", { headRef: "version-1.2" }],
     ["from my-version-1.2.3", { headRef: "my-version-1.2.3" }],
   ])("does not count when it is %s", async (_, fields) => {
-    const r = await rig();
+    const r = await still();
     r.seed(5, fields);
     await r.step();
     expect(await r.part()).toEqual({ state: "open", number: 6, version: X, draft: false });
@@ -281,9 +302,9 @@ describe.concurrent("a pull request that is there", () => {
   });
 });
 
-describe.concurrent("a branch that is there", () => {
+describe("a branch that is there", () => {
   it("is left alone until it is deleted", async () => {
-    const r = await rig();
+    const r = await still();
     r.pulls.setBranch(REPO, `version-${X}`, "b".repeat(40));
     // One from it that was closed changes nothing.
     r.seed(3, { state: "closed" });
@@ -297,7 +318,7 @@ describe.concurrent("a branch that is there", () => {
   });
 
   it.each(["open: look", "open: branch"])("since %s leads to the pull request of another machine, when that is open", async (at) => {
-    const r = await rig();
+    const r = await still();
     let there = false;
     r.ci.before = (call) => {
       if (call !== at || there) return;
@@ -310,7 +331,7 @@ describe.concurrent("a branch that is there", () => {
     await r.step();
     expect(await r.part()).toMatchObject({ state: "open", number: 8 });
 
-    const same = await rig();
+    const same = await still();
     same.ci.before = (call) => {
       if (call !== at) return;
       same.pulls.setBranch(REPO, `version-${X}`, "b".repeat(40));
@@ -325,7 +346,7 @@ describe.concurrent("a branch that is there", () => {
     ["fails", () => { throw new Error("no list"); }],
     ["is cut", (r) => { for (let i = 0; i < 300; i += 1) r.seed(1000 + i, { headRef: `topic-${i}` }); }],
   ])("is a failed read when the second list %s", async (_, then) => {
-    const r = await rig();
+    const r = await still();
     r.pulls.setBranch(REPO, `version-${X}`, "b".repeat(40));
     let lists = 0;
     r.ci.before = (call) => {
@@ -337,7 +358,7 @@ describe.concurrent("a branch that is there", () => {
   });
 });
 
-describe.concurrent("when GitHub", () => {
+describe("when GitHub", () => {
   const FAILED = "release reminder: a release is due, since the last release is old enough; GitHub could not be read or did not confirm the pull request for the version; see the Inbox";
   const GITHUB = { state: "not-prepared", cause: "github" };
 
@@ -363,7 +384,7 @@ describe.concurrent("when GitHub", () => {
   });
 
   it("cuts the list without one of Klyro's, it counts as unread", async () => {
-    const r = await rig();
+    const r = await still();
     for (let i = 0; i < 300; i += 1) r.seed(1000 + i, { headRef: `topic-${i}` });
     expect(await r.step()).toBe(FAILED);
     expect(await r.part()).toEqual(GITHUB);
@@ -371,14 +392,14 @@ describe.concurrent("when GitHub", () => {
   });
 
   it("offers no such call, nothing is written", async () => {
-    const r = await rig();
+    const r = await still();
     delete r.ci.host.openFilesChange;
     expect(await r.step()).toBe(FAILED);
     expect(await r.part()).toEqual(GITHUB);
   });
 
   it.each(ALL)("fails at %s, the step says so in fixed words and goes on", async (at) => {
-    const r = await rig();
+    const r = await still();
     r.settings.versionPullRequest = false;
     await r.step();
     const before = (await r.record()).due;
@@ -400,7 +421,7 @@ describe.concurrent("when GitHub", () => {
   });
 
   it.each(ALL)("does not answer %s in time, no request follows, whatever comes later", async (at) => {
-    const r = await rig();
+    const r = await still();
     let answer = (): void => {};
     let reached = (): void => {};
     const waits = new Promise<void>((resolve) => (reached = resolve));
@@ -425,7 +446,7 @@ describe.concurrent("when GitHub", () => {
   });
 
   it("refuses the branch, and it is not there, it did not confirm", async () => {
-    const r = await rig();
+    const r = await still();
     r.ci.before = (call) => {
       if (call === "open: branch") r.pulls.refuseNextWrite("a rule forbids it");
     };
@@ -447,4 +468,58 @@ it("gives no text of an entry, a commit or a pull request on", async () => {
   r.seed(6, { title: text });
   expect(await r.step()).not.toContain("MARKER");
   expect(JSON.stringify(await r.part())).not.toContain("MARKER");
+});
+
+describe("the item", () => {
+  const FIRST = `First set version ${X} in package.json on main, by a pull request.`;
+  const HEAD = { repo: REPO, commit: "a".repeat(40), since: "2026-12-10T12:00:00.000Z", text: "" };
+
+  it("says that the pull request still has to merge, and links to it", async () => {
+    const r = await rig();
+    await r.step();
+    const item = await r.item();
+    expect(item?.release?.sentences).toEqual([`Pull request #1 is the one for version ${X} and still has to merge: look at its files, and merge it on GitHub once its review and checks pass.`]);
+    expect(item).toMatchObject({ pull: 1 });
+    expect(releaseNeed(item ?? HEAD).related).toEqual([{ kind: "change", label: `${REPO}#1`, href: `https://github.com/${REPO}/pull/1` }]);
+    // It merged: the item goes on with the commit to tag, without the link.
+    await r.versioned(X);
+    await r.step();
+    const merged = await r.item();
+    expect(merged?.release?.sentences[0]).toBe(`package.json on main has version ${X} already.`);
+    expect(merged).not.toHaveProperty("pull");
+    expect(releaseNeed(merged ?? HEAD).related).toEqual([]);
+  });
+
+  const OPEN = { state: "open", number: 12, version: X, draft: false };
+  it.each<[string, unknown, readonly string[], number | undefined]>([
+    ["no part", undefined, [FIRST], undefined],
+    ["a draft", { ...OPEN, draft: true }, [`Pull request #12 is the one for version ${X} and still has to merge: look at its files, and merge it on GitHub once its review and checks pass.`, "It is a draft, so mark it ready for review first."], 12],
+    ["one for another version", { ...OPEN, version: "1.9.0" }, [FIRST, `Pull request #12 is open for version 1.9.0, and Klyro prepares one for ${X} once it is closed.`], 12],
+    ["a branch", { state: "branch" }, [FIRST, `The branch version-${X} is on GitHub without an open pull request of yours into main: delete it so that Klyro makes a new one, or look at what it holds and open one from it.`], undefined],
+    ["GitHub not read", { state: "not-prepared", cause: "github" }, [FIRST, "GitHub could not be read or did not confirm the pull request for it, and the next check looks again."], undefined],
+    ["files Klyro cannot change", { state: "not-prepared", cause: "files" }, [FIRST, "Klyro cannot set the version in the files of this commit, so it has to be set by hand."], undefined],
+    // Parts that do not parse are dropped alone.
+    ["an unknown field", { ...OPEN, title: "MARKER" }, [FIRST], undefined],
+    ["a number that is none", { ...OPEN, number: "12" }, [FIRST], undefined],
+    ["the number 0", { ...OPEN, number: 0 }, [FIRST], undefined],
+    ["a number with a fraction", { ...OPEN, number: 1.5 }, [FIRST], undefined],
+    ["a version in another form", { ...OPEN, version: "1.2.4-rc.1" }, [FIRST], undefined],
+    ["an unknown state", { state: "merged" }, [FIRST], undefined],
+  ])("with %s", async (_, versionPull, sentences, pull) => {
+    const stateDir = await tempDir();
+    const clock = new FakeClock();
+    const details = { version: X, onMain: false, entries: [{ type: "fix", security: false, by: "#1", text: "One." }], more: 0 };
+    const record = { version: 1, repo: REPO, commit: HEAD.commit, due: { since: HEAD.since, why: "no-release", fixes: [], details: { ...details, ...(versionPull !== undefined ? { versionPull } : {}) } } };
+    const settings = { repo: REPO, afterDays: 14, versionPullRequest: true };
+    await writeFile(releaseReminderFile(stateDir), JSON.stringify(record));
+    const item = await dueRelease({ stateDir, clock, settings });
+    expect(item?.release).toEqual({ version: X, sentences, sinceRelease: false, entries: details.entries, more: 0 });
+    expect(item?.pull).toBe(pull);
+    expect(item?.text).toContain("No release signed");
+    expect(JSON.stringify(item)).not.toContain("MARKER");
+    expect(releaseNeed(item ?? HEAD).related).toHaveLength(pull === undefined ? 0 : 1);
+    // A "Not now" counts whatever the part holds.
+    await writeFile(releaseReminderFile(stateDir), JSON.stringify({ ...record, notNow: { commit: HEAD.commit, at: new Date(clock.now()).toISOString() } }));
+    expect(await dueRelease({ stateDir, clock, settings })).toBeUndefined();
+  });
 });

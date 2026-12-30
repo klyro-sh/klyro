@@ -270,8 +270,9 @@ export class FakeCi {
 type Answer = (program: string, args: readonly string[]) => RunResult | undefined;
 
 /** A clone whose remote is `klyro-sh/klyro` by its URL alone; every other git call is real. */
-export async function reminderRig(world: ReleaseWorld, options: { readonly url?: string } = {}) {
-  const { remote, root } = await world.make(world.commits.top);
+export async function reminderRig(world: ReleaseWorld, options: { readonly url?: string; readonly at?: { readonly remote: string; readonly root: string } } = {}) {
+  // `at` shares the repositories of another rig, for tests that change no commit; all else is new.
+  const { remote, root } = options.at ?? (await world.make(world.commits.top));
   const stateDir = await tempDir();
   const clock = new FakeClock();
   const calls: string[][] = [];

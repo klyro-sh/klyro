@@ -365,6 +365,8 @@ export interface DueRelease {
   readonly text: string;
   /** What the release would bring; absent while that is not known. */
   readonly release?: NeedRelease;
+  /** The number of the open pull request that sets a version, while the tracked branch lacks the version to release. */
+  readonly pull?: number;
 }
 
 export interface ReminderReadDeps {
@@ -380,12 +382,14 @@ export async function dueRelease({ stateDir, clock, settings }: ReminderReadDeps
   const now = clock.now();
   if (record?.due === undefined || hides(record.notNow, now)) return undefined;
   const { since, details } = record.due;
+  const pull = details?.onMain === false && details.versionPull?.state === "open" ? details.versionPull.number : undefined;
   return {
     repo: record.repo,
     commit: record.commit,
     since,
     text: itemText(record, record.due, now),
     ...(details !== undefined ? { release: releaseNeedDetails(details, record.release?.tag) } : {}),
+    ...(pull !== undefined ? { pull } : {}),
   };
 }
 

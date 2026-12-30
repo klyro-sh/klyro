@@ -385,12 +385,12 @@ function versionIn(text: string): string | undefined {
 }
 
 /** The details as the Inbox item gives them. `release` is the tag of the last valid release, when there is one. */
-export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more, toTag }: ReleaseDetails, release: string | undefined): NeedRelease {
+export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more, toTag, versionPull }: ReleaseDetails, release: string | undefined): NeedRelease {
   const commands = onMain && toTag?.found === "commit" && !toTag.newerTag ? tagCommands(version, toTag.commit, release) : undefined;
   return {
     version,
     sentences: [
-      onMain ? `package.json on main has version ${version} already.` : `First set version ${version} in package.json on main, by a pull request.`,
+      ...(onMain ? [`package.json on main has version ${version} already.`] : versionSentences(version, versionPull)),
       ...(notOnRemote !== undefined ? [`The tag ${notOnRemote} is in Klyro's clone and not on GitHub, and its number counts as used.`] : []),
       ...(onMain ? toTagSentences(toTag) : []),
       ...(commands !== undefined ? COMMAND_WORDS : []),
@@ -400,6 +400,28 @@ export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more
     entries,
     more,
   };
+}
+
+/** What still has to happen before the branch has the version, by what the last check found of Klyro's pull request for it. */
+function versionSentences(version: string, pull: VersionPull | undefined): string[] {
+  const first = `First set version ${version} in package.json on main, by a pull request.`;
+  if (pull === undefined) return [first];
+  if (pull.state === "branch") {
+    return [first, `The branch version-${version} is on GitHub without an open pull request of yours into main: delete it so that Klyro makes a new one, or look at what it holds and open one from it.`];
+  }
+  if (pull.state === "not-prepared") {
+    return [
+      first,
+      pull.cause === "github"
+        ? "GitHub could not be read or did not confirm the pull request for it, and the next check looks again."
+        : "Klyro cannot set the version in the files of this commit, so it has to be set by hand.",
+    ];
+  }
+  if (pull.version !== version) return [first, `Pull request #${pull.number} is open for version ${pull.version}, and Klyro prepares one for ${version} once it is closed.`];
+  return [
+    `Pull request #${pull.number} is the one for version ${version} and still has to merge: look at its files, and merge it on GitHub once its review and checks pass.`,
+    ...(pull.draft ? ["It is a draft, so mark it ready for review first."] : []),
+  ];
 }
 
 /** What the owner must know before running the commands. */
