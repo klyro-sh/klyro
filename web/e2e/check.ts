@@ -1056,35 +1056,78 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
 }
 
+/** What fills the form that adds a runtime, by kind, each at its longest. */
+const RUNTIME_FORMS: Readonly<Record<string, (page: Page) => Promise<Problem[]>>> = {
+  "local-pi": async (page) => {
+    await page.getByLabel("New runtime id").fill("n".repeat(32));
+    await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
+    await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
+    await page.getByLabel("New runtime model").fill("m".repeat(160));
+    await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+    return [];
+  },
+  opencode: runtimeKeyProblems,
+};
+
+/** Fills the form for an `opencode` runtime with the keys alone: Tab goes from each field to the next one, and at the end to "Add runtime". */
+async function runtimeKeyProblems(page: Page): Promise<Problem[]> {
+  const found: Problem[] = [];
+  const at = async (label: string) => {
+    await settle(page);
+    const name = await page.evaluate(() => {
+      const element = document.activeElement;
+      return (element instanceof HTMLInputElement || element instanceof HTMLButtonElement ? element.labels?.[0]?.textContent : undefined) ?? element?.textContent ?? "";
+    });
+    if (name.trim() !== label) found.push({ selector: `form.setting-form "${label}"`, detail: `keys: the focus is on "${name.trim()}"` });
+  };
+  /** Types into a text field, or opens a dropdown on the option that starts so and takes it; then goes on. */
+  const enter = async (label: string, text: string, dropdown = false) => {
+    await at(label);
+    await page.keyboard.type(text);
+    if (dropdown) await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+  };
+  await page.getByLabel("New runtime id").focus();
+  await enter("New runtime id", "n".repeat(32));
+  await enter("New runtime kind", "opencode", true);
+  await enter("New runtime command", `/${"c".repeat(199)}`);
+  await enter("New runtime provider", "openai", true);
+  await enter("New runtime model", "m".repeat(160));
+  await enter("New runtime key", "openai", true);
+  await at("Read the names again");
+  await page.keyboard.press("Tab");
+  await at("Add runtime");
+  return found;
+}
+
 /**
- * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
- * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, "Check
- * again", each Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, for a local
+ * server and for OpenCode, must not scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit
+ * each control of the form, "Check again", each Remove and each link to what names a runtime. The form for OpenCode is
+ * filled in with the keys alone. With `shoot` a picture of that form and of the card of such a runtime goes to OUT_DIR,
+ * with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
-async function runtimeFormProblems(browser: Browser): Promise<string[]> {
+async function runtimeFormProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const theme of THEMES) {
+  for (const [kind, fill, theme] of Object.entries(RUNTIME_FORMS).flatMap(([kind, fill]) => THEMES.map((theme) => [kind, fill, theme] as const))) {
     const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
-      await page.getByLabel("New runtime id").fill("n".repeat(32));
-      await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
-      await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
-      await page.getByLabel("New runtime model").fill("m".repeat(160));
-      await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+      const found: Array<[string, Problem[]]> = [["fill", await fill(page)]];
       await settle(page);
       await toEnd(page, 360);
-      const found: Array<[string, Problem[]]> = [
-        ["page-scroll", await page.evaluate(pageScroll)],
-        ["escapes", await page.evaluate(escapes)],
-      ];
+      found.push(["page-scroll", await page.evaluate(pageScroll)], ["escapes", await page.evaluate(escapes)]);
       for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-runtimes-head button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
       if (await page.getByRole("button", { name: "Add runtime" }).isDisabled()) found.push(["form", [{ selector: "form.setting-form", detail: "is not ready to send" }]]);
+      if (shoot && kind === "opencode") {
+        const parts = { form: page.locator("form.setting-form"), card: page.locator('.setting-runtime[aria-labelledby="runtime-oc"]') };
+        for (const [part, target] of Object.entries(parts)) await target.screenshot({ path: join(OUT_DIR, `runtime-${part}-${theme}-360.png`), animations: "disabled", caret: "hide", scale: "css" });
+      }
       return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
     });
-    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${p.selector} ${p.detail}`);
-    console.log(`runtime-form /settings/safety ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${kind} ${p.selector} ${p.detail}`);
+    console.log(`runtime-form /settings/safety ${kind} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -2740,7 +2783,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await runtimeFormProblems(browser)) {
+    for (const l of await runtimeFormProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }
