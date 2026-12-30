@@ -10,7 +10,7 @@ import { CLAUDE_CODE_CONFIG_VARIABLE } from "./runtimes/credentials.js";
 import { type KnownRuntime, roleRuntime } from "./runtimes/index.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { namedFolderProblem } from "./sessions/credential-files.js";
-import { DEFAULT_ALLOWED_DOMAINS, type SandboxSupport } from "./sessions/sandbox.js";
+import { DEFAULT_ALLOWED_DOMAINS, sandboxAtStart, type SandboxSupport } from "./sessions/sandbox.js";
 import { reaches, workerOutside, type WorkerLookup } from "./sessions/session-secrets.js";
 import { safeText } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
@@ -25,16 +25,15 @@ import type { CheckFix } from "./web/shared-admin.js";
 
 export interface SecretsCheckDeps {
   readonly env: Env;
-  /** Undefined when it cannot be read. */
-  readonly config: KlyroConfig | undefined;
+  readonly config: KlyroConfig;
   readonly environments: Pick<EnvironmentStore, "snapshot">;
   readonly store: Pick<SecretStore, "list">;
   readonly tracks: Pick<TrackRegistry, "list">;
   /** Where `workerOutside` looks for running workers. */
   readonly sessions: WorkerLookup;
-  readonly runtimeOf: (config: KlyroConfig, id: string) => KnownRuntime;
+  readonly runtimeOf: (id: string) => KnownRuntime;
   /** The kept answer whether the runtime's sandbox can run here. */
-  readonly readiness: (config: KlyroConfig, runtime: KnownRuntime) => Promise<SandboxSupport>;
+  readonly readiness: (runtime: KnownRuntime) => Promise<SandboxSupport>;
   readonly settingLink: (key: string) => CheckFix;
 }
 
@@ -63,11 +62,12 @@ async function reading<T>(what: string, read: () => T | Promise<T>): Promise<T> 
 
 const counts = ({ why }: { readonly why?: string }): boolean => why === undefined;
 
-export async function checkSecrets(deps: SecretsCheckDeps): Promise<Result> {
-  if (inSession(deps.env)) return { status: "ok", detail: "not checked in a Klyro session" };
-  if (deps.config === undefined) return { status: "warn", detail: "not checked: the config cannot be read" };
+/** The check. `config` is undefined when it cannot be read; `depsOf` runs only when there is something to check. */
+export async function checkSecrets(env: Env, config: KlyroConfig | undefined, depsOf: (config: KlyroConfig) => Omit<SecretsCheckDeps, "env" | "config">): Promise<Result> {
+  if (inSession(env)) return { status: "ok", detail: "not checked in a Klyro session" };
+  if (config === undefined) return { status: "warn", detail: "not checked: the config cannot be read" };
   try {
-    return await check(deps, deps.config);
+    return await check({ ...depsOf(config), env, config });
   } catch (error) {
     if (error instanceof EnvironmentsUnreadable) return { status: "fail", detail: safeText(error.reason) };
     if (error instanceof Unchecked) return { status: "fail", detail: error.message };
@@ -75,7 +75,7 @@ export async function checkSecrets(deps: SecretsCheckDeps): Promise<Result> {
   }
 }
 
-async function check(deps: SecretsCheckDeps, config: KlyroConfig): Promise<Result> {
+async function check(deps: SecretsCheckDeps): Promise<Result> {
   const snapshot = await reading("the environments", () => deps.environments.snapshot());
   const none: Result = { status: "ok", detail: "no environment is bound" };
   const all = snapshot.bindings.filter(({ environment }) => environment !== null);
@@ -93,9 +93,9 @@ async function check(deps: SecretsCheckDeps, config: KlyroConfig): Promise<Resul
   const bound = [...new Set(there.map(({ environment }) => environment))];
 
   const findings: Finding[] = [
-    ...(await withoutSecrets(deps, config, there)),
+    ...(await withoutSecrets(deps, there)),
     ...bindings.flatMap((binding) => (binding.why === undefined ? [] : [{ text: `the binding of ${describeTarget(binding)} does not count: ${binding.why}; ${SIGN_AGAIN}` }])),
-    ...(await environmentFindings(deps, config, bound)),
+    ...(await environmentFindings(deps, bound)),
   ];
   return findings.length > 0 ? warning(findings) : inOrder(bound);
 }
@@ -120,19 +120,22 @@ function inOrder(bound: readonly Environment[]): Result {
 }
 
 /** The finding that names the workers without secrets and the first cause that holds, if one does. */
-async function withoutSecrets(deps: SecretsCheckDeps, config: KlyroConfig, there: readonly { readonly place: string; readonly environment: Environment }[]): Promise<Finding[]> {
+async function withoutSecrets(deps: SecretsCheckDeps, there: readonly { readonly place: string; readonly environment: Environment }[]): Promise<Finding[]> {
   if (there.length === 0) return [];
-  const runtime = await reading("the workers' runtime", () => deps.runtimeOf(config, roleRuntime(config, "worker")));
+  const { config } = deps;
+  const runtime = await reading("the workers' runtime", () => deps.runtimeOf(roleRuntime(config, "worker")));
   const finding = (places: typeof there, cause: string, setting?: string): Finding[] => [
     { text: `workers of ${places.map(({ place }) => place).join(", ")} get no secrets: ${cause}`, ...(setting !== undefined ? { fix: deps.settingLink(setting) } : {}) },
   ];
 
-  const sandbox = await sandboxAtStart(deps, config, runtime);
-  if (sandbox === "no start") return [];
+  // Where no worker starts, the `sandbox` or `runtime` check says so.
+  if (roleRefusal("worker", runtime, config) !== undefined) return [];
+  const sandbox = await reading("whether the sandbox can run here", () => sandboxAtStart("worker", config.sessions.sandbox, runtime, () => deps.readiness(runtime)));
+  if ("detail" in sandbox) return [];
   if (!config.sessions.network.egressProxy) return finding(there, "sessions.network.egressProxy is off", "sessions.network.egressProxy");
   if (runtime.security.egressProxy !== true) return finding(there, `${runtime.displayName} cannot use Klyro's egress proxy`);
-  if (sandbox === "off") return finding(there, "sessions.sandbox.enabled is off", "sessions.sandbox.enabled");
-  if (sandbox === "cannot run") return finding(there, "the sandbox cannot run here, and sessions.sandbox.whenUnavailable is guard-only; the sandbox check says why");
+  if (sandbox.kind === "off") return finding(there, "sessions.sandbox.enabled is off", "sessions.sandbox.enabled");
+  if (sandbox.kind === "without") return finding(there, "the sandbox cannot run here, and sessions.sandbox.whenUnavailable is guard-only; the sandbox check says why");
 
   // The other causes stop entries alone.
   const withEntry = there.filter(({ environment }) => environment.entries.some(counts));
@@ -140,28 +143,17 @@ async function withoutSecrets(deps: SecretsCheckDeps, config: KlyroConfig, there
   const folder = namedFolderProblem(CLAUDE_CODE_CONFIG_VARIABLE, deps.env[CLAUDE_CODE_CONFIG_VARIABLE]);
   if (folder !== undefined) return finding(withEntry, folder);
   try {
-    const outside = await workerOutside(deps.sessions, "", (id) => deps.runtimeOf(config, id));
+    const outside = await workerOutside(deps.sessions, "", deps.runtimeOf);
     return outside === undefined ? [] : finding(withEntry, `${outside.name} runs, and its network does not go through Klyro's proxy; stop it, then start the others again`);
   } catch {
     return finding(withEntry, "Klyro could not tell whether a worker outside its proxy runs");
   }
 }
 
-/** What `sessionSecurityPolicy` (src/sessions/service.ts) makes of the sandbox at a worker's start. test/doctor-secrets.test.ts holds the two together. */
-async function sandboxAtStart(deps: SecretsCheckDeps, config: KlyroConfig, runtime: KnownRuntime): Promise<"on" | "off" | "cannot run" | "no start"> {
-  if (roleRefusal("worker", runtime, config) !== undefined) return "no start";
-  const { enabled, whenUnavailable } = config.sessions.sandbox;
-  if (!enabled) return "off";
-  if (!runtime.capabilities.has("os-sandbox")) return "cannot run";
-  const support = await reading("whether the sandbox can run here", () => deps.readiness(config, runtime));
-  if (support.ok) return "on";
-  return support.cause === "model-server" || runtime.security.sandboxRequired === true || whenUnavailable === "refuse" ? "no start" : "cannot run";
-}
-
-async function environmentFindings(deps: SecretsCheckDeps, config: KlyroConfig, bound: readonly Environment[]): Promise<Finding[]> {
+async function environmentFindings(deps: SecretsCheckDeps, bound: readonly Environment[]): Promise<Finding[]> {
   if (bound.length === 0) return [];
   const stored = new Set(await reading("the names in the secret store", () => deps.store.list()));
-  const allowed = await reading("sessions.network.allow", () => parseAllowlist([...DEFAULT_ALLOWED_DOMAINS, ...config.sessions.network.allow]));
+  const allowed = await reading("sessions.network.allow", () => parseAllowlist([...DEFAULT_ALLOWED_DOMAINS, ...deps.config.sessions.network.allow]));
 
   return bound.flatMap(({ name, entries, commands }) => {
     const refused = (what: string, why: string | undefined): Finding[] => (why === undefined ? [] : [{ text: `${what} of ${name} does not count: ${why}; ${SIGN_AGAIN}` }]);

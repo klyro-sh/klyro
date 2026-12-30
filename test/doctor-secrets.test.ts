@@ -116,23 +116,20 @@ async function world() {
     change(json);
     await writeFile(environments.file, JSON.stringify(json));
   };
-  const run = (settings: Settings = {}, own: Partial<SecretsCheckDeps> = {}) => {
-    const config = configOf(settings);
-    return checkSecrets({
-      env: {},
-      config,
+  const run = (settings: Settings = {}, { env = {}, ...own }: Partial<SecretsCheckDeps> = {}) =>
+    checkSecrets(env, configOf(settings), (config) => ({
       environments,
       store,
       tracks,
       sessions: { stateDir: paths.stateDir, tmux: { list: async () => live }, registry: new SessionRegistry(join(paths.stateDir, "sessions.json")) },
-      runtimeOf: runtimeIn,
+      runtimeOf: (id) => runtimeIn(config, id),
       readiness: async () => support(true),
       settingLink: link,
       ...own,
-    });
-  };
+    }));
   return { paths, environments, store, live, tracks, secret, broker, bind, edit, run };
 }
+const nothingBuilt = () => expect.fail("something was built for a check that reads nothing");
 type World = Awaited<ReturnType<typeof world>>;
 
 /** `prod` with one secret, bound to the track and to a repo. */
@@ -445,8 +442,7 @@ describe("what cannot be read", () => {
   });
 
   it("warns for the config", async () => {
-    const w = await bound();
-    expect(await w.run({}, { config: undefined })).toEqual({ status: "warn", detail: "not checked: the config cannot be read" });
+    expect(await checkSecrets({}, undefined, nothingBuilt)).toEqual({ status: "warn", detail: "not checked: the config cannot be read" });
   });
 });
 
@@ -476,7 +472,7 @@ it.each(["KLYRO_ROLE", "KLYRO_SESSION"])("checks and reads nothing with %s set",
     sessions: { stateDir: w.paths.stateDir, tmux: { list: asked }, registry: { list: asked, get: asked } },
   };
   expect(await w.run({}, own)).toEqual({ status: "ok", detail: "not checked in a Klyro session" });
-  expect(await w.run({}, { ...own, config: undefined })).toEqual({ status: "ok", detail: "not checked in a Klyro session" });
+  for (const config of [configOf(), undefined]) expect(await checkSecrets({ [variable]: "worker" }, config, nothingBuilt)).toEqual({ status: "ok", detail: "not checked in a Klyro session" });
   expect(asked).not.toHaveBeenCalled();
 });
 

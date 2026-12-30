@@ -1,11 +1,13 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
+import type { KlyroConfig } from "../config.js";
 import { codexHomeDir } from "../paths.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { CLAUDE_CODE_SESSION_ENV } from "../runtimes/credentials.js";
-import type { DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
+import type { AgentRuntime, DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { AUTHOR_REFUSED } from "./author-commands.js";
+import { type SandboxSupport, sandboxSupport } from "./os-sandbox.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 
 /**
@@ -331,6 +333,35 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly sessionEnvFolders?: readonly string[];
 }
 
+/**
+ * What a worker or a track author's start gets of the OS sandbox: `on`; `off`,
+ * by the setting; `without` it, under "guard-only"; or, where no worker starts,
+ * why: the model server on this machine failed, the role or the runtime needs
+ * the sandbox, or `sessions.sandbox.whenUnavailable` is "refuse". The one place
+ * that decides it, for the start (`sessionSecurityPolicy`) and for doctor.
+ */
+export type SandboxAtStart = { readonly kind: "on" | "off" | "without" } | { readonly kind: "model-server" | "required" | "refused"; readonly detail: string };
+
+/**
+ * `support` is asked only when the answer rests on it. A runtime without
+ * `os-sandbox` has no sandbox, whatever the machine can do. A track author never
+ * starts without one on a machine that cannot run it, whatever the settings say.
+ */
+export async function sandboxAtStart(
+  role: "worker" | "track-author",
+  { enabled, whenUnavailable }: Pick<KlyroConfig["sessions"]["sandbox"], "enabled" | "whenUnavailable">,
+  runtime: Pick<AgentRuntime, "capabilities"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> },
+  support: () => Promise<SandboxSupport>,
+): Promise<SandboxAtStart> {
+  if (!enabled) return { kind: "off" };
+  if (!runtime.capabilities.has("os-sandbox")) return { kind: "without" };
+  const { ok, cause, detail } = await support();
+  if (ok) return { kind: "on" };
+  if (cause === "model-server") return { kind: "model-server", detail };
+  if (role === "track-author" || runtime.security.sandboxRequired === true) return { kind: "required", detail };
+  return whenUnavailable === "refuse" ? { kind: "refused", detail } : { kind: "without" };
+}
+
 /** What a role's sandbox opens. An author builds nothing and Klyro makes its checkouts, so it gets no folder, no host and no command outside, whatever the owner's settings add. */
 function sandboxOpens({ role, writable, allowDomains }: SessionSettingsInput): Pick<SandboxPolicy, "writable" | "allowedHosts" | "outsideCommands"> {
   if (role === "track-author") return { writable: [], allowedHosts: [], outsideCommands: [] };
@@ -408,7 +439,7 @@ export function settingsFile(stateDir: string, session: string): string {
 }
 
 // The OS probe lives in a leaf module, so the runtime's readiness check imports it without a cycle back to here.
-export { type SandboxSupport, sandboxSupport } from "./os-sandbox.js";
+export { type SandboxSupport, sandboxSupport };
 
 function trimSlash(path: string): string {
   return path.replace(/^\/+/, "").replace(/\/+$/, "");

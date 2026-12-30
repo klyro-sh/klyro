@@ -933,17 +933,15 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
 
 /** Which workers get no secrets, and what is wrong with a bound environment: src/doctor-secrets.ts with what is on this machine. */
 function checkEnvironments(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
-  return checkSecrets({
-    env: deps.env,
-    config,
+  return checkSecrets(deps.env, config, (loaded) => ({
     environments: environmentStore(deps),
     store: secretStore(deps),
     tracks: trackRegistry(deps.paths),
     sessions: { stateDir: deps.paths.stateDir, tmux: new Tmux(deps.run, deps.clock ?? systemClock, deps.env), registry: sessionRegistry(deps.paths) },
-    runtimeOf: (loaded, id) => resolveRuntime(loaded, id, probedRuntimeDeps(probeDeps(deps))),
-    readiness: (loaded, runtime) => cachedReadiness(deps, runtime, localModelOf(loaded, runtime.id)),
+    runtimeOf: (id) => resolveRuntime(loaded, id, probedRuntimeDeps(probeDeps(deps))),
+    readiness: (runtime) => cachedReadiness(deps, runtime, localModelOf(loaded, runtime.id)),
     settingLink,
-  });
+  }));
 }
 
 /**
