@@ -2,7 +2,7 @@ import { Refusal } from "../refusal.js";
 import { StoredValues } from "../secret-store/forms.js";
 import type { SecretStore } from "../secret-store/store.js";
 import type { WorktreeGit } from "../sessions/safe-git.js";
-import { EMPTY_TREE } from "./checked.js";
+import { EMPTY_TREE, HISTORY_REFS, TAG_REFS } from "./checked.js";
 import { DIFF_MAX_BYTES, DIFF_MAX_MB, diffPath, firstLine, overDiffLimit, PLAIN_DIFF, ScanError } from "./diff.js";
 import type { ScanFinding, ToolRun } from "./scan.js";
 
@@ -14,9 +14,11 @@ import type { ScanFinding, ToolRun } from "./scan.js";
  */
 
 const TOOL = "secret-store";
+const RULE = "stored-value:";
 /** In the place of a path that holds a value. No findings file may name it. */
 export const FILE_NAME = "(file name)";
 const COMMIT_MESSAGE = "(commit message)";
+const TAG_MESSAGE = "(tag message)";
 
 type Cause = NonNullable<ToolRun["cause"]>;
 
@@ -46,10 +48,15 @@ class CommitError extends ScanError {
   constructor(
     readonly why: Exclude<Cause, "store">,
     message: string,
+    /** What git said, without what was read. */
+    readonly said = "git could not be run",
   ) {
     super(message);
   }
 }
+
+/** The error as one of a commit. Any other error is not the store's either: that was read before. Its own text could hold anything. */
+const asCommitError = (error: unknown, unread = "a commit could not be read") => (error instanceof CommitError ? error : new CommitError("commit", unread));
 
 /** The run with no stored value in any text. */
 export function cleanRun(run: ToolRun, values: StoredValues | undefined): ToolRun {
@@ -58,66 +65,170 @@ export function cleanRun(run: ToolRun, values: StoredValues | undefined): ToolRu
   return { ...run, detail: values.clean(run.detail), findings };
 }
 
+/** What a caller of `scanForStoredSecrets` may set for its list of commits. */
+export interface CommitListing {
+  /** The commit an error of the list names. */
+  readonly head?: string;
+  /** How long the list may take; a minute when absent. */
+  readonly timeoutMs?: number;
+  /** Told after each commit how many of how many are done. */
+  readonly progress?: (done: number, all: number) => void;
+}
+
+export interface CommitScan {
+  /** The result as the scan records it, with only the first reason. */
+  readonly run: ToolRun;
+  /** How many commits were listed. */
+  readonly commits: number;
+  /** For each commit that could not be read in full, its first reason. */
+  readonly unread: readonly string[];
+  /** Why there is no list of the commits, when there is none. */
+  readonly unlisted?: string;
+}
+
 /**
- * Looks for the values in every commit from the merge-base to the head, the
+ * Looks for the values in every commit that `git rev-list` lists for
+ * `revisions`, such as `<merge-base>..<head>`, the
  * oldest first, so one that a later commit took out is found too. There is one
  * finding per secret and file, for its first place. A commit that cannot be
  * read makes the run an error, and the others are still read: what they hold
  * decides whether the branch may be rewritten.
  */
-export async function scanForStoredSecrets(git: WorktreeGit, stored: StoredSecrets, mergeBase: string, head: string): Promise<ToolRun> {
-  if (stored.values === undefined) return stored.run;
+export async function scanForStoredSecrets(git: WorktreeGit, stored: StoredSecrets, revisions: readonly string[], { head = "", timeoutMs, progress }: CommitListing = {}): Promise<CommitScan> {
+  if (stored.values === undefined) return { run: stored.run, commits: 0, unread: [] };
   const { values } = stored;
-  const findings = new Map<string, ScanFinding>();
-  let failure: CommitError | undefined;
-  const reads = async (work: () => Promise<void>) => {
-    try {
-      await work();
-    } catch (error) {
-      // Any other error is not the store's either: that was read before. Its own text could hold anything.
-      failure ??= error instanceof CommitError ? error : new CommitError("commit", "a commit could not be read");
-    }
-  };
-  await reads(async () => {
+  let lines: string[];
+  try {
     // Never "not on the base branch": the caller names the base, and one that holds a commit of the PR would hide it.
-    const listed = await output(git, head, values, ["rev-list", "--reverse", "--topo-order", "--parents", `${mergeBase}..${head}`]);
-    for (const line of listed.split("\n").filter((l) => l !== "")) {
-      const [commit = "", ...parents] = line.split(" ");
-      const add = (name: string, form: string, file: string, at?: number) => {
-        const key = `${name}\0${file}`;
-        if (findings.has(key)) return;
-        const message = `a stored secret, ${form}, in commit ${commit.slice(0, 12)}`;
-        findings.set(key, { tool: TOOL, rule: `stored-value:${name}`, severity: "critical", file, ...(at !== undefined ? { line: at } : {}), message });
-      };
-      const commitGit = (args: readonly string[]) => output(git, commit, values, args);
-      await reads(async () => {
-        for (const file of await addedBy(commitGit, commit, parents)) {
-          const inName = values.holds(file.path);
-          for (const [name, { form, line: at }] of placesIn(file.runs, values)) add(name, form, inName ? FILE_NAME : file.path, inName ? undefined : at);
-        }
-      });
-      await reads(async () => {
-        for (const path of await pathsOf(commitGit, commit, parents)) for (const [name, { form }] of values.find(path)) add(name, form, FILE_NAME);
-      });
-      await reads(async () => {
-        // The object itself, which holds the author and the committer too: `git log` ends a message at a NUL byte and decodes it as the commit asks.
-        for (const [name, { form }] of values.find(await commitGit(["cat-file", "commit", commit]))) add(name, form, COMMIT_MESSAGE);
-      });
-    }
-  });
+    const listed = await output(git, `commit ${head.slice(0, 12)}`, values, ["rev-list", "--reverse", "--topo-order", "--parents", ...revisions], timeoutMs);
+    lines = listed.split("\n").filter((l) => l !== "");
+  } catch (error) {
+    const failure = asCommitError(error);
+    return { run: failed(failure, []), commits: 0, unread: [], unlisted: failure.why === "commit-size" ? `the list is larger than ${DIFF_MAX_MB} MB` : failure.said };
+  }
+  const findings = new Map<string, ScanFinding>();
+  const failures: CommitError[] = [];
+  for (const [i, line] of lines.entries()) {
+    const [commit = "", ...parents] = line.split(" ");
+    const id = commit.slice(0, 12);
+    let failure: CommitError | undefined;
+    const reads = async (work: () => Promise<void>) => {
+      try {
+        await work();
+      } catch (error) {
+        failure ??= asCommitError(error);
+      }
+    };
+    const add = (name: string, form: string, file: string, at?: number) => {
+      const key = `${name}\0${file}`;
+      if (findings.has(key)) return;
+      findings.set(key, finding(name, form, `commit ${id}`, file, at));
+    };
+    const commitGit = (args: readonly string[]) => output(git, `commit ${id}`, values, args);
+    await reads(async () => {
+      for (const file of await addedBy(commitGit, commit, parents)) {
+        const inName = values.holds(file.path);
+        for (const [name, { form, line: at }] of placesIn(file.runs, values)) add(name, form, inName ? FILE_NAME : file.path, inName ? undefined : at);
+      }
+    });
+    await reads(async () => {
+      for (const path of await pathsOf(commitGit, commit, parents)) for (const [name, { form }] of values.find(path)) add(name, form, FILE_NAME);
+    });
+    await reads(async () => {
+      // The object itself, which holds the author and the committer too: `git log` ends a message at a NUL byte and decodes it as the commit asks.
+      for (const [name, { form }] of values.find(await commitGit(["cat-file", "commit", commit]))) add(name, form, COMMIT_MESSAGE);
+    });
+    if (failure !== undefined) failures.push(failure);
+    progress?.(i + 1, lines.length);
+  }
   const found = [...findings.values()];
-  if (failure !== undefined) return failed(failure, found);
-  return { tool: TOOL, status: "ran", detail: `${found.length} finding${found.length === 1 ? "" : "s"}`, findings: found };
+  const [first] = failures;
+  const run: ToolRun = first !== undefined ? failed(first, found) : { tool: TOOL, status: "ran", detail: `${found.length} finding${found.length === 1 ? "" : "s"}`, findings: found };
+  return { run, commits: lines.length, unread: failures.map((failure) => failure.message) };
+}
+
+function finding(name: string, form: string, place: string, file: string, line?: number): ScanFinding {
+  return { tool: TOOL, rule: `${RULE}${name}`, severity: "critical", file, ...(line !== undefined ? { line } : {}), message: `a stored secret, ${form}, in ${place}` };
+}
+
+/** What a search of a whole history found. */
+export interface HistorySearch {
+  readonly findings: ReadonlyArray<ScanFinding & { readonly secret: string }>;
+  readonly commits: number;
+  /** One reason for each commit and tag that could not be read. */
+  readonly unread: readonly string[];
+  /** Why there is no list of the commits; nothing was read then. */
+  readonly unlisted?: string;
+}
+
+/** Looks for the values in every commit and annotated tag that `fetchHistory` brought into Klyro's copy. No text of the answer holds one. */
+export async function searchHistory(git: WorktreeGit, values: StoredValues, progress?: CommitListing["progress"]): Promise<HistorySearch> {
+  const revisions = ["refs/remotes/origin/*", `${HISTORY_REFS}/*`].map((glob) => `--glob=${glob}`);
+  const { run, commits, unread, unlisted } = await scanForStoredSecrets(git, { values }, revisions, { timeoutMs: 10 * 60_000, ...(progress !== undefined ? { progress } : {}) });
+  if (unlisted !== undefined) return { findings: [], commits, unread: [], unlisted: values.clean(unlisted) };
+  const tags = await searchTags(git, values);
+  const findings = [...run.findings, ...tags.findings];
+  const cleaned = cleanRun({ ...run, findings }, values).findings;
+  return {
+    findings: cleaned.map((f, i) => ({ ...f, secret: findings[i]!.rule.slice(RULE.length) })),
+    commits,
+    unread: [...unread, ...tags.unread].map((reason) => values.clean(reason)),
+  };
+}
+
+/** What a tag object names. */
+const TAG_TARGET = /^object ([0-9a-f]{40})\ntype (commit|tag|tree|blob)\n/;
+
+/** The annotated tags, which `rev-list` passes over, by name. A tag can name another tag; each object is read once. */
+async function searchTags(git: WorktreeGit, values: StoredValues): Promise<{ readonly findings: ScanFinding[]; readonly unread: string[] }> {
+  const findings = new Map<string, ScanFinding>();
+  const unread: string[] = [];
+  let refs: string[];
+  try {
+    const listed = await output(git, "the list of tags", values, ["for-each-ref", "--sort=refname", "--format=%(objecttype) %(objectname) %(refname)", TAG_REFS]);
+    refs = listed.split("\n").filter((l) => l !== "");
+  } catch (error) {
+    return { findings: [], unread: [asCommitError(error, "the list of tags could not be read").message] };
+  }
+  /** What each tag object read so far names; undefined for one that could not be read. */
+  const targets = new Map<string, readonly [type: string, id: string] | undefined>();
+  const read = async (id: string) => {
+    const place = `tag ${id.slice(0, 12)}`;
+    try {
+      const text = await output(git, place, values, ["cat-file", "tag", id]);
+      for (const [name, { form }] of values.find(text)) if (!findings.has(name)) findings.set(name, finding(name, form, place, TAG_MESSAGE));
+      const [, target = "", type = ""] = TAG_TARGET.exec(text) ?? [];
+      if (type !== "") return [type, target] as const;
+      unread.push(`${place} does not say what it names`);
+    } catch (error) {
+      unread.push(asCommitError(error, `${place} could not be read`).message);
+    }
+    return undefined;
+  };
+  for (const line of refs) {
+    const [type = "", id = "", ref = ""] = line.split(" ");
+    let target: readonly [type: string, id: string] | undefined = [type, id];
+    while (target?.[0] === "tag") {
+      const tag: string = target[1];
+      if (!targets.has(tag)) targets.set(tag, await read(tag));
+      target = targets.get(tag);
+    }
+    if (target !== undefined && target[0] !== "commit") unread.push(`the tag ${ref.slice(TAG_REFS.length + 1)} names no commit, so what it names was not read`);
+  }
+  return { findings: [...findings.values()], unread };
 }
 
 type CommitGit = (args: readonly string[]) => Promise<string>;
 
-async function output(git: WorktreeGit, commit: string, values: StoredValues, args: readonly string[]): Promise<string> {
-  const result = await git(args, 60_000, DIFF_MAX_BYTES);
-  const id = commit.slice(0, 12);
-  if (overDiffLimit(result)) throw new CommitError("commit-size", `commit ${id} is larger than ${DIFF_MAX_MB} MB as text (images count about double), so it was not read in full`);
-  // The arguments can hold a path, so they are not repeated.
-  if (result.code !== 0) throw new CommitError("commit", `git could not read commit ${id}: ${firstLine(values.clean(result.stderr)) || `exit ${result.code}`}`);
+/** What git prints; `what` is what an error says could not be read. */
+async function output(git: WorktreeGit, what: string, values: StoredValues, args: readonly string[], timeoutMs = 60_000): Promise<string> {
+  const result = await git(args, timeoutMs, DIFF_MAX_BYTES);
+  if (overDiffLimit(result)) throw new CommitError("commit-size", `${what} is larger than ${DIFF_MAX_MB} MB as text (images count about double), so it was not read in full`);
+  if (result.code !== 0) {
+    // The arguments can hold a path, so they are not repeated.
+    const said = firstLine(values.clean(result.stderr)) || `exit ${result.code}`;
+    throw new CommitError("commit", `git could not read ${what}: ${said}`, said);
+  }
   return result.stdout;
 }
 

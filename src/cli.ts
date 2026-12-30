@@ -80,6 +80,8 @@ export interface ProgramDeps extends ContextDeps {
   readonly mcpStdio?: McpStdio;
   /** The terminal, platform and home folder of `klyro secret` and `klyro env`; tests pass their own. Defaults to the process's. */
   readonly secretMachine?: SecretMachine;
+  /** Whether standard error is a terminal, for the count of `klyro secret search`. Absent, it is none. */
+  readonly errIsTerminal?: () => boolean;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
   /** Whether the command runs at a terminal, so that the owner's changes leave a line in the activity log. Absent, none does. */
@@ -105,6 +107,7 @@ export function defaultDeps(): ProgramDeps {
         child.on("exit", (code) => resolve(code ?? 1));
       }),
     atTerminal: () => atTerminal(process.stdin, process.stdout),
+    errIsTerminal: () => process.stderr.isTTY === true,
   };
 }
 
@@ -389,7 +392,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
-  registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
+  registerSecretCommands(program, deps, { out: deps.out, err, fail: deps.fail, errIsTerminal: deps.errIsTerminal ?? (() => false), ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerDraftCommands(program, deps, { out: deps.out, err, fail: deps.fail, terminal: terminalInput, nothingDone: () => activity.noteNothingDone() });
   registerEnvCommands(program, deps, { out: deps.out, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });

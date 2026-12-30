@@ -1834,6 +1834,16 @@ The clerk does nothing with the two results yet.
     The owner revokes the secret where it was made, and replaces it with `klyro secret set` or removes it; the next scan of the same head then finds nothing.
     Neither a later commit nor a rewritten branch takes the value back.
     Klyro cannot tell whether the old value was revoked.
+  - **A whole history.**
+    `klyro secret search <owner/repo>` looks for the values with the same code in every commit that a branch, a tag or a pull request's head on GitHub reaches, and in the message of each annotated tag.
+    So it finds a key that was committed before it was stored, or before there was a scan.
+    Only the owner starts it, and it changes and records nothing.
+    It names the secret, the file, the form and the commit or tag, one line per secret and file, and says to replace the key at its provider first.
+    A commit or tag that cannot be read is named, ten at most and then their number, and so is a tag that names a tree or a file, which is not read; the search then says that it is not complete.
+    It exits 0 only when everything was read and nothing was found.
+    It does not look at issues, comments, releases, the wiki, logs of Actions, names of branches and tags, submodules or files in Git LFS, and its last line says so.
+    A commit that no ref of GitHub reaches any more is not found either.
+    A long history takes long, about a minute for some thousand commits, since each needs a few calls of git one after another; there is no limit on the whole, a terminal shows the count, and Ctrl-C ends it with nothing to clean up.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
@@ -1845,6 +1855,8 @@ The clerk does nothing with the two results yet.
   With them it can make git show other content, or leave commits out, under the same sha, hide an edited file from `git status` (skip-worktree, assume-unchanged), or add a scanner config or ignore file the scan's diff never shows.
   So `klyro check scan` and `klyro check report` read commits only from Klyro's own copy of the repo: a bare repo in `<state>/checked/<owner>/<repo>.git`, which no worker's sandbox can write, filled only by fetching from the repo's GitHub URL (every branch into `origin/*`, plus the commits named).
   git computes the id of every object it fetches, so the copy holds each commit as GitHub has it.
+  `klyro secret search` uses the same copy, and fetches the tags into `refs/klyro-history/tags/*` and the head of every pull request into `refs/klyro-history/pull/*` too, in one fetch of at most 30 minutes; they stay there.
+  So the base of a scan is looked up only as `refs/remotes/origin/<branch>`: no such ref, and no commit id, can be named with `--base`.
   The scan takes the diff and gitleaks' history from the copy, and runs semgrep and osv-scanner in a new owner-only folder holding the commit's files, written by `git checkout-index` from a private index with no attributes applied (the commit's `.gitattributes` files are left out of that index, so on any git version they neither drop a file nor change one), removed after the scan.
   The report reads its history from the copy too; a reviewed head that a rebase left behind and GitHub no longer has makes it ask for that review again.
   The copy's first fetch costs one clone; later ones fetch what is new.
@@ -2837,6 +2849,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#973 | [Redaction and leak detection](#redaction-and-leak-detection), built: the scan of a pull request |
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
 | klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection), built: the texts sessions hand to Klyro's commands, and a session's screen in `klyro session peek` and the web app's peek |
+| klyro-sh/klyro#1198 | [The secret store](#the-secret-store), built: `klyro secret search`, which looks for the stored values in a repository's whole history ("[Quality gate](#quality-gate)", **Stored secrets**) |
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
@@ -2850,7 +2863,7 @@ A secret store keeps the values, each under a name.
 It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
 
 It is built (`src/secret-store/`).
-The quality gate's scan, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
+The quality gate's scan, `klyro secret search`, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
 `klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment; the broker will read them too.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
 A blind pick on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
@@ -2858,6 +2871,8 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
 
 - **The commands.**
   `klyro secret set <name>` stores a value or replaces one, `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them.
+  `klyro secret search <owner/repo>` looks for every stored value in the whole history of a GitHub repository (**Stored secrets** in "[Quality gate](#quality-gate)").
+  A key can look like `owner/repo`, so what is typed there is compared with the stored values before it goes to GitHub or names a folder, and a refusal does not repeat it.
   `klyro secret misuse` lists the recorded misuses of placeholders, and `klyro secret misuse settle <session>` removes a session's ("Misuse" in [Injection](#injection)); neither reads the store.
   What is typed after `klyro secret misuse` may be a value by mistake, so only the name of a worker's session is taken, and nothing else is repeated or logged.
   `set` asks at a prompt that shows nothing, or reads standard input when it is not a terminal.
