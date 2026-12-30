@@ -739,7 +739,7 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.fixes", "track.qualityGate"],
   },
 
-  // ---- Memory digest ----
+  // ---- Push notifications ----
   "push.decisions": {
     title: "Push for decisions",
     what: "Sends a push notification to your phones for each new decision in the Inbox, other than a merge. Its title is the question, which Apple or Google can read.",
@@ -795,6 +795,7 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/push/notify.ts",
     related: ["awayHours", "timeZone"],
   },
+  // ---- Memory digest ----
   "memoryDigest.enabled": {
     title: "Memory digest",
     what: "Writes a daily digest of what sessions saved to and retired from repo memory, to reports/memory-<date>.md. Code only, no model.",
