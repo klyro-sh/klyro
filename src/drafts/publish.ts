@@ -208,7 +208,8 @@ export async function publishAudience(id: string, options: Pick<PublishOptions, 
     if (providers.linear === null) throw new DraftError("the tracker has no team in the settings; connect one first");
     return { hash, to: "team", prefix: providers.linear.prefix };
   }
-  const names = [...new Map([...open].reverse().map(({ repository }) => [repository.toLowerCase(), repository])).values()].reverse();
+  const names: string[] = [];
+  for (const { repository } of open) if (!names.some((name) => sameName(name, repository))) names.push(repository);
   // The checks before a review looked for secrets; before them a name can be a pasted token.
   const checked = state === "in-review" || state === "approved";
   const repositories = await Promise.all(

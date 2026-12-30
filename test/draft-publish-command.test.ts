@@ -306,6 +306,13 @@ describe("a run", () => {
     }
   });
 
+  it("names each repository once, in the order of its first issue", async () => {
+    const w = await world();
+    const id = await w.approved(content({ tickets: [ticket("first", "o/lib"), ticket("second", "O/App", ["first"])] }));
+    const { lines } = await w.publish(id);
+    expect(lines.slice(0, 5)).toEqual(["The issues go to:", "| o/app", "private", "| o/lib", "private"]);
+  });
+
   it("names the team on Linear, asks nothing, and asks the code host nothing", async () => {
     const w = await world();
     const linear = await linearWorld();
