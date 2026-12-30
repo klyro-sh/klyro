@@ -162,11 +162,15 @@ export async function changedLockfiles(git: WorktreeGit, from: string, to: strin
   return (await changedFiles(git, from, to)).filter((file) => isRead(file) || isLeftOut(file));
 }
 
-/** A renamed file under both its names. */
-const changedFiles = (git: WorktreeGit, from: string, to: string) => filesOf(git, ["diff", "--name-only", "--no-renames", "-z", from, to]);
+/** The files that differ between two commits, without those below a `node_modules` folder; a renamed one under both its names. */
+export const changedFiles = (git: WorktreeGit, from: string, to: string) => filesOf(git, ["diff", "--name-only", "--no-renames", "-z", from, to]);
 
-const isRead = (file: string) => JAVASCRIPT.has(basename(file)) || PYTHON.has(basename(file));
+/** Whether the tool reads a file, by its name. */
+export const isRead = (file: string) => JAVASCRIPT.has(basename(file)) || PYTHON.has(basename(file));
 const isLeftOut = (file: string) => !isRead(file) && (LOCKFILES.has(basename(file)) || basename(file) === "bun.lockb");
+
+/** Whether these files hold a lockfile that the tool reads: without one a scan makes no SBOM. */
+export const holdLockfile = (files: readonly string[]) => files.some(isRead);
 
 /** Asks the tool for its version and reads the stored secrets, or says why no SBOM can be made, safe for a terminal. */
 export async function prepareSbomTool(options: SbomToolOptions): Promise<SbomTool | { readonly problem: string }> {
@@ -180,8 +184,9 @@ export async function prepareSbomTool(options: SbomToolOptions): Promise<SbomToo
 }
 
 async function makeBoth(options: SbomOptions): Promise<string[]> {
-  const changed = new Set(await changedFiles(options.checked.git, options.mergeBase, options.head));
-  if (![...changed].some(isRead)) return [];
+  const files = await changedFiles(options.checked.git, options.mergeBase, options.head);
+  if (!holdLockfile(files)) return [];
+  const changed = new Set(files);
   const tool = await prepareSbomTool(options);
   if ("problem" in tool) return [`No SBOM: ${tool.problem}`];
 

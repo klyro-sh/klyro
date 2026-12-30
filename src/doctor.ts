@@ -52,6 +52,7 @@ import { readRestoreFile } from "./sessions/restore.js";
 import { redactUrl, safeText } from "./text.js";
 import { countingPhones, environmentStore, eventBus, secretStore, sessionRegistry } from "./context.js";
 import { checkSecrets } from "./doctor-secrets.js";
+import { checkEgressProxy, checkSecretStore } from "./doctor-store.js";
 import { inSession } from "./owner-only.js";
 import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
 import type { PushPhone } from "./push/phones.js";
@@ -109,7 +110,7 @@ export interface DoctorDeps {
   readonly localFetch?: typeof fetch;
   /** What a test replaces of the `opencode` runtime. */
   readonly openCode?: NonNullable<ProbeDeps["openCode"]>;
-  /** The store whose names the push check and an `opencode` runtime's probe read; tests pass a fake one. Defaults to the one on this machine. */
+  /** The store whose names the push check and an `opencode` runtime's probe read, and which the `secret store` check opens; tests pass a fake one. Defaults to the one on this machine. */
   readonly secretStore?: SecretStore;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
@@ -224,6 +225,10 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("job steps", () => checkJobSteps(deps, config)),
     guard("sandbox", () => checkSandbox(deps)),
     guard("environments", () => checkEnvironments(deps, config)),
+    guard("secret store", () => checkSecretStore({ env: deps.env, store: secretStore(deps), configDir: deps.paths.configDir })),
+    guard("egress proxy", () =>
+      checkEgressProxy({ env: deps.env, stateDir: deps.paths.stateDir, logsDir: deps.paths.logsDir, egressProxy: runtimeConfig.sessions.network.egressProxy, clock: deps.clock ?? systemClock }),
+    ),
     guard("disk", () => checkDisk(deps)),
     guard("sessions", () => checkRestore(deps)),
     guard("stalls", () => checkStalls(deps)),
