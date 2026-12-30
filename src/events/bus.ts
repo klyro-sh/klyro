@@ -33,6 +33,8 @@ export const EVENT_TYPES = [
   "brief-not-reviewed",
   /** The runner held a ready ticket that changes the same files as a ticket in flight; once per pair. */
   "overlap",
+  /** The approved section of a ready ticket that Klyro published changed, or its draft cannot be read: held, or the owner's own edit, which counts as approved; once per ticket and change. */
+  "section-changed",
   /** A worker asked its manager with `klyro worker ask`. */
   "worker-question",
   /** A worker waits on a permission prompt or a question in its own screen. */

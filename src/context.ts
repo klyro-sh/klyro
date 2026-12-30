@@ -15,6 +15,7 @@ import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
+import { checkSection } from "./drafts/approved-sections.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
@@ -37,6 +38,7 @@ import { putLinked } from "./github/linked-cache.js";
 import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
+import type { PublishedSections } from "./pipeline/section-gate.js";
 import { pluginDir } from "./plugin/hooks.js";
 import type { AskAgainDeps } from "./pipeline/ask-again.js";
 import { ClerkStateStore, escalationsOf, healthStalls, mergeHolds } from "./pipeline/state.js";
@@ -53,11 +55,11 @@ import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { briefSecretsCheck } from "./tickets/brief-secrets.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
-import { parseRepoText, type TicketRef } from "./refs.js";
+import { parseRepoText, parseTicketRef, type TicketRef } from "./refs.js";
 import { dueRelease, releaseNotNow, type ReminderReadDeps } from "./release-reminder.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
-import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
+import { createReadCache, createTrackers, type Trackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
@@ -812,6 +814,17 @@ export function eventBus(deps: Pick<ContextDeps, "paths" | "clock">): EventBus {
   return new EventBus({ dir: join(deps.paths.stateDir, "events"), clock: deps.clock ?? systemClock });
 }
 
+/** The approved sections of the published tickets, from the drafts' records and the trackers. */
+export function publishedSections(store: Pick<DraftStore, "publishedTickets" | "recordSection">, trackers: Trackers): PublishedSections {
+  return {
+    published: () => store.publishedTickets(),
+    check: (ticket) => checkSection(ticket, trackerFor(trackers, parseTicketRef(ticket.key))),
+    recordOwnerEdit: async ({ draft, id }, { hash, editedAt }) => {
+      await store.recordSection(draft, { ticket: id, hash, approved: { kind: "owner-edit", editedAt } });
+    },
+  };
+}
+
 /** The runner, signed in to GitHub, with sessions and events. */
 export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
   const clock = deps.clock ?? systemClock;
@@ -823,6 +836,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
     tracks,
     registry: trackRegistry(deps.paths),
     overlaps: overlapCheckerFor(deps, client, tracks, linear),
+    sections: publishedSections(new DraftStore({ stateDir: deps.paths.stateDir, clock }), createTrackers(client, linear)),
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog),

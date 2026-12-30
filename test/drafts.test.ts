@@ -400,8 +400,8 @@ describe("DraftStore", () => {
     const { drafts, problems: broken } = await w.store.list();
     expect(drafts.map((d) => d.id)).toEqual(["dr-0000000c", "dr-0000000a"]);
     expect(broken).toHaveLength(1);
-    expect(broken[0]).toContain(w.draftFile("dr-0000000b"));
-    expect(broken[0]).not.toContain("\n");
+    expect(broken[0]).toEqual({ draft: "dr-0000000b", problem: expect.stringContaining(w.draftFile("dr-0000000b")) });
+    expect(broken[0]?.problem).not.toContain("\n");
   });
 
   it("never repeats a refused value, an unknown key's name or a piece of a broken file", async () => {
@@ -437,7 +437,7 @@ describe("DraftStore", () => {
       await writeFile(w.draftFile(id), broken);
       const draft = await messageOf(w.store.get(id));
       expect(draft).toContain(w.draftFile(id));
-      for (const text of [revision, draft, ...(await w.store.list()).problems]) expect(text).not.toContain(MARKER);
+      for (const text of [revision, draft, ...(await w.store.list()).problems.map(({ problem }) => problem)]) expect(text).not.toContain(MARKER);
       await writeFile(w.draftFile(id), good);
     }
   });
