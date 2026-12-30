@@ -77,6 +77,14 @@ describe("what the list says it does not cover", () => {
     expect(text).toBe(`${NONE_FOUND}\n\nThe list may be incomplete, since cve-lite read only a part: \`package-lock.json\` (\`no manifest\`).`);
   });
 
+  it("shows no path of this machine in a problem or a reason", () => {
+    const before = record([read(LOCK, [pkg("a")], ["cannot read /Users/someone/.local/state/x"]), { file: "x/yarn.lock", problem: "no /home/someone/y" }]);
+    const text = list(before, record([read(LOCK, [pkg("a")])]), [LOCK, "x/yarn.lock"]);
+    expect(text).toContain("(`cannot read <path>`)");
+    expect(text).toContain("(`no <path>`)");
+    expect(text).not.toContain("someone");
+  });
+
   it("compares no lockfile whose path is withheld, and never names one", () => {
     const side = (name: string) => record([read("(file name)", [pkg(name)]), read("(file name)", [pkg("x")]), read(LOCK, [pkg("a")])]);
     const text = list(side("old"), side("new"), [LOCK, "secret-value/yarn.lock"]);

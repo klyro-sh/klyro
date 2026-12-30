@@ -1,4 +1,4 @@
-import { cut } from "../text.js";
+import { cut, withoutPaths } from "../text.js";
 import { inline } from "./report.js";
 import { isRead, type SbomLockfile, type SbomPackage, type SbomRecord } from "./sbom.js";
 import { FILE_NAME } from "./stored-secrets.js";
@@ -201,7 +201,8 @@ export function renderSbomChanges(changes: SbomChanges): string {
 
 /** What the list does not cover, on one line; empty when it covers everything. */
 function notesOf({ notCompared, incomplete, leftOut, leftOutMore, withheld }: SbomChanges): string {
-  const withReason = (file: string, reason: string) => `${span(clean(file, PATH_MAX))}${reason === "" ? "" : ` (${span(clean(reason, REASON_MAX))})`}`;
+  // A reason is the tool's own text, and can name a folder of this machine.
+  const withReason = (file: string, reason: string) => `${span(clean(file, PATH_MAX))}${reason === "" ? "" : ` (${span(clean(withoutPaths(reason), REASON_MAX))})`}`;
   return [
     ...(notCompared.length > 0 ? [`Not compared: ${named(notCompared.map(({ file, problem }) => withReason(file, problem)))}.`] : []),
     ...(withheld ? ["A lockfile whose path is withheld is not compared."] : []),
