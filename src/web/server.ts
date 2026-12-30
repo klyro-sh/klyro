@@ -92,6 +92,7 @@ import type {
   signedBody,
 } from "./schemas-admin.js";
 import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
+import type { SbomPages } from "./sboms-view.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
 import type { ShownPhone } from "./shared-push.js";
@@ -164,6 +165,8 @@ export interface InboxServerDeps {
   readonly mcp?: McpHttp;
   /** Who made each change on the page, one for both listeners; absent, no line is written and the Activity tab's route answers 404. */
   readonly activity?: Pick<ActivityLog, "append" | "read">;
+  /** The SBOMs of the default branches, one for both listeners; absent, their routes answer 404. */
+  readonly sboms?: Pick<SbomPages, "list" | "document">;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -918,7 +921,7 @@ function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>)
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<boolean>;
 
 /**
- * The admin routes: Health, Improve, Activity, and the config rows, the config file, Passkey
+ * The admin routes: Health, Improve, Activity, SBOMs, and the config rows, the config file, Passkey
  * and Remote access of Settings. All are local-only or local-always.
  * Each change that weakens a safety check is signed once a passkey is
  * registered: with it on the localhost page, with the device's own over Tailscale.
@@ -1138,6 +1141,14 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     getActivity: async ({ query }) => {
       if (deps.activity === undefined) throw new HttpError(404, "not found");
       return activityView({ log: deps.activity, identity: deps.identity, report: deps.log ?? toStandardError }, activityFilter(query), mode.by === "remote");
+    },
+    getSboms: async () => {
+      if (deps.sboms === undefined) throw new HttpError(404, "not found");
+      return deps.sboms.list();
+    },
+    getSbomDocument: async ({ query }) => {
+      if (deps.sboms === undefined) throw new HttpError(404, "not found");
+      return deps.sboms.document(query);
     },
     getSettingsHistory: async () => {
       try {

@@ -2023,6 +2023,8 @@ The clerk does nothing with the two results yet.
     The default branch's current record stays, and while there is none, the newest that parses.
     It removes nothing else and follows no link; a folder whose `default.json` does not parse, or whose files name another repo or none, is left alone and named.
     There is no setting: a scan makes a removed one again.
+  - *The download.*
+    System > SBOMs in the web app offers the current record of each repo's default branch, one file per lockfile and format (see "Web UI").
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
@@ -4138,8 +4140,8 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 
 React and Vite, served by the web server.
 The app lives in `web/`; `./zuke ui` builds it into `dist/ui`, and the server serves that folder.
-Its addresses are `/inbox` (the Inbox), `/board` (the Board), `/sessions`, `/shipped`, `/memory`, `/environments` (on the localhost page only), `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/system?tab=activity`, `/settings`, `/design`, `/more`, `/studio?draft=<id>&step=approve` (the approval of a draft, Studio below), `/runtime-sign-in?runtime=<id>` (the sign-in to an AI runtime, on the localhost page only, Safety below), `/code-host-sign-in` (the sign-in to GitHub, on the localhost page only, Providers below) and `/oauth/authorize` (an OAuth client's request, below).
-`/system` is one page, with the heading System above the tabs Health, Updates, Improve and Activity, each with its own address; choosing a tab adds a history entry and loads no page.
+Its addresses are `/inbox` (the Inbox), `/board` (the Board), `/sessions`, `/shipped`, `/memory`, `/environments` (on the localhost page only), `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/system?tab=activity`, `/system?tab=sboms`, `/settings`, `/design`, `/more`, `/studio?draft=<id>&step=approve` (the approval of a draft, Studio below), `/runtime-sign-in?runtime=<id>` (the sign-in to an AI runtime, on the localhost page only, Safety below), `/code-host-sign-in` (the sign-in to GitHub, on the localhost page only, Providers below) and `/oauth/authorize` (an OAuth client's request, below).
+`/system` is one page, with the heading System above the tabs Health, Updates, Improve, Activity and SBOMs, each with its own address; choosing a tab adds a history entry and loads no page.
 With no `tab`, or an unknown one, it shows Health.
 A click on the link of the place that is open goes back to the link's own address when the page's address holds more, and otherwise scrolls to the top.
 Each address from before the redesign redirects (302) to its new one, from one table (`src/web/pages.ts`): `/` and `/decisions` to `/inbox`, `/now` to `/board`, and `/health`, `/updates` and `/improve` to `/system` with that `tab`.
@@ -4765,6 +4767,15 @@ Only what needs the operating system or another tool (installing a scanner, `log
   It reads again every minute while the tab is visible (no event reports a new line) and after each change of the filter; until that answer, also after a failed read, the old list stays, marked as the earlier filter's, and an older answer never replaces a newer one.
   Every text of a line is shown only as text.
   The page has one link, to Settings > History, which says what each setting was before and after a change, and changes nothing.
+- **SBOMs** (`/system?tab=sboms`, on the localhost page and over Tailscale only with `remote.full` on): the newest SBOM of each repo's default branch (see "Quality gate", **SBOM**), to download, through `GET /admin/sboms`.
+  Each repo is a section, by name, with the branch, the commit and when the SBOM was made in the browser's time zone.
+  Each lockfile has its path, its number of packages and two buttons, CycloneDX and SPDX, or the problem why it has no SBOM; one the tool could not look at in full says "May be incomplete" with up to three reasons.
+  A line names up to 10 lockfiles that are not in it, and the number of the rest.
+  A repo without an SBOM of its default branch, or with files that cannot be read, says so.
+  A button gets the document through `GET /admin/sboms/document` and saves it as `<owner>-<repo>-<7 characters of the commit>-<lockfile>.cdx.json` or `.spdx.json`, with every character but letters, digits, `.`, `_` and `-` replaced by `-`, no dot at the start and at most 120 characters before the ending.
+  The tab reads as it opens and with Reload, not on a timer, since an SBOM changes at most once an hour.
+  Paths, problems, reasons and branches are other people's text: each is shown only as text, with hidden characters as their escapes.
+  It makes no SBOM and asks GitHub nothing.
 - **Design:** every design token in `web/src/tokens.css`, by its heading group (Colour, Spacing, Type, Radius, Elevation, Layers, and Other for any outside them), each with its name, a live sample in the theme the page shows (none for a layer), and its light and dark values; the bundle carries the file's text, so the list cannot drift.
   Then every component in `web/src/components/` in each of its states, generated from `web/src/components/index.ts`, in the theme the page shows.
   It is not in the navigation, and the page itself calls no API.
@@ -5094,7 +5105,7 @@ A decision answer that needs no signature is accepted; one to a merge question n
 Withdrawing a decision is accepted while an answer to it counts without a signature, a merge question on a track without signatures included; one whose answer counts only when signed is withdrawn only on the Mac.
 An answer that needs a passkey, a settings change (switches and config keys, a session role's settings among them, and pausing or resuming a track), turning away mode on or off, setting a ticket's priority, and starting an update are accepted only with a signature from a remote passkey (see "Remote signing"); without one they stay refused.
 "Check now" for updates, the localhost passkey's registration, the web terminal's WebSocket (no WebSocket upgrade is answered here, so nobody types into a session over Tailscale), the Roles routes (a role's settings and prompt additions) and the owner's actions on tracks, sessions, tickets, findings and the jobs are not served: a prompt addition reaches every later session of its role, so it is changed only on the Mac.
-Neither are Health, Improve, Memory, Activity and the Safety, Housekeeping and Access sections of Settings, nor the runner, the providers and the part Config file in General: they run maintenance and change what guards the machine, so they stay on the Mac.
+Neither are Health, Improve, Memory, Activity, SBOMs and the Safety, Housekeeping and Access sections of Settings, nor the runner, the providers and the part Config file in General: they run maintenance and change what guards the machine, so they stay on the Mac.
 The React app shows only its Inbox, Sessions and More views and the page that approves an OAuth client there, and More without the rows to the pages that are not served.
 With `remote.full` on it shows every view but Environments and the sign-ins to an AI runtime and to GitHub, the owner's actions and the live terminal: it learns that from `full` in the remote `GET /decisions` answer, read once as the page opens, and shows no view until it answers.
 Over Tailscale the Settings page signs every settings change with a remote passkey.
@@ -5435,6 +5446,13 @@ One route table lists every route with its method, path, zod body and answer sch
   It asks GitHub for the login once, without a retry, and waits 10 seconds at most for that answer.
   Reads at once share one check, and nothing is kept after it.
   Its texts are fixed: no token, and nothing `gh` or GitHub prints but the login, is in it.
+- `GET /admin/sboms` answers `{repos}`, by name: each with `repo` and `state`, which is `made`, `none` or `unread`, and for `made` also `branch`, `commit`, `at`, `lockfiles` (`file` with `packages`, their number, and `incomplete`, or with `problem`), `leftOut` and `leftOutMore`.
+  No package and no document is in it.
+  A folder of `sboms/` whose files name another repo, or none, is left out; one whose `default.json` is damaged takes its name from the newest record that parses.
+  A record can be 64 MB, so the server keeps its summary in memory while the file has the same time and size, reads one record after the other, and lets requests that come together share one reading.
+- `GET /admin/sboms/document` answers the stored document that `repo`, `commit`, `lockfile` (its place in the list, from 0) and `format` (`cyclonedx` or `spdx`) name; all four are required.
+  A bad or missing value answers 400, before any file is looked at; a repo, lockfile or document that is not there 404, also when the files in the folder name another repo; and a `commit` that is no longer the current one 409.
+  When the files of either route cannot be read, the reason, which names a path, goes to Klyro's log only, and the document's route answers 500.
 - `GET /admin/activity` answers `{entries, more, clients, devices, devicesUnread?}` from `activity-log.jsonl`: the newest 200 lines that match, newest first, each with `at`, `client`, `device`, `signed`, `action`, `subject` and `ok` (`device` and `subject` left out when the line has none); whether an older line matches too; and, whatever the filter, the clients and the devices that any readable line has, the devices in the order of their newest lines, each with its label in the sign-in store now, or none when it is no longer there.
   A line of the mobile app has its OAuth client's id there, labelled as the owner labelled that client's signing key, with no label once the key is gone or while the keys cannot be read.
   `client` (one of `local-browser`, `remote-browser`, `mobile`, `mcp`, `cli`) and `device` (a device's id, or `none` for lines with no device) filter it, and both must match; an unknown client, or a device that is empty or longer than 100 characters, answers 400.
@@ -5517,7 +5535,7 @@ One route table lists every route with its method, path, zod body and answer sch
   | Owner actions: `POST /tracks/*`, `/sessions/start`, `stop`, `send`, `choose`, `peek`, `/tickets/*` but `/tickets/priority`, `/findings/*`, `/jobs/*` | `local-only` | session token or mobile token | `act` | none, but for `/tickets/approve-merge`: per-action signature once a passkey is registered on the Mac, with the local passkey there and the device's own over Tailscale |
   | Settling a misuse of a secret: `POST /secrets/misuse/settle` | `local-only` | session token | `act` | none |
   | Roles and prompts: `GET` and `POST /roles`, `POST /roles/prompt` | `local-only` | session token | `admin` | per-action signature on a prompt change once a passkey is registered on the Mac: the local passkey there, the device's own over Tailscale |
-  | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/admin/activity`, `/admin/settings-history`, `/admin/runtimes`, `/admin/code-host`, `/admin/config`, `/admin/remote`, `/admin/action`, `/admin/devices`, `/updates/check`, `/updates/run`, `/updates/release-not-now` | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, over Tailscale with the device's own passkey and not for what stays on the Mac ("Remote signing"), and on an update over Tailscale; step-up (planned) to enroll or rename a device, approve an OAuth client, or turn `remote.full` on |
+  | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/admin/activity`, `/admin/sboms`, `/admin/sboms/document`, `/admin/settings-history`, `/admin/runtimes`, `/admin/code-host`, `/admin/config`, `/admin/remote`, `/admin/action`, `/admin/devices`, `/updates/check`, `/updates/run`, `/updates/release-not-now` | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, over Tailscale with the device's own passkey and not for what stays on the Mac ("Remote signing"), and on an update over Tailscale; step-up (planned) to enroll or rename a device, approve an OAuth client, or turn `remote.full` on |
   | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge`, `GET` and `POST /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan`, `/admin/linear-connection`, `GET /environments`, `POST /environments/challenge`, `/environments/sign`, `/environments/change`, `POST /admin/runtime-sign-in`, `/admin/code-host-sign-in`, `GET /admin/runtime-sign-in/{run}/terminal` (WebSocket) | `local-always` | session token of the local browser; the WebSocket's in its first message | `admin` | per-action signature (they make or carry one), but for `GET /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan` and `GET /environments`, which are unsigned and change nothing, and `/environments/change`, which only takes access away or gives none; the WebSocket needs the run a signed start answered |
   | Web terminal: `GET /sessions/{name}/terminal` (WebSocket) | `local-only` | session token, in the first message | `act` | none |
   | Passkey sign-in and registration: `POST /passkey/options`, `/passkey/register`; `GET /identity`, `POST /signin/options`, `/signin`, `/signout` (which ends the token it is sent) | `allowed` | none: the passkey assertion, with a one-time enrollment code for a new passkey or for a passkey that has no active device record | none | registering a new passkey always needs a one-time enrollment code: while no local passkey exists, one from `klyro identity code`; after that, one a signed-in browser made with step-up, or `klyro remote enroll` in a terminal. A code for a passkey with no active device record only creates its record (see "Enrolling and recovery") |
@@ -6416,10 +6434,10 @@ Processes of the owner's own OS user outside Klyro sessions stay trusted, as "Th
 
 Five scopes:
 
-- `read`: the views in "API"'s Read views row and the event stream (Health, Improve, Memory, Activity, Roles and the admin views need `admin`); for an MCP client, the MCP read tools;
+- `read`: the views in "API"'s Read views row and the event stream (Health, Improve, Memory, Activity, SBOMs, Roles and the admin views need `admin`); for an MCP client, the MCP read tools;
 - `answer`: answer and withdraw decisions; of the OAuth clients only the mobile app can be granted it, with the owner's passkey;
 - `act`: the owner actions on tracks, sessions, tickets, findings and jobs, away mode, and the web terminal;
-- `admin`: settings, switches, roles, prompts, passkeys, devices, remote access, updates, Health, Improve, Memory and Activity;
+- `admin`: settings, switches, roles, prompts, passkeys, devices, remote access, updates, Health, Improve, Memory, Activity and SBOMs;
 - `records`: only `finding_add` and `friction_add`.
 
 Defaults per client:

@@ -54,7 +54,8 @@ import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionTerminals } from "../src/web/terminal.js";
-import { settingsHistorySchema } from "../src/web/schemas-admin.js";
+import { sbomsViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
+import { SbomPages } from "../src/web/sboms-view.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 /** While `full`, the write of the phones' file fails. */
@@ -273,7 +274,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     putOff.push(commit);
     return { until: "2026-12-17T12:00:00.000Z" };
   };
-  const startLocal = () => startInboxServer({ ...recording, pushes, releaseNotNow, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
+  const startLocal = () => startInboxServer({ ...recording, sboms: new SbomPages({ stateDir: dir, report: (line) => void localLog.push(line) }), pushes, releaseNotNow, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
   const pushes = new PushQueueStore(join(dir, "identity", "push-queue.json"));
   if (options.terminal === true) await pushes.write(queueText(pushQueue(clock.now())));
   const local = await startLocal();
@@ -659,11 +660,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 48 local-only routes' handlers", async () => {
+  it("hands over exactly the 50 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(48);
+    expect(Object.keys(handlers)).toHaveLength(50);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postCodeHostSignIn", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
@@ -2187,7 +2188,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postReleaseNotNow", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss", "postMisuseSettle",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSboms", "getSbomDocument", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
   "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal",
 ];
@@ -3308,6 +3309,42 @@ describe("the activity log", () => {
       expect([out.status, out.json()]).toEqual([401, SIGN_IN_FIRST]);
     }
     expect(await readFile(r.activity.file, "utf8")).toBe(before);
+  });
+
+  it("answers the SBOMs tab on both pages, to a session only, and to no phone without remote.full", async () => {
+    const r = await activityRig({ macPasskey: false });
+    const commit = "a".repeat(40);
+    const folder = join(r.dir, "sboms", "o__r");
+    const document = { bomFormat: "CycloneDX", components: [{ name: "private-thing" }] };
+    await mkdir(folder, { recursive: true });
+    const at = "2026-12-10T12:00:00.000Z";
+    await writeFile(join(folder, "default.json"), JSON.stringify({ version: 1, repo: "o/r", at, branch: "main", seen: commit, commit }));
+    const lockfiles = [{ file: "package-lock.json", packages: [{ name: "private-thing", version: "1.0.0", purl: "pkg:npm/private-thing@1.0.0" }], cyclonedx: document, spdx: {} }];
+    await writeFile(join(folder, `${commit}.json`), JSON.stringify({ version: 1, repo: "o/r", commit, at, tool: "1.51.0", lockfiles, leftOut: [] }));
+    const list = "/api/v1/admin/sboms";
+    const one = `${list}/document?repo=o%2Fr&commit=${commit}&lockfile=0&format=cyclonedx`;
+    const pages = [{ port: r.local.port, headers: r.macAuth }, { headers: r.phoneAuth }];
+    for (const init of pages) {
+      const listed = await r.call(list, init);
+      expect([listed.status, sbomsViewSchema.parse(listed.json())]).toEqual([200, { repos: [{ repo: "o/r", state: "made", branch: "main", commit, at, lockfiles: [{ file: "package-lock.json", packages: 1 }], leftOut: [] }] }]);
+      expect(listed.body).not.toContain("private-thing");
+      const given = await r.call(one, init);
+      expect([given.status, given.json()]).toEqual([200, document]);
+    }
+    const phone = await serve();
+    for (const path of [list, one]) {
+      for (const init of [{}, { port: r.local.port }]) expect((await r.call(path, init)).status, path).toBe(401);
+      const refused = await phone.call(path);
+      expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
+    }
+    for (const name of [`${commit}.json`, "default.json"]) {
+      await writeFile(join(folder, name), "{");
+      for (const init of pages) {
+        const broken = await r.call(one, init);
+        expect([broken.status, broken.json()], name).toEqual([500, { error: "The SBOM could not be read; Klyro's log has the reason" }]);
+      }
+      expect(r.localLog.filter((l) => l.includes(join(folder, name))), name).toHaveLength(2);
+    }
   });
 
   it("answers Settings > History on both pages, to a session only, and to no phone without remote.full", async () => {
