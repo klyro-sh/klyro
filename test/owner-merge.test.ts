@@ -142,6 +142,7 @@ async function world() {
       budgetGuardPercent: 20,
       dryRun: t.dry,
       tracks: {
+        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
         read: async (ref) => {
           failing(t.fail.track);
           return { fresh: t.fresh, track: { ref, title: "Track", url: "", closed: false, labelled: true, tickets: t.tickets, ticketsTruncated: false, fetchedAt: at(0) } };

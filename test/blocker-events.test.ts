@@ -79,6 +79,7 @@ async function world(tracks: Record<string, FakeTrack>) {
 
   const deps: ClerkDeps = {
     tracks: {
+      readTrustedConversation: () => Promise.reject(new Error("not in tests")),
       read: async (ref) => {
         const name = formatTicketRef(ref);
         reads.push(name);

@@ -68,6 +68,7 @@ async function world(switches: Record<string, string> = {}) {
     clock.advance(60_000);
     return new Clerk({
       tracks: {
+        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
         read: async (ref) => {
           await beforeRead.shift()?.();
           return tracks.read(ref);

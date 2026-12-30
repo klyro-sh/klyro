@@ -204,7 +204,7 @@ export interface PullHost {
 type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boolean } | { readonly unknown: string } | undefined;
 
 export interface ClerkDeps {
-  readonly tracks: Pick<TrackService, "read" | "readTicket" | "setStatus" | "readBrief" | "readResult">;
+  readonly tracks: Pick<TrackService, "read" | "readTicket" | "setStatus" | "readBrief" | "readResult" | "readTrustedConversation">;
   readonly registry: Pick<TrackRegistry, "list">;
   /** Takes a track off this machine's list. Without it or the inbox, no finished track is asked about (src/pipeline/finished-track.ts). */
   readonly removeTrack?: (ref: TicketRef) => Promise<unknown>;

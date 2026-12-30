@@ -44,6 +44,7 @@ async function world(paused = false) {
   const registered: TrackEntry = { ref: parseTicketRef(TRACK), addedAt: new Date(0).toISOString(), switches: { ...DEFAULT_SWITCHES, paused, readyFloor: 0 }, gateSources: {} as TrackEntry["gateSources"] };
   const deps: ClerkDeps = {
     tracks: {
+      readTrustedConversation: () => Promise.reject(new Error("not in tests")),
       read: async (ref) => ({ track: { ref, title: "", url: "", closed: false, labelled: true, tickets: [], ticketsTruncated: false, fetchedAt: "" }, fresh: true }),
       readTicket: never,
       setStatus: async () => {},

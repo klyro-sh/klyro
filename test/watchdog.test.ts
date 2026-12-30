@@ -260,6 +260,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
   const deps = (dryRun = false): ClerkDeps => ({
       budgetGuardPercent: 20,
       tracks: {
+        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
         read: async (ref) => {
           if (track.fail) throw new Error("GitHub is down");
           return {

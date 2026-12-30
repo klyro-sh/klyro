@@ -269,6 +269,7 @@ async function trustWorld() {
   const clerk = new Clerk({
     budgetGuardPercent: 20,
     tracks: {
+      readTrustedConversation: () => Promise.reject(new Error("not in tests")),
       read: async () => {
         throw new Error("not in tests");
       },

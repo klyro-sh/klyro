@@ -728,7 +728,7 @@ export class WebViews {
    * failing run writes them again, so their age shows a clerk that stopped.
    * A pull request of the triage that stands still (`triage-stuck`) is on no
    * track, and the clerk's text already says what to do.
-   * A failure on `main` that nobody works on (`main-failure`) links its issue.
+   * A failure on `main` that needs the owner (`main-failure`) links its issue.
    * A PR stuck in review (`review-stuck`) is its manager's to move, so it is no
    * item in any form, an older clerk's owner entry included.
    */

@@ -460,7 +460,7 @@ flowchart LR
   - `traits.ts`: where trackers differ in how Klyro works with them (`traitsFor`).
 - `src/tracks/`: The track registry (`tracks.json`) and service.
   - `claim-order.ts`: the order tickets are claimed in.
-  - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`.
+  - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`, and which test files and jobs a report names, for the clerk.
   - `manager-caller.ts`: whether a command that a session runs is a manager's, in its own folder, for `klyro ticket close` and `klyro session start worker`.
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).

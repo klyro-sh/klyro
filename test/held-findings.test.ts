@@ -747,6 +747,7 @@ async function world(upheldFindings: "fix" | "ask" = "ask") {
     new Clerk({
       budgetGuardPercent: 20,
       tracks: {
+        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
         read: async (ref) => ({
           fresh: true,
           track: { ref, title: "Track", url: "", closed: false, labelled: true, tickets: [t.ticket], ticketsTruncated: false, fetchedAt: new Date(clock.now()).toISOString() },

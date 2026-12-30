@@ -245,7 +245,7 @@ async function clerkWorld() {
   const run = (dryRun = false) =>
     new Clerk({
       budgetGuardPercent: 20,
-      tracks: { read: offline, readTicket: offline, readBrief: offline, readResult: offline, setStatus: async () => {} },
+      tracks: { readTrustedConversation: () => Promise.reject(new Error("not in tests")), read: offline, readTicket: offline, readBrief: offline, readResult: offline, setStatus: async () => {} },
       registry: tracks,
       sessions: svc,
       events: {

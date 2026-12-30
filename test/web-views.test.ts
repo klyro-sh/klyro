@@ -2344,7 +2344,7 @@ describe("the Inbox: what each item is called", () => {
     });
   });
 
-  it("shows a failure on main that nobody works on as one item with a link to the issue alone, counted once", async () => {
+  it("shows a failure on main that needs the owner as one item with a link to the issue alone, counted once", async () => {
     const w = await world();
     const count = async () => (await w.views.waiting()).waiting;
     const before = await count();
@@ -2355,11 +2355,11 @@ describe("the Inbox: what each item is called", () => {
     const item = { kind: "ticket", label: "Failure on main", text: "Klyro's own words", since: iso(60_000) };
     const shownItems = (needs: typeof now.needsYou) => needs.filter((n) => n.label === "Failure on main");
     expect(shownItems(now.needsYou)).toEqual([
-      { ...item, id: "main-failure:o/k#5", title: "Nobody fixes the failure on main of O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
+      { ...item, id: "main-failure:o/k#5", title: "A failure on main needs you in O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
     ]);
     expect(await count()).toBe(before + 1);
     w.setEscalations([failure("javascript:alert(1)")]);
-    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "Nobody fixes the failure on main", related: [] }]);
+    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "A failure on main needs you", related: [] }]);
   });
 
   it("never gives out an id twice, also when one looks like a second one", () => {

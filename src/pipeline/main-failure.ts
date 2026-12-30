@@ -1,10 +1,12 @@
 /**
  * Gives a failure of CI on `main` to a triage session (SPEC.md "A failure on
  * `main`"). CI files the issue (`reportMainFailure` in build.ts); each clerk
- * run looks for one that nobody has in hands, and tells the session that is
- * there or starts one. What was told is in `<state>/main-failures.json`, which
- * only the clerk writes and which holds refs, counts and times. Of GitHub's
- * text nothing but the ref goes any further. It calls no model itself.
+ * run looks for one that nobody has in hands, or in which a later report names
+ * something new, and tells the session that is there or starts one. What was
+ * told is in `<state>/main-failures.json`, which only the clerk writes and
+ * which holds refs, counts, times and the checked names of test files and jobs.
+ * Of GitHub's text nothing but the ref reaches a session. It calls no model
+ * itself.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +17,7 @@ import { WORKFLOW_CREATOR, WORKFLOW_LOGIN } from "../github/workflow-bot.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { waitsOnBackgroundShells } from "../sessions/activity.js";
 import { type SessionView, TRIAGE_FINISHED_MS } from "../sessions/service.js";
+import { reportedNames } from "../tracks/failure-report.js";
 import { failureStartsSince, TRIAGE_SESSION } from "../triage-cost.js";
 import { triageIsLive } from "../triage-start.js";
 import { NO_START_WORDS, type NoStart } from "../triage-trouble.js";
@@ -50,12 +53,31 @@ const entrySchema = z.looseObject({
   session: z.strictObject({ name: z.string(), startedAt: z.string() }).optional(),
   /** Since when nobody has it in hands. */
   dueSince: time.optional(),
+  /** The test files and jobs the issue named when the last notice went out. Missing in an entry of an older Klyro. */
+  named: z.array(z.string()).optional(),
   /** The last `off` or `paused` that a try to start a session answered; a notice that went out ends it. */
   noStart: z.enum(["off", "paused"]).optional(),
 });
 type Entry = z.infer<typeof entrySchema>;
 const fileSchema = z.strictObject({ version: z.literal(1), issues: z.record(z.string(), entrySchema) });
 type Entries = z.infer<typeof fileSchema>["issues"];
+
+/** An open failure and who has it: nobody (`due`), the session of its last notice or a pull request (`taken`), or an open track or decision (`held`). */
+interface OpenFailure {
+  readonly ref: TicketRef;
+  readonly standing: "due" | "taken" | "held";
+}
+
+interface ReadFailure extends OpenFailure {
+  /** What its text and CI's reports name now; undefined when that was not read. */
+  readonly names: readonly string[] | undefined;
+  /** The read of its conversation failed. */
+  readonly unread: boolean;
+}
+
+/** The owner's item for a new cause the triage is told no more of. */
+const newCauseText = (ref: TicketRef): string =>
+  `${FAILURE_TITLE} with a new cause in ${formatTicketRef(ref)}, and the triage was told ${MAX_FAILURE_NOTICES} times. Read the issue, and see whether the open fix covers it.`;
 
 export type MainFailureDeps = Pick<ClerkDeps, "pulls" | "tracks" | "registry" | "sessions" | "inbox" | "stateDir" | "clock" | "dryRun" | "triageRepo" | "triageFixes" | "pushAccess" | "startTriage" | "triageMergeRules">;
 
@@ -71,10 +93,11 @@ export interface MainFailureRun {
 }
 
 /**
- * Gives every open failure that nobody has in hands to the triage, and puts
- * the owner's items in place. Never throws: when something cannot be read,
- * nothing is given and what stood before stays. Answers whether it started a
- * triage session.
+ * Gives every open failure that nobody has in hands, or that names a new
+ * cause, to the triage, and puts the owner's items in place. Never throws:
+ * when something cannot be read, nothing is given and what stood before stays.
+ * Only a conversation that cannot be read holds back no more than its own new
+ * cause. Answers whether it started a triage session.
  */
 export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRun): Promise<boolean> {
   const { triageRepo, pushAccess } = deps;
@@ -103,31 +126,31 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
     const tracks = failures.length === 0 ? [] : await deps.registry.list();
     const decisions = failures.length === 0 ? [] : ((await deps.inbox?.store.list({ status: "open" })) ?? []);
     const asked = decisions.flatMap(({ posted }) => (posted.ticket === undefined ? [] : [parseTicketRef(posted.ticket)]));
-    const read: Array<{ readonly ref: TicketRef; readonly due: boolean }> = [];
+    const open: OpenFailure[] = [];
     for (const ref of failures) {
       // The decisions are on this machine, so GitHub is asked only when none names the issue.
-      const standing = asked.some((ticket) => sameTicket(ticket, ref)) ? "in-hands" : await standingOf(deps, tracks, run.viewer, ref);
+      const standing = asked.some((ticket) => sameTicket(ticket, ref)) ? "held" : await standingOf(deps, tracks, run.viewer, ref);
       if (standing === "closed") continue;
-      read.push({ ref, due: standing === "free" && !hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) });
+      open.push({ ref, standing: standing === "free" ? (hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) ? "taken" : "due") : standing });
     }
-    return await new MainFailures(deps, run, record, triageIsLive(views)).settle(read);
+    return await new MainFailures(deps, run, record, triageIsLive(views)).settle(open);
   } catch (error) {
     run.note(`the failures on main could not be read (${errorReason(error)}); nothing is given to the triage, tried again next run`);
     return false;
   }
 }
 
-/** Whether the issue is closed, one of these tracks or a pull request of the owner has it, or neither. Throws when one of them cannot be read. */
-async function standingOf(deps: MainFailureDeps, tracks: Awaited<ReturnType<MainFailureDeps["registry"]["list"]>>, viewer: string, ref: TicketRef): Promise<"closed" | "in-hands" | "free"> {
+/** Whether the issue is closed, one of these tracks (`held`) or a pull request of the owner (`taken`) has it, or neither. Throws when one of them cannot be read. */
+async function standingOf(deps: MainFailureDeps, tracks: Awaited<ReturnType<MainFailureDeps["registry"]["list"]>>, viewer: string, ref: TicketRef): Promise<"closed" | "held" | "taken" | "free"> {
   const { ticket, parent } = await deps.tracks.readTicket(ref);
   if (ticket.closed) return "closed";
   if (parent !== undefined) {
     const track = tracks.find((entry) => sameTicket(entry.ref, parent));
-    if (track !== undefined && !track.switches.paused && !(await deps.tracks.readTicket(parent)).ticket.closed) return "in-hands";
+    if (track !== undefined && !track.switches.paused && !(await deps.tracks.readTicket(parent)).ticket.closed) return "held";
   }
   const pulls = await deps.pulls.linked(ref);
   // A draft may be what an ended session left; anyone can open a pull request that says it closes the issue.
-  return pulls.some((pull) => pull.state === "open" && !pull.draft && pull.author.toLowerCase() === viewer.toLowerCase()) ? "in-hands" : "free";
+  return pulls.some((pull) => pull.state === "open" && !pull.draft && pull.author.toLowerCase() === viewer.toLowerCase()) ? "taken" : "free";
 }
 
 /** Whether the session that got the last notice is there and not at rest. */
@@ -153,7 +176,7 @@ class FailureRecord {
   private constructor(
     private readonly deps: Pick<ClerkDeps, "stateDir" | "dryRun">,
     public entries: Entries,
-    private readonly readable: boolean,
+    readonly readable: boolean,
     private stored: string,
   ) {
     if (!readable) this.problem = "main-failures.json in Klyro's state folder cannot be read. Remove that file, and Klyro starts it afresh";
@@ -200,50 +223,79 @@ class MainFailures {
     private live: boolean,
   ) {}
 
-  async settle(read: ReadonlyArray<{ readonly ref: TicketRef; readonly due: boolean }>): Promise<boolean> {
+  async settle(open: readonly OpenFailure[]): Promise<boolean> {
     const { record } = this;
+    const read: ReadFailure[] = [];
+    for (const issue of open) read.push({ ...issue, ...(await this.readNames(issue)) });
     const now = this.deps.clock.now();
     record.entries = Object.fromEntries(
-      read.flatMap(({ ref, due }): Array<[string, Entry]> => {
+      read.flatMap(({ ref, standing, names }): Array<[string, Entry]> => {
         const { dueSince = new Date(now).toISOString(), noStart, ...told } = record.entries[keyOf(ref)] ?? { notices: 0 };
-        if (due) return [[keyOf(ref), { ...told, dueSince, ...(noStart !== undefined ? { noStart } : {}) }]];
+        // An older Klyro did not note the names: what the issue names now counts as told.
+        if (told.notices > 0 && told.named === undefined && names !== undefined) told.named = [...names];
+        if (standing === "due") return [[keyOf(ref), { ...told, dueSince, ...(noStart !== undefined ? { noStart } : {}) }]];
         return told.notices > 0 ? [[keyOf(ref), told]] : [];
       }),
     );
     // First, so that a record that cannot be saved gives nothing.
     const usable = await record.save();
-    const due = read.filter((issue) => issue.due).map((issue) => issue.ref);
-    const open = usable && this.deps.triageFixes === "prs" ? due.filter((ref) => this.entry(ref).notices < MAX_FAILURE_NOTICES) : [];
-    const given = open.length > 0 && (await this.give(open)) ? open : [];
-    this.raise(due.filter((ref) => !given.includes(ref)));
+    const newCauses = read.filter((issue) => this.namesNewCause(issue));
+    const toGive = usable && this.deps.triageFixes === "prs" ? read.filter((issue) => (issue.standing === "due" || newCauses.includes(issue)) && this.entry(issue.ref).notices < MAX_FAILURE_NOTICES) : [];
+    const given = toGive.length > 0 && (await this.give(toGive)) ? toGive : [];
+    this.raise(read.filter((issue) => !given.includes(issue)), newCauses);
     return this.started;
+  }
+
+  /** Reads what an issue names, only where that can matter: it had a notice, or gets its first one now. */
+  private async readNames({ ref, standing }: OpenFailure): Promise<Pick<ReadFailure, "names" | "unread">> {
+    const wanted = this.deps.triageFixes === "prs" && this.record.readable && (standing === "due" || (standing === "taken" && this.entry(ref).notices > 0));
+    if (!wanted) return { names: undefined, unread: false };
+    try {
+      const { conversation } = await this.deps.tracks.readTrustedConversation(ref);
+      // The owner's comments are in there too, and one that quotes a report does not count.
+      const texts = [conversation.body, ...conversation.comments.filter((comment) => comment.bot).map((comment) => comment.body)];
+      return { names: [...new Set(texts.flatMap((text) => reportedNames(text, ref) ?? []))].sort(), unread: false };
+    } catch (error) {
+      this.run.note(`the reports in ${formatTicketRef(ref)} could not be read (${errorReason(error)}); a new cause there is told once they can be`);
+      return { names: undefined, unread: true };
+    }
+  }
+
+  /** Whether an issue that is in hands names something it did not name at its last notice. */
+  private namesNewCause({ ref, standing, names }: ReadFailure): boolean {
+    const { named } = this.entry(ref);
+    return standing === "taken" && named !== undefined && names?.some((name) => !named.includes(name)) === true;
   }
 
   private entry(ref: TicketRef): Entry {
     return this.record.entries[keyOf(ref)] ?? { notices: 0 };
   }
 
-  /** One notice for all of these. The higher counts are saved first, and put back when the notice does not go out. */
-  private async give(refs: readonly TicketRef[]): Promise<boolean> {
+  /** One notice for all of these. The higher counts and the names are saved first, and put back when the notice does not go out. */
+  private async give(issues: readonly ReadFailure[]): Promise<boolean> {
     const { record } = this;
+    const refs = issues.map((issue) => issue.ref);
     const { note } = this.run;
     const names = refs.map(formatTicketRef).join(", ");
     const before = structuredClone(record.entries);
     const toldAt = new Date(this.deps.clock.now()).toISOString();
-    for (const ref of refs) {
+    for (const { ref, names: read } of issues) {
       const { session: _last, ...entry } = this.entry(ref);
-      record.entries[keyOf(ref)] = { ...entry, notices: entry.notices + 1, toldAt };
+      // Names that could not be read count as not told: a cause is at worst told once more.
+      record.entries[keyOf(ref)] = { ...entry, notices: entry.notices + 1, toldAt, named: [...(read ?? entry.named ?? [])] };
     }
     if (!(await record.save())) {
       record.entries = before;
       note(`the triage was not told of the failure on main in ${names}: main-failures.json could not be written; tried again next run`);
       return false;
     }
-    const lines = refs.map((ref) => `${formatTicketRef(ref)}: ${FAILURE_TITLE} (notice ${this.entry(ref).notices} of ${MAX_FAILURE_NOTICES})`).join("\n");
-    const failed = await this.send(names, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), noStart: undefined }));
+    const lines = issues.map(({ ref, standing }) => `${formatTicketRef(ref)}: ${FAILURE_TITLE}${standing === "due" ? "" : ", with a cause the issue did not name before"} (notice ${this.entry(ref).notices} of ${MAX_FAILURE_NOTICES})`).join("\n");
+    const news = issues.some((issue) => issue.standing === "due") ? "CI failed on main, and nobody works on it" : "CI failed on main again, with a new cause";
+    const failed = await this.send(names, news, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), noStart: undefined }));
     if (failed !== undefined) {
       record.entries = before;
-      for (const ref of refs) {
+      for (const { ref, standing } of issues) {
+        if (standing !== "due") continue;
         const { noStart: _last, ...entry } = this.entry(ref);
         record.entries[keyOf(ref)] = { ...entry, ...(failed.noStart !== undefined ? { noStart: failed.noStart } : {}) };
       }
@@ -262,7 +314,7 @@ class MainFailures {
   }
 
   /** Tells the session that is there, or starts one while the limit allows it. Undefined when that went well; throws when a message or a start fails. */
-  private async send(names: string, lines: string, count: number): Promise<{ readonly why: string; readonly noStart?: NoStart } | undefined> {
+  private async send(names: string, news: string, lines: string, count: number): Promise<{ readonly why: string; readonly noStart?: NoStart } | undefined> {
     const { deps } = this;
     if (!this.live && (await failureStartsSince(deps.stateDir, deps.clock.now() - DAY)) >= MAX_FAILURE_STARTS) {
       this.limitReason = `${MAX_FAILURE_STARTS} triage sessions were started for failures in the last 24 hours`;
@@ -272,7 +324,7 @@ class MainFailures {
       deps,
       this.live,
       {
-        news: "CI failed on main, and nobody works on it",
+        news,
         only: "these failures on main",
         playbook: "main-failure.md",
         lines,
@@ -294,21 +346,38 @@ class MainFailures {
     return record === undefined ? undefined : { name: record.name, startedAt: record.startedAt };
   }
 
-  /** Puts the items of the issues that are still due in place of the ones that stood. */
-  private raise(due: readonly TicketRef[]): void {
+  /** Puts the items of the issues that were not given in place of the ones that stood. */
+  private raise(issues: readonly ReadFailure[], newCauses: readonly ReadFailure[]): void {
     const { state, session, act } = this.run;
     const now = this.deps.clock.now();
     const before = { ...state.escalated };
     dropItems(state);
-    for (const ref of due) {
+    for (const issue of issues) {
+      const { ref, standing } = issue;
+      if (standing === "held") continue;
       const key = mainFailureKey(ref);
-      const stood = before[key];
+      const name = formatTicketRef(ref);
+      const causeText = newCauseText(ref);
+      const last = before[key];
+      const stoodForCause = last?.text === causeText ? last : undefined;
+      if (stoodForCause !== undefined && this.deps.triageFixes === "prs" && (!this.record.readable || (standing === "taken" && issue.unread))) {
+        // Whether it still holds is not known on this run.
+        state.escalated[key] = stoodForCause;
+        continue;
+      }
+      if (standing === "taken") {
+        if (!newCauses.includes(issue) || this.entry(ref).notices < MAX_FAILURE_NOTICES) continue;
+        state.escalated[key] = stoodForCause ?? { track: "triage", ticket: name, session, state: MAIN_FAILURE, since: now, at: now, text: causeText };
+        if (stoodForCause === undefined) act(`raise in the inbox that ${name} has a new cause`);
+        continue;
+      }
+      // An item for a new cause has other times than this one.
+      const stood = stoodForCause === undefined ? last : undefined;
       const { dueSince } = this.entry(ref);
       // A record that cannot be used does not keep the time; the item does.
       const since = this.record.problem !== undefined && stood !== undefined ? stood.since : dueSince !== undefined ? Date.parse(dueSince) : now;
       const why = this.whyNobody(this.entry(ref), now - since);
       if (why === undefined) continue;
-      const name = formatTicketRef(ref);
       const text = `${FAILURE_TITLE}, and nobody works on ${name}: ${why}. Fix it, or put it on a track.`;
       state.escalated[key] = { track: "triage", ticket: name, session, state: MAIN_FAILURE, since, at: stood?.at ?? now, text };
       if (stood === undefined) act(`raise in the inbox that nobody fixes ${name}`);
