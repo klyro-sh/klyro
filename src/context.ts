@@ -139,6 +139,8 @@ export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
   paths: deps.paths,
   run: deps.run,
   now: (deps.clock ?? systemClock).now(),
+  env: deps.env,
+  secrets: secretStore(deps),
   ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
 });
 
@@ -572,6 +574,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     clock,
     home,
     env: deps.env,
+    secrets: { environments: environmentStore(deps), store: secretStore(deps) },
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },
@@ -637,7 +640,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
       const { stateDir } = deps.paths;
       const id = blindPickRuntime(config);
       const model = config.inbox.blindPickModel;
-      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir });
+      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir, secrets: secretStore(deps) });
       const at = clock.now();
       return runBlindPick(decision, {
         run: deps.run,

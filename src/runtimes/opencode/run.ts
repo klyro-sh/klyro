@@ -13,10 +13,10 @@ import { openCodeReply } from "./events.js";
 import { openCodeLaunch, type OpenCodeLaunchInput, openCodeTools } from "./launch.js";
 
 /**
- * One OpenCode run, from the prompt to the answer (SPEC.md "OpenCode
- * (planned)"): the key relay outside the sandbox, OpenCode's server and the
- * run that asks it inside. No real OpenCode has run it, and nothing in Klyro
- * starts such a run yet (klyro-sh/klyro#982).
+ * One OpenCode run, from the prompt to the answer (SPEC.md "OpenCode"): the
+ * key relay outside the sandbox, OpenCode's server and the run that asks it
+ * inside. An ask of the `opencode` runtime (./index.ts) starts it. No real
+ * OpenCode has run it.
  *
  * What differs between macOS and Linux here (the managed paths, the relay's
  * address, the ports) is about OpenCode, so it stays in this file and not in
@@ -165,7 +165,7 @@ export function openCodeManagedPaths(platform: System, userName: () => string = 
 }
 
 /** Throws when a managed configuration exists, whose rules the run would not see or would change it, or when Klyro cannot tell. It reads none. */
-async function refuseManaged(managedPaths: () => readonly string[]): Promise<void> {
+export async function refuseManaged(managedPaths: () => readonly string[]): Promise<void> {
   const unclear = (cause: unknown) => new Error("Klyro cannot tell whether a managed configuration of OpenCode exists", { cause });
   let paths: readonly string[];
   try {

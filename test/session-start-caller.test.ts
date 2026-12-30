@@ -7,7 +7,7 @@ import { EventBus } from "../src/events/bus.js";
 import { parseTicketRef } from "../src/refs.js";
 import { Refusal } from "../src/refusal.js";
 import { AUTHOR_COMMAND_REASON } from "../src/sessions/author-commands.js";
-import { SessionService, type SessionView } from "../src/sessions/service.js";
+import { SessionService, type StartedWorker } from "../src/sessions/service.js";
 import { TrackService } from "../src/tracks/service.js";
 import { portalActions } from "../src/web/actions.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -41,7 +41,7 @@ async function world() {
   const actions = portalActions(deps);
   await actions.addTrack("o/r#1");
   await actions.addTrack("o/r#8");
-  const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => ({ record: { name: `worker-${ref.key}`, cwd: "/w" } }) as SessionView);
+  const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => ({ record: { name: `worker-${ref.key}`, cwd: "/w" }, notes: ["a note on its secrets"] }) as unknown as StartedWorker);
   const bus = new EventBus({ dir: join(paths.stateDir, "events"), clock: deps.clock });
   const events = async () => (await Promise.all(["o/r#1", "o/r#8"].map((track) => bus.read(parseTicketRef(track))))).flat().map((e) => [e.type, e.ticket]);
   const klyro = async (env: Record<string, string>, cwd: string, ...argv: string[]) => {
@@ -74,6 +74,7 @@ describe("a worker started from a session", () => {
       const w = await world();
       const out = await w.klyro(MANAGER, w.inside, "o/r#2", ...track, "--prompt", "Go on.");
       expect(out).toContain("Moved o/r#2 from ready to working");
+      expect(out).toContain("\n  a note on its secrets\n");
       expect(w.started()).toEqual([["o/r#2", "o/r#1"]]);
       expect(w.gh.issue("o/r#2").labels).toEqual(["klyro:working"]);
       expect(await w.events()).toEqual([["claimed", "o/r#2"]]);

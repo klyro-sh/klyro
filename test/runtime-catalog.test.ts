@@ -4,6 +4,7 @@ import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabil
 import { SESSION_ROLES } from "../src/runtimes/choices.js";
 import { CLAUDE_CODE_CATALOG } from "../src/runtimes/claude-code/index.js";
 import { resolveRuntime, RUNTIME_CAPABILITIES, RUNTIME_KINDS, type RuntimeCapability } from "../src/runtimes/index.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 /** What a runtime without `helper-confinement` needs to run a manager's helper. */
 const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
@@ -70,10 +71,9 @@ describe("runtime catalogs", () => {
   });
 
   it("gives each kind the session roles its runtime names, and every role when it names none", () => {
-    const local = { server: "rec", model: "flint" };
-    const runtimes = config({ runtimes: { codex: { kind: "codex" }, "local-pi": { kind: "local-pi", local } } });
+    const runtimes = config({ runtimes: MINIMAL_ENTRIES });
     for (const kind of RUNTIME_KINDS) expect(RUNTIME_SESSION_ROLES[kind], kind).toEqual(resolveRuntime(runtimes, kind).sessionRoles ?? SESSION_ROLES);
-    expect(RUNTIME_SESSION_ROLES).toEqual({ "claude-code": SESSION_ROLES, codex: ["worker"], "local-pi": SESSION_ROLES });
+    expect(RUNTIME_SESSION_ROLES).toEqual({ "claude-code": SESSION_ROLES, codex: ["worker"], "local-pi": SESSION_ROLES, opencode: SESSION_ROLES });
   });
 
   it("finds no problem in the default config", () => {

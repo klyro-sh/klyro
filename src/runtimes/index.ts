@@ -8,6 +8,7 @@ import { codexTranscripts } from "./codex/transcripts.js";
 import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import { SESSION_KINDS, type SessionKind, type SessionRole, STARTED_ROLES, type StartedRole } from "./choices.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
+import { type OpenCodeDeps, type OpenCodeRuntime, openCodeRuntime } from "./opencode/index.js";
 import type { Env } from "../paths.js";
 import type { AgentRuntime, RuntimeKind, RuntimeScreen, TranscriptSource } from "./types.js";
 export { requirementText, type RuntimeVerdict, runtimeVerdict, versionText } from "./verdict.js";
@@ -42,10 +43,10 @@ export type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } fr
 export type { DenyRule, RuntimeSecurity, SandboxPolicy, SecurityPolicy } from "./types.js";
 
 /** A runtime of any kind Klyro has. Each kind's own fields stay on its type. */
-export type KnownRuntime = ClaudeCodeRuntime | CodexRuntime | LocalPiRuntime;
+export type KnownRuntime = ClaudeCodeRuntime | CodexRuntime | LocalPiRuntime | OpenCodeRuntime;
 
 /** What a caller may pass every constructor; a kind takes what it needs. */
-export type RuntimeDeps = ClaudeCodeDeps & LocalPiDeps & CodexDeps;
+export type RuntimeDeps = ClaudeCodeDeps & LocalPiDeps & CodexDeps & OpenCodeDeps;
 
 /** Each runtime kind's constructor, keyed by kind, as `CODECS` keys ref codecs by provider (src/refs.ts). */
 export const RUNTIMES: {
@@ -54,6 +55,7 @@ export const RUNTIMES: {
   "claude-code": claudeCodeRuntime,
   codex: codexRuntime,
   "local-pi": localPiRuntime,
+  opencode: openCodeRuntime,
 };
 
 /** Each runtime kind's variable-name prefixes a session must not inherit, keyed as `RUNTIMES` is. */
@@ -61,6 +63,7 @@ const INHERITED_ENV_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = 
   "claude-code": CLAUDE_CODE_INHERITED_ENV_PREFIXES,
   codex: CODEX_INHERITED_ENV_PREFIXES,
   "local-pi": [],
+  opencode: [],
 };
 
 /** The prefixes no session inherits: the union over every kind Klyro has, whatever the config names. */
@@ -82,6 +85,8 @@ export function resolveRuntime(config: KlyroConfig, id: string, deps: RuntimeDep
       return RUNTIMES[entry.kind](id, entry, deps);
     case "local-pi":
       return RUNTIMES[entry.kind](id, entry, deps);
+    case "opencode":
+      return RUNTIMES[entry.kind](id, entry, { ...deps, writable: config.sessions.sandbox.writable });
   }
 }
 

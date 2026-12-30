@@ -9953,6 +9953,10 @@
           "decision": {
             "description": "The id of the decision that asks the owner the same thing, only while it waits for them",
             "type": "string"
+          },
+          "release": {
+            "description": "On an item of kind release only: what the release would bring; absent while Klyro does not know it",
+            "$ref": "#/components/schemas/NeedRelease"
           }
         },
         "required": [
@@ -9985,6 +9989,75 @@
           "ref",
           "after",
           "reason"
+        ],
+        "additionalProperties": false
+      },
+      "NeedRelease": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The version to use, without the v"
+          },
+          "sentences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to know about that version"
+          },
+          "sinceRelease": {
+            "type": "boolean",
+            "description": "Whether there is a valid last release, which the entries came after"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "feature",
+                    "fix",
+                    "change"
+                  ]
+                },
+                "security": {
+                  "type": "boolean"
+                },
+                "by": {
+                  "type": "string",
+                  "description": "Its pull request, such as #12, or a direct push's short commit id"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "The changelog entry's text on one line, escaped and cut"
+                }
+              },
+              "required": [
+                "type",
+                "security",
+                "by",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Security fixes first, then newest first; at most 20"
+          },
+          "more": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many entries are not among them"
+          }
+        },
+        "required": [
+          "version",
+          "sentences",
+          "sinceRelease",
+          "entries",
+          "more"
         ],
         "additionalProperties": false
       },
@@ -10969,7 +11042,8 @@
             "enum": [
               "claude-code",
               "codex",
-              "local-pi"
+              "local-pi",
+              "opencode"
             ]
           },
           "displayName": {

@@ -5,7 +5,7 @@
  */
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
-export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi"] as const;
+export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi", "opencode"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** The kinds that can run a session. A session's record keeps its kind (src/sessions/registry.ts), and src/runtimes/index.ts has a screen and transcripts for each. */
