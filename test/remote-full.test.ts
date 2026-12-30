@@ -3748,9 +3748,9 @@ describe("what a push notification's id stands for", () => {
 });
 
 describe("klyro inbox serve and push notifications", () => {
-  const get = (port: number, path: string) =>
+  const get = (port: number, path: string, token: string) =>
     new Promise<number>((resolve, reject) => {
-      request({ host: "127.0.0.1", port, path, headers: { Host: `localhost:${port}`, "X-Klyro": "1" } }, (res) => {
+      request({ host: "127.0.0.1", port, path, headers: { Host: `localhost:${port}`, "X-Klyro": "1", Authorization: `Bearer ${token}` } }, (res) => {
         res.resume();
         res.on("end", () => resolve(res.statusCode ?? 0));
       })
@@ -3800,8 +3800,12 @@ describe("klyro inbox serve and push notifications", () => {
         await fire(5_000);
         await vi.waitFor(() => expect(w.services.to(APPLE_HOST)).toHaveLength(1));
         expect(JSON.parse(w.services.to(APPLE_HOST)[0]?.body ?? "")).toMatchObject({ aps: { alert: { title: "Which port?" } } });
-        expect(await get(port, "/api/v1/meta")).toBe(200);
-        expect(await get(port, "/api/v1/decisions")).toBe(200);
+        const origin = `http://localhost:${port}`;
+        const passkey = new SoftAuthenticator(origin, "localhost");
+        const browser = await w.identity.addDevice({ kind: "local-browser", label: "Test browser", credentialId: passkey.id, publicKey: passkey.publicKey });
+        const { token } = await w.identity.startSession(browser.id, origin);
+        expect(await get(port, "/api/v1/meta", token)).toBe(200);
+        expect(await get(port, "/api/v1/decisions", token)).toBe(200);
         void fire(3_000);
         ran = true;
       },
