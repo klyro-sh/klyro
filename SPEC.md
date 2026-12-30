@@ -1991,10 +1991,10 @@ The clerk does nothing with the two results yet.
   - *Old files.*
     The step then removes the records, and what a killed write left of one, that are more than 30 days old by their modification time.
     The default branch's current record stays, and while there is none, the newest that parses.
-  - *The download.*
-    System > SBOMs in the web app offers the current record of each repo's default branch, one file per lockfile and format (see "Web UI").
     It removes nothing else and follows no link; a folder whose `default.json` does not parse, or whose files name another repo or none, is left alone and named.
     There is no setting: a scan makes a removed one again.
+  - *The download.*
+    System > SBOMs in the web app offers the current record of each repo's default branch, one file per lockfile and format (see "Web UI").
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
