@@ -14,8 +14,8 @@ import type { ClerkState } from "./state.js";
 /*
  * Signals: what slows work down across all tracks (SPEC.md "Signals"), in
  * signals.json. Plain code over what a clerk run read anyway and a reading of
- * the computer: it calls no model and no GitHub, and tells nobody. Only the clerk writes the file, under
- * clerk.lock; System > Health reads it.
+ * the computer: it calls no model and no GitHub, and tells nobody. Only the
+ * clerk writes the file, under clerk.lock; System > Health reads it.
  */
 
 interface Rule {
@@ -180,12 +180,12 @@ export function isRaised(signal: Signal): signal is RaisedSignal {
   return signal.raisedAt !== undefined;
 }
 
-/** Whether the signal is about a ticket, and not about the computer. */
-export function isAboutTicket<S extends Signal>(signal: S): signal is S & { readonly ticket: string } {
+/** A signal about a ticket, and not about the computer. */
+export type TicketSignal<S extends Signal = Signal> = S & { readonly ticket: string };
+
+export function isAboutTicket<S extends Signal>(signal: S): signal is TicketSignal<S> {
   return signal.ticket !== undefined;
 }
-
-type TicketSignal = Signal & { readonly ticket: string };
 
 /** What a clerk run knows when it looks for signals. */
 export interface SignalFacts {
