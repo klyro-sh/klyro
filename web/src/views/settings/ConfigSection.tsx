@@ -10,6 +10,7 @@ import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
 import { SectionHeading } from "./SectionHeading";
+import { SettingBlock } from "./SettingBlock";
 import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
 
@@ -42,11 +43,11 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
 }
 
 /**
- * The rows of a section built on the config view, under their headings. A row
+ * The rows of a section built on the config view, a block per group. A row
  * shows only what the server answered, never a default in place of a value the
  * page could not read; the page says above its tabs why it could not. With `notices`, each group has its own notice of the
  * rows that need a passkey, for a section where only some groups are built so.
- * `inPlace` gives what a group shows under its heading in place of its rows, by title, and `before` what stands above a
+ * `inPlace` gives what a group shows under its line in place of its rows, by title, and `before` what stands above a
  * key's row, by key.
  */
 export function ConfigGroups({ groups, config, notices = false, inPlace = {}, before = {} }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean; inPlace?: Readonly<Record<string, ReactNode>>; before?: Readonly<Record<string, ReactNode>> }) {
@@ -56,8 +57,7 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {}, be
       {view === undefined && error === undefined && <LoadingState />}
       {view !== undefined &&
         groups.map((group) => (
-          <div key={group.title} className="setting-list">
-            <h3>{group.title}</h3>
+          <SettingBlock key={group.title} title={group.title} about={group.about}>
             {notices && <SignedNotice groups={[group]} config={config} />}
             {inPlace[group.title] ??
               group.keys.map((key) => {
@@ -69,7 +69,7 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {}, be
                   </Fragment>
                 );
               })}
-          </div>
+          </SettingBlock>
         ))}
     </>
   );

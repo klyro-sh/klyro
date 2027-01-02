@@ -33,6 +33,7 @@ import { endedDetail, watchCanaries } from "./canary-watch.js";
 import { MAX_PULL_FILES } from "./sensitive-paths.js";
 import { type TrackFacts, endedTurnOn, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig, TriageMergeRules } from "../config.js";
+import type { ComputerReading } from "../platform/computer.js";
 import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
@@ -252,6 +253,8 @@ export interface ClerkDeps {
   readonly startTriage?: StartTriage;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
+  /** Reads whether this computer is short of memory or disk, or overloaded, for the signals; it never throws. Without it, nothing is read and the signals about the computer stay as they are. */
+  readonly readComputer?: () => Promise<ComputerReading>;
 }
 
 export interface ClerkReport {
@@ -605,9 +608,9 @@ export class Clerk {
     // Every event of this run has its key in `sent` by now. Without GitHub the run read nothing a signal could change by.
     if (this.deps.dryRun !== true && viewer !== undefined) {
       const store = new SignalStore({ stateDir: this.deps.stateDir });
-      const { signals } = await store.read();
+      const [{ signals }, computer] = await Promise.all([store.read(), this.deps.readComputer?.()]);
       try {
-        await store.write(nextSignals(signals, { now: this.deps.clock.now(), sent: state.sent, tickets: state.tickets, registered: entries, fresh, skipped, notMerged }));
+        await store.write(nextSignals(signals, { now: this.deps.clock.now(), sent: state.sent, tickets: state.tickets, registered: entries, fresh, skipped, notMerged, computer }));
       } catch (error) {
         // The error code only: its message names a path on this machine.
         note(`signals.json could not be written (${(error as NodeJS.ErrnoException).code ?? "error"})`);

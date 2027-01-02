@@ -25,7 +25,7 @@ const ITEM_NOT_FOUND = 44;
 /** `security -i` reads a line into a buffer of 4096 bytes, its end included. */
 const MAX_SECURITY_LINE = 4095;
 /** The keychain may ask the owner to unlock it. */
-export const KEYCHAIN_TIMEOUT_MS = 2 * 60_000;
+const KEYCHAIN_TIMEOUT_MS = 2 * 60_000;
 
 export const AGE_PRIVATE_KEY = /^AGE-SECRET-KEY-1[A-Z0-9]{58}$/;
 

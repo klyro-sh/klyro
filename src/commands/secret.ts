@@ -27,6 +27,8 @@ export interface SecretMachine {
   readonly home: string;
   /** The temp folders a session can write; the system's when absent. */
   readonly tempRoots?: readonly string[];
+  /** The folders the store's programs are looked for in first; Klyro's fixed list when absent. */
+  readonly programFolders?: readonly string[];
 }
 
 export interface SecretIo {

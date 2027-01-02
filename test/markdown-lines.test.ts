@@ -186,7 +186,7 @@ describe("the check that only line breaks moved", () => {
   });
 });
 
-describe.each(["SPEC.md", "AGENTS.md", "docs/security/crypto-policy.md"])("%s", (file) => {
+describe.each(["SPEC.md", "AGENTS.md", "README.md", "docs/security/crypto-policy.md"])("%s", (file) => {
   const text = read(file);
 
   it("keeps its text and its blocks", () => {
@@ -205,7 +205,7 @@ const escapedBackticks = (file: string, text: string): string[] =>
   text.split("\n").flatMap((line, i) => (line.includes("\\`") ? [`${file}:${i + 1} holds a backslash and a backtick; put the code between double backticks`] : []));
 
 describe("a backslash and a backtick", () => {
-  it.each(["SPEC.md", "AGENTS.md"])("stand nowhere in %s", (file) => {
+  it.each(["SPEC.md", "AGENTS.md", "README.md"])("stand nowhere in %s", (file) => {
     expect(escapedBackticks(file, read(file))).toEqual([]);
   });
 
@@ -223,6 +223,7 @@ const notReflowed = (files: readonly string[], textOf: (file: string) => string)
 describe("the documents of SENTENCE_PER_LINE", () => {
   it("hold one sentence per line", () => {
     expect(SENTENCE_PER_LINE).toContain("AGENTS.md");
+    expect(SENTENCE_PER_LINE).toContain("README.md");
     expect(SENTENCE_PER_LINE).toContain("SPEC.md");
     expect(notReflowed(SENTENCE_PER_LINE, read)).toEqual([]);
   });

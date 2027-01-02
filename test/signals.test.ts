@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { FreshTrack } from "../src/pipeline/blocker-events.js";
 import { nextSignals, type NotMergedCode, type Signal, type SignalFacts, SignalStore, signalsFile, signalText } from "../src/pipeline/signals.js";
+import type { ComputerReading } from "../src/platform/computer.js";
 import { parseTicketRef } from "../src/refs.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
@@ -268,6 +269,119 @@ describe("holds-up-many", () => {
     expect(nextSignals([blocker], run({ registered }, 9))).toEqual([blocker]);
     expect(nextSignals([blocker], run({ registered }, 0))).toEqual([blocker]);
     expect(nextSignals([], run({ registered }, 9))).toEqual([]);
+  });
+});
+
+describe("the kinds about the computer", () => {
+  const MINUTE = 60_000;
+  /** What a run reads for each kind when its cause stands, and when it is gone. */
+  const KINDS = [
+    ["low-memory", 1, 3, { memoryShort: true, memoryProcess: "node" }, { memoryShort: false }, "node"],
+    ["low-disk", 1, 6, { diskShort: true }, { diskShort: false }, undefined],
+    ["overloaded", 3, 6, { overloaded: true, cpuProcess: "node" }, { overloaded: false }, "node"],
+  ] as const;
+  const run = (computer: ComputerReading | undefined, now = NOW, over: Partial<SignalFacts> = {}) => facts({ now, computer, ...over });
+  const record = (kind: Signal["kind"], process: string | undefined, over: Partial<Signal> = {}): Signal => ({ kind, ...(process !== undefined ? { process } : {}), count: 0, since: NOW, ...over });
+  const readBack = async (signals: readonly unknown[]) => {
+    const stateDir = await tempDir();
+    await writeFile(signalsFile(stateDir), JSON.stringify({ version: 1, signals }));
+    return new SignalStore({ stateDir }).read();
+  };
+
+  it.each(KINDS)("has %s on record at 0 from the first run, raised at %i hours, worse %i further, and gone with its cause", async (kind, after, step, stands, gone, process) => {
+    const first = nextSignals([], run(stands));
+    expect(first).toEqual([record(kind, process)]);
+    expect(await readBack(first)).toEqual({ signals: first, unread: false });
+
+    const raisedAt = NOW + after * HOUR;
+    const almost = nextSignals(first, run(stands, raisedAt - MINUTE));
+    expect(almost).toEqual([record(kind, process, { count: after - 1 })]);
+    const raised = nextSignals(almost, run(stands, raisedAt));
+    expect(raised).toEqual([record(kind, process, { count: after, level: after, raisedAt })]);
+    expect(await readBack(raised)).toEqual({ signals: raised, unread: false });
+
+    const worseAt = raisedAt + step * HOUR;
+    const later = nextSignals(raised, run(stands, worseAt - MINUTE));
+    expect(later).toEqual([record(kind, process, { count: after + step - 1, level: after, raisedAt })]);
+    const worse = nextSignals(later, run(stands, worseAt));
+    expect(worse).toEqual([record(kind, process, { count: after + step, level: after + step, raisedAt, worseAt })]);
+
+    for (const before of [first, raised, worse]) expect(nextSignals(before, run(gone, worseAt))).toEqual([]);
+    // A cause that comes back starts over.
+    expect(nextSignals([], run(stands, worseAt))).toEqual([record(kind, process, { since: worseAt })]);
+  });
+
+  it.each(KINDS)("never counts %s below 0, nor below its level once raised, when the clock went back", (kind, after, _step, stands, _gone, process) => {
+    const early = NOW - 5 * HOUR;
+    expect(nextSignals([record(kind, process)], run(stands, early))).toEqual([record(kind, process)]);
+    const raised = record(kind, process, { count: after + 1, level: after, raisedAt: NOW });
+    expect(nextSignals([raised], run(stands, early))).toEqual([{ ...raised, count: after }]);
+  });
+
+  it("leaves a record whose cause was not read as it is, while another kind changes in the same pass", () => {
+    const all = nextSignals([], run({ memoryShort: true, memoryProcess: "node", diskShort: true, overloaded: true }));
+    const [memory, disk, load] = all;
+    const later = NOW + 9 * HOUR;
+    expect(nextSignals(all, run({ memoryShort: undefined, diskShort: false, overloaded: undefined }, later))).toEqual([memory, load]);
+    expect(nextSignals(all, run({ memoryShort: false, diskShort: undefined, overloaded: true }, later))).toEqual([disk, { ...load, count: 9, level: 9, raisedAt: later }]);
+    expect(nextSignals(all, run(undefined, later))).toEqual(all);
+    expect(nextSignals([], run({}, later))).toEqual([]);
+  });
+
+  it("takes this run's process, which changes nothing else, and drops it when there is none", () => {
+    for (const over of [{}, { count: 4, level: 4, raisedAt: NOW + HOUR, worseAt: NOW + 4 * HOUR }]) {
+      const before = record("low-memory", "node", over);
+      const now = NOW + before.count * HOUR;
+      expect(nextSignals([before], run({ memoryShort: true, memoryProcess: "Xcode" }, now))).toEqual([{ ...before, process: "Xcode" }]);
+      const { process: _process, ...unnamed } = before;
+      const [without] = nextSignals([before], run({ memoryShort: true }, now));
+      expect(without).toEqual(unnamed);
+      expect(without).not.toHaveProperty("process");
+    }
+  });
+
+  it("stays whatever the tracks are: all paused, none registered, or one not read", () => {
+    const before = [record("low-memory", "node"), record("low-disk", undefined), record("overloaded", "node")];
+    const tracks: Array<[string, Partial<SignalFacts>]> = [
+      ["paused", { fresh: [track(TRACK, [ticket("o/r#2")], { paused: true })] }],
+      ["none registered", { fresh: [], registered: [] }],
+      ["not read", { fresh: [], registered: [track(TRACK, []).entry] }],
+    ];
+    for (const [why, over] of tracks) {
+      expect(nextSignals(before, run(undefined, NOW, over)), why).toEqual(before);
+      expect(nextSignals(before, run({ memoryShort: true, memoryProcess: "node", diskShort: true, overloaded: true, cpuProcess: "node" }, NOW, over)), why).toEqual(before);
+    }
+  });
+
+  it("drops a record with a field of another kind, or a name it does not keep, alone", async () => {
+    const good = [record("low-memory", "node"), record("low-disk", undefined), record("overloaded", "Google Chrome", { count: 3, level: 3, raisedAt: NOW })];
+    const { ticket: _ticket, ...noTicket } = conflicted;
+    const { ticket: _blocker, ...noBlocker } = blocker;
+    const bad: unknown[] = [
+      ...good.flatMap((s) => [{ ...s, ticket: "o/r#2" }, { ...s, track: TRACK }, { ...s, pr: "o/r#10" }, { ...s, why: "blocked" }]),
+      ...good.map((s) => ({ ...s, count: 0, level: 1, raisedAt: NOW })),
+      noTicket,
+      noBlocker,
+      { ...conflicted, process: "node" },
+      { ...blocker, process: "node" },
+      record("low-disk", "node"),
+      ...["", "a".repeat(41), "<b>node</b>", "/bin/node", "a:b", "nöde", " node", "no\nde", "node\n", "node\r"].map((name) => record("low-memory", name)),
+    ];
+    for (const one of bad) expect(await readBack([one, ...good]), JSON.stringify(one)).toEqual({ signals: good, unread: false });
+  });
+
+  it("says each in one sentence, with the process where there is one", () => {
+    const text = (kind: Signal["kind"], count: number, process?: string) => signalText(record(kind, process, { count }));
+    expect(text("low-memory", 1, "node")).toBe("This computer has been short of memory for at least 1 hour; node uses the most");
+    expect(text("low-memory", 4, "node")).toBe("This computer has been short of memory for at least 4 hours; node uses the most");
+    expect(text("low-memory", 1)).toBe("This computer has been short of memory for at least 1 hour");
+    expect(text("low-memory", 4)).toBe("This computer has been short of memory for at least 4 hours");
+    expect(text("low-disk", 1)).toBe("This computer has had less than 10 GB of free disk space for at least 1 hour");
+    expect(text("low-disk", 7)).toBe("This computer has had less than 10 GB of free disk space for at least 7 hours");
+    expect(text("overloaded", 1, "Google Chrome")).toBe("This computer has been overloaded for at least 1 hour; Google Chrome uses the most CPU time");
+    expect(text("overloaded", 3, "Google Chrome")).toBe("This computer has been overloaded for at least 3 hours; Google Chrome uses the most CPU time");
+    expect(text("overloaded", 1)).toBe("This computer has been overloaded for at least 1 hour");
+    expect(text("overloaded", 3)).toBe("This computer has been overloaded for at least 3 hours");
   });
 });
 
