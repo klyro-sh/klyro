@@ -128,7 +128,9 @@ describe("storing a value", () => {
     const assertion = await w.signed(SECOND, true);
     expect((await w.send(SECOND, { replace: true, assertion })).status).toBe(200);
     w.values.set("openai", FIRST);
-    expect((await w.send(SECOND, { replace: true, assertion })).status).toBe(403);
+    const again = await w.send(SECOND, { replace: true, assertion });
+    // The text, since the passkey's counter could refuse a replay with 403 too.
+    expect([again.status, again.body.error]).toEqual([403, expect.stringContaining("already used")]);
     expect([...w.values]).toEqual([["openai", FIRST]]);
   });
 
