@@ -73,7 +73,12 @@ export interface BotReview {
 /** Check run conclusions GitHub's rollup counts as a failure. */
 const FAILED_CONCLUSIONS = new Set(["ACTION_REQUIRED", "CANCELLED", "FAILURE", "STALE", "STARTUP_FAILURE", "TIMED_OUT"]);
 
-/** The results a session reports from a run that can be made again on the same head, as a commit status or as a check run of Klyro's App. */
+/**
+ * The results a session reports from a run that can be made again on the same
+ * head, as a commit status or as a check run. Only the name is compared, not the
+ * App, workflow or account: a failure of another's with such a name is told later,
+ * once nothing runs, and never counts as passed.
+ */
 const RERUN_RESULTS: ReadonlySet<string | null | undefined> = new Set([CHECK_CONTEXT.proof, CHECK_CONTEXT.scenario]);
 
 /**
