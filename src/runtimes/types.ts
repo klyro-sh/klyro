@@ -96,7 +96,7 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
 
 /** The weekly usage of a runtime's account; both times are epoch milliseconds. */
 export interface WeeklyUsage {
-  /** 0 to 100, as the runtime reports it. */
+  /** 0 or more, as the runtime reports it: one above 100 is not cut. */
   readonly usedPercent: number;
   /** When the week ends and the count starts again. */
   readonly resetsAt: number;
@@ -471,6 +471,13 @@ export interface LaunchInput {
   readonly settingsFile: string;
   readonly pluginDir: string | null;
   readonly appendSystemPrompt: string | null;
+  /**
+   * The session gets only the tools its runtime names for a confined one, and
+   * nothing of the owner's or of a repository's own setup. `confinedRole`
+   * (capabilities.ts) says for which role; a runtime that cannot do it throws,
+   * with the role in the message.
+   */
+  readonly confined: boolean;
 }
 
 /** A session's argv read back (`parseLaunchArgs`): `LaunchInput`'s fields, its program and the runtime's own options. */
@@ -483,6 +490,7 @@ export interface ParsedLaunch {
   readonly settingsFile: string | null;
   readonly pluginDir: string | null;
   readonly appendSystemPrompt: string | null;
+  readonly confined: boolean;
   /** Every key of the runtime's `launchOptions()`, null when the argv leaves it out. */
   readonly options: Readonly<Record<string, string | null>>;
 }

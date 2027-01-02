@@ -162,8 +162,8 @@ describe("weeklyUsage", () => {
     expect(await claude.weeklyUsage?.(w.stateDir, RESET)).toBeUndefined();
   });
 
-  it("is no member of the other kinds", () => {
-    for (const kind of ["codex", "local-pi", "opencode"] as const) expect(resolveRuntime(config, kind), kind).not.toHaveProperty("weeklyUsage");
+  it("is no member of the kinds local-pi and opencode", () => {
+    for (const kind of ["local-pi", "opencode"] as const) expect(resolveRuntime(config, kind), kind).not.toHaveProperty("weeklyUsage");
   });
 });
 

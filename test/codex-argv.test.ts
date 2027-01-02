@@ -8,7 +8,7 @@ import type { LaunchInput } from "../src/runtimes/types.js";
 
 const ID = "klyro-0123456789abcdef";
 const CONVERSATION = "01990000-0000-7000-8000-00000000000a";
-const BARE: LaunchInput = { name: "klyro-worker-o-r-12", model: null, effort: null, settingsFile: "/s/sessions/klyro-worker-o-r-12/settings.json", pluginDir: null, appendSystemPrompt: null };
+const BARE: LaunchInput = { name: "klyro-worker-o-r-12", model: null, effort: null, settingsFile: "/s/sessions/klyro-worker-o-r-12/settings.json", pluginDir: null, appendSystemPrompt: null, confined: false };
 const FULL: LaunchInput = { ...BARE, model: "gpt-x", effort: "xhigh", appendSystemPrompt: 'Say "hi".\nThen \\ stop\x7f' };
 
 /** What every session gets, after the command. */
@@ -54,6 +54,7 @@ describe("the command line", () => {
 
   it("of a worker with none of them", () => {
     expect(codexLaunchArgs("codex", BARE, { id: ID })).toEqual(["codex", ...FIXED, "-c", MARKER]);
+    expect(() => codexLaunchArgs("codex", { ...BARE, confined: true }, { id: ID })).toThrow("track-author");
   });
 
   it("of a resume, with every switch again", () => {

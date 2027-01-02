@@ -31,7 +31,8 @@ const READ_CHUNK_BYTES = 64 * 1024;
 /** The longest working folder kept: no system opens a longer path. */
 const MAX_CWD = 4096;
 
-const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/** Opens a file without following a link or waiting for a FIFO's writer. weekly-usage.ts opens session files with it too. */
+export const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 /** What a counted file's first line says. */
 interface Meta {
@@ -54,7 +55,8 @@ const FIRST_LINES_LIMIT = 10_000;
 
 type Json = Readonly<Record<string, unknown>>;
 
-function parseObject(text: string): Json | undefined {
+/** A line's JSON object; undefined for anything else. weekly-usage.ts reads its lines with it too. */
+export function parseObject(text: string): Json | undefined {
   try {
     const value: unknown = JSON.parse(text);
     return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : undefined;
@@ -63,7 +65,8 @@ function parseObject(text: string): Json | undefined {
   }
 }
 
-const payloadOf = (line: Json): Json =>
+/** A line's payload, empty when it has none. weekly-usage.ts uses it too. */
+export const payloadOf = (line: Json): Json =>
   typeof line.payload === "object" && line.payload !== null ? (line.payload as Json) : {};
 
 /** The thread id in a session file's name. */
@@ -119,15 +122,15 @@ async function firstLineOf(file: string, thread: string, fs: TranscriptFileSyste
   }
 }
 
-/** A file whose place and name are a session file's. */
-interface Candidate {
+/** A file whose place and name are a session file's. weekly-usage.ts takes these too. */
+export interface Candidate {
   readonly file: string;
   readonly name: string;
   readonly thread: string;
 }
 
-/** Every candidate under `sessions`. No folder or file that is a link is one. */
-async function candidatesIn(sessions: string, onError: (error: unknown) => void): Promise<Candidate[]> {
+/** Every candidate under `sessions`. No folder or file that is a link is one. weekly-usage.ts finds its files with it, so a change here changes what the weekly usage is read from. */
+export async function candidatesIn(sessions: string, onError: (error: unknown) => void): Promise<Candidate[]> {
   const listed = (folder: string) =>
     readdir(folder, { withFileTypes: true }).catch((error: unknown): Dirent[] => {
       onError(error);
@@ -159,8 +162,8 @@ interface Counted extends Candidate {
   readonly meta: Meta;
 }
 
-/** The candidates whose first line fits their name. `onError` hears of each file that could not be read, but not of one that is gone. */
-async function countedOf(candidates: readonly Candidate[], fs: TranscriptFileSystem, onError: (error: unknown) => void): Promise<Counted[]> {
+/** The candidates whose first line fits their name. `onError` hears of each file that could not be read, but not of one that is gone. weekly-usage.ts checks its files with it, so a change here changes which ones count there. */
+export async function countedOf(candidates: readonly Candidate[], fs: TranscriptFileSystem, onError: (error: unknown) => void): Promise<Counted[]> {
   const counted: Counted[] = [];
   for (const candidate of candidates) {
     try {
