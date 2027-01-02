@@ -23,9 +23,6 @@ import {
  * clock and no network, and calls no model.
  */
 
-/** A signal as the summary takes it: one about the computer names no ticket. */
-export type SummarySignal = Omit<Signal, "ticket"> & { readonly ticket?: string | undefined };
-
 /** The most signals in `slow`. */
 const SLOW_MAX = 5;
 
@@ -45,14 +42,13 @@ const GROUP_WORDS: Readonly<Record<SummaryGroupId, readonly [one: string, more: 
 export function summaryOf(
   view: NowView,
   names: TrackNamesView["names"],
-  { signals, unread }: { readonly signals: readonly SummarySignal[]; readonly unread: boolean },
+  { signals, unread }: { readonly signals: readonly Signal[]; readonly unread: boolean },
 ): SummaryView {
   const nameOf = new Map(names.map(({ ref, name }) => [ref.toLowerCase(), name]));
   const asking = new Set(view.needsYou.flatMap(({ ticket }) => (ticket === undefined ? [] : [ticket.toLowerCase()])));
   const groupOf = (card: TicketCard, status: OpenStatus): SummaryGroupId =>
     asking.has(card.ref.toLowerCase()) ? "needs-you" : groupByState(card, status, view.sessionsError === undefined);
-  // An absent ticket is "" here, since the signals' own functions take a text.
-  const raised = newestSignals(signals.map((signal) => ({ ...signal, ticket: signal.ticket ?? "" })));
+  const raised = newestSignals(signals);
   return {
     at: view.at,
     needsYou: view.needsYou,
@@ -72,7 +68,7 @@ function slowOf(signal: RaisedSignal): SummarySlow {
 
 /** The link of a ref a signal names; none for an absent ref, or for one that does not parse, which so costs no more than its link. */
 function linkOrNone(ref: string | undefined, link: (ref: string) => SummaryLink): SummaryLink | undefined {
-  if (ref === undefined || ref === "") return undefined;
+  if (ref === undefined) return undefined;
   try {
     return link(ref);
   } catch {

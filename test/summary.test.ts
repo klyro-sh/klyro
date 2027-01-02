@@ -10,11 +10,11 @@ import { safePrinter } from "../src/commands/comment-lines.js";
 import { summaryLines } from "../src/commands/now.js";
 import { NO_TRACKS } from "../src/commands/tracks.js";
 import { type ContextDeps, createInbox, createWebViews, trackRegistry } from "../src/context.js";
-import { signalsFile } from "../src/pipeline/signals.js";
+import { type Signal, signalsFile } from "../src/pipeline/signals.js";
 import { parseTicketRef } from "../src/refs.js";
 import { summarySchema } from "../src/web/schemas.js";
 import { type NeedItem, type NowView, SUMMARY_GROUPS, type SummaryGroupId, type SummaryTrack, type SummaryView, type TicketCard, type TicketStatusName, type TrackBoard } from "../src/web/shared.js";
-import { summaryOf, type SummarySignal } from "../src/web/summary.js";
+import { summaryOf } from "../src/web/summary.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
@@ -139,7 +139,7 @@ describe("the tracks", () => {
 });
 
 const T = Date.parse(AT);
-const signal = (n: number, raisedAt: number | undefined, extra: Partial<SummarySignal> = {}): SummarySignal => ({
+const signal = (n: number, raisedAt: number | undefined, extra: Partial<Signal> = {}): Signal => ({
   kind: "conflicted-often",
   ticket: `o/r#${n}`,
   track: "o/r#1",
@@ -162,11 +162,11 @@ describe("what slows work down", () => {
 
   it("links a ticket without a pull request, and neither where the signal names none", () => {
     const { pr: _pr, ...blocker } = signal(4, T, { kind: "holds-up-many" });
-    const { pr: _none, ticket: _ticket, track: _track, ...computer } = signal(5, T - 1);
+    const computer: Signal = { kind: "low-disk", count: 2, level: 1, since: T, raisedAt: T - 1 };
     const summary = summarize(view([]), { signals: [blocker, computer], unread: false });
     expect(summary.slow).toEqual([
       { text: "3 open tickets wait on o/r#4", ticket: { ref: "o/r#4", url: url(4) }, since: AT },
-      { text: expect.any(String), since: new Date(T - 1).toISOString() },
+      { text: "This computer has had less than 10 GB of free disk space for at least 2 hours", since: new Date(T - 1).toISOString() },
     ]);
     const lines = summaryLines(summary, INBOX);
     expect(lines).toContain(`  3 open tickets wait on o/r#4  ${url(4)}`);
