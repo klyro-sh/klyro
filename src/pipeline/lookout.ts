@@ -114,7 +114,10 @@ export async function runLookout(deps: LookoutDeps): Promise<string> {
   }
 }
 
-/** What a run read, and the entries it changes and saves. */
+/**
+ * What a run read, and the entries it changes and saves. `tellManagers` and `explain` both change `known` in place, and
+ * `explain` sets `asks`; `saveRun` writes what stands at that moment. `lockedRun` has the order: tell, explain, tell again.
+ */
 interface Run {
   /** The raised signals about a ticket, newest first. */
   readonly raised: readonly Explainable[];
