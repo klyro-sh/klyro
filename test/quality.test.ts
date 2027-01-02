@@ -109,6 +109,13 @@ const SEMGREP_PARTIAL = {
   path: "test/playbooks.test.ts",
   spans: [{ file: "test/playbooks.test.ts", start: { line: 580, col: 44, offset: 0 }, end: { line: 580, col: 45, offset: 1 } }],
 };
+const SEMGREP_UNPARSED = {
+  code: 3,
+  level: "warn",
+  type: "Syntax error",
+  message: "Syntax error at line test/admin.test.ts:1:\n `import { a } from \"b\";` was unexpected",
+  path: "test/admin.test.ts",
+};
 const SEMGREP_TIMEOUT = {
   code: 2,
   level: "warn",
@@ -413,6 +420,31 @@ describe("klyro check scan", () => {
     expect(security({ ...entry, file: "test/admin.test.ts", disposition: { kind: "declined", reason: "Read every change to the file: only test assertions." } }).state).toBe("failure");
   });
 
+  it("keeps what semgrep found in the other files when it could not parse one, which gets a high finding that needs a disposition", async () => {
+    const found = { check_id: "javascript.lang.security.detect-child-process", path: "test/playbooks.test.ts", start: { line: 5 }, extra: { message: "Shell command from input", severity: "ERROR" } };
+    const parsed = parseSemgrep(JSON.stringify({ results: [found], errors: [SEMGREP_UNPARSED, SEMGREP_UNPARSED] }));
+    expect(parsed.failed).toEqual([]);
+    expect(parsed.findings.map((f) => [f.rule, f.severity, f.file, f.line])).toEqual([
+      ["javascript.lang.security.detect-child-process", "high", "test/playbooks.test.ts", 5],
+      ["not-parsed", "high", "test/admin.test.ts", undefined],
+    ]);
+    const run = await semgrepOn(SEMGREP_UNPARSED);
+    expect(run).toMatchObject({ status: "ran", detail: "1 finding", findings: [{ rule: "not-parsed", file: "test/admin.test.ts" }] });
+    if (run === undefined) throw new Error("semgrep did not run");
+    const security = (...entries: unknown[]) => settle({ kind: "security", file: findings(entries), scan: scan([run]), requiredScanners: ["semgrep"], history: [] });
+    expect(security()).toMatchObject({
+      state: "failure",
+      problems: ["high semgrep not-parsed at test/admin.test.ts is not settled; fix it and scan again, or record it with a disposition"],
+    });
+    const entry = { id: "S1", source: "scanner", tool: "semgrep", rule: "not-parsed", severity: "high", file: "test/admin.test.ts", title: "Not read" };
+    expect(security({ ...entry, disposition: { kind: "declined", reason: "Read every change to the file: only test assertions, nothing for the scan to catch." } }).state).toBe("success");
+  });
+
+  it("fails where semgrep could not parse a file it does not name", async () => {
+    expect(await semgrepOn({ ...SEMGREP_UNPARSED, path: undefined, level: "error" })).toMatchObject({ status: "error", findings: [] });
+    expect(await semgrepOn(SEMGREP_UNPARSED, SEMGREP_TIMEOUT)).toMatchObject({ status: "error", findings: [] });
+  });
+
   it("fails on a partial parse of a file semgrep does not name", async () => {
     expect(await semgrepOn({ ...SEMGREP_PARTIAL, path: undefined })).toMatchObject({
       status: "error",
@@ -438,7 +470,7 @@ describe("klyro check scan", () => {
     });
   });
 
-  it("fails on a file semgrep could not parse at all, and says how to see the whole error", async () => {
+  it("fails on a file semgrep gives as an error, not a warning, and says how to see the whole error", async () => {
     const syntax = { level: "error", type: "Syntax error", path: "test/admin.test.ts", message: "Syntax error at line 3\nmore" };
     expect((await semgrepOn(syntax))?.detail).toBe(
       "it could not scan test/admin.test.ts (Syntax error at line 3); run semgrep by hand on test/admin.test.ts, with the config qualityGate.semgrepConfig names, to see the whole error",

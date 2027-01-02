@@ -610,21 +610,28 @@ export interface SemgrepOutput {
  * a part of the file and ran its rules on the rest: the scan still counts, and
  * the file gets one high `partial-parse` finding. That finding has no line, so
  * the filter on changed lines keeps it: the places semgrep reports are not all
- * it missed, and code on one line can put the error on another. Any other
- * error that names a file (a rule that ran out of time or memory, a file it
- * could not parse at all) goes in `failed`, as do a partial parse of a file it
- * does not name and an error that stops the whole run. `clean` gets each text
+ * it missed, and code on one line can put the error on another. A "Syntax
+ * error" warning means it could not parse the file at all: the other files were
+ * scanned, and this one gets one high `not-parsed` finding, with no line either.
+ * Any other error that names a file (a rule that ran out of time or memory)
+ * goes in `failed`, as do a parse error of a file it does not name and an error
+ * that stops the whole run. `clean` gets each text
  * that is kept only in part, before the cut.
  */
 export function parseSemgrep(stdout: string, clean = asItIs): SemgrepOutput {
   const data = semgrepSchema.parse(JSON.parse(stdout));
   const failed: SemgrepFailure[] = [];
   const partial = new Map<string, number[]>();
+  const unparsed = new Set<string>();
   for (const e of data.errors) {
     const kind = (Array.isArray(e.type) ? e.type[0] : e.type) ?? "error";
     const atError = e.level?.toLowerCase() === "error";
     if (e.path && kind === "PartialParsing" && !atError) {
       partial.set(e.path, [...(partial.get(e.path) ?? []), ...(Array.isArray(e.type) ? partialLines(e.type[1]) : [])]);
+      continue;
+    }
+    if (e.path && kind === "Syntax error" && !atError) {
+      unparsed.add(e.path);
       continue;
     }
     if (e.path === undefined && kind !== "PartialParsing" && !atError) continue;
@@ -639,9 +646,12 @@ export function parseSemgrep(stdout: string, clean = asItIs): SemgrepOutput {
     line: r.start.line,
     message: firstLine(clean(r.extra.message ?? r.check_id)),
   }));
+  for (const file of unparsed) findings.push({ tool: "semgrep", rule: "not-parsed", severity: "high", file, message: NOT_PARSED });
   for (const [file, lines] of partial) findings.push({ tool: "semgrep", rule: "partial-parse", severity: "high", file, message: partialMessage(lines) });
   return { findings, failed };
 }
+
+const NOT_PARSED = "semgrep could not parse this file and scanned none of it: read all the PR's changes to it for what the scan would have caught";
 
 const NO_FILE = "a file it does not name";
 
