@@ -14,6 +14,7 @@ import { isInputBoxLine } from "../sessions/screen-redact.js";
 import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
+import { ASKS_FOR_VALUE_REFUSAL, asksForValue } from "../sessions/asks-for-value.js";
 import { needSecret } from "../sessions/need-secret.js";
 import { reportResult } from "../sessions/report.js";
 import { workerSecrets, workerSecretsLines } from "../sessions/worker-secrets.js";
@@ -299,6 +300,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       }
       const question = words.join(" ").trim().slice(0, 2000);
       if (question === "") throw new Error("the question is empty");
+      if (asksForValue(question)) throw new Refusal(ASKS_FOR_VALUE_REFUSAL);
       const track = await workerTrack(deps, session, ticket);
       const [event] = await eventBus(deps).append(track, [{ type: "worker-question", ticket, session, detail: question }]);
       await recordActivity(deps.paths.stateDir, session, { event: "worker-ask", message: question }, (deps.clock ?? systemClock).now());

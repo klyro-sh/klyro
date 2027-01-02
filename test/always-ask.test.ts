@@ -200,6 +200,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/install.ts",
       "src/sessions/service.ts",
       "src/sessions/session-secrets.ts",
+      "src/sessions/asks-for-value.ts",
       "src/sessions/need-secret.ts",
       "src/sessions/need-secret-text.ts",
       "src/sessions/secret-readiness.ts",
