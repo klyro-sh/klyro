@@ -260,11 +260,12 @@ flowchart LR
 - `src/key-relay/`: The key relay (SPEC.md "The key relay"), which an OpenCode run uses: it adds the owner's API key, outside a sandbox, to the requests of a program inside.
   - `answers.ts`: what of an answer goes back.
   - `body.ts`: the read and parse of a body.
-  - `exchange.ts`: the state and count of one request.
+  - `exchange.ts`: the state and count of one request, and in a session the read of its answer to the end.
   - `listen.ts`: the port or Unix socket.
   - `providers.ts`: each provider's address, headers and form of an error.
   - `relay.ts`: the server with its token, limits and end.
   - `requests.ts`: the list of what a request to each provider may hold.
+  - `usage.ts`: the token counts in a provider's answer, for the limit of a session.
 - `src/linear/`: The optional Linear tracker.
   - `attachments.ts`: the PRs it attached to an issue, and which of them close it.
   - `client.ts`: the only place that calls Linear.
