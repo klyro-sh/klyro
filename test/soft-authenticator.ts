@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
 
 /**
  * A software passkey for tests: real ES256 or ML-DSA-44 keys, real
@@ -56,16 +56,22 @@ export class SoftAuthenticator {
     return this.cose.toString("base64url");
   }
 
-  /** What navigator.credentials.create() returns, as JSON. */
-  register(options: { challenge: string }): RegistrationJson {
+  /** What navigator.credentials.create() returns, as JSON. Without `attest` it attests nothing, as Klyro asks. */
+  register(options: { challenge: string }, attest?: (made: MadeCredential) => Attestation): RegistrationJson {
     const clientDataJSON = this.clientData("webauthn.create", options.challenge);
     const idLength = Buffer.alloc(2);
     idLength.writeUInt16BE(this.credentialId.length);
     const authData = Buffer.concat([this.authData(0x40), Buffer.alloc(16), idLength, this.credentialId, this.cose]);
+    const { fmt, attStmt } = attest?.({
+      authData,
+      clientDataHash: createHash("sha256").update(clientDataJSON).digest(),
+      publicKey: createPublicKey(this.privateKey),
+      privateKey: this.privateKey,
+    }) ?? { fmt: "none", attStmt: new Map() };
     const attestationObject = cbor(
       new Map<string, unknown>([
-        ["fmt", "none"],
-        ["attStmt", new Map()],
+        ["fmt", fmt],
+        ["attStmt", attStmt],
         ["authData", authData],
       ]),
     );
@@ -115,6 +121,19 @@ export class SoftAuthenticator {
   }
 }
 
+/** What an attestation is made over. */
+export interface MadeCredential {
+  readonly authData: Buffer;
+  readonly clientDataHash: Buffer;
+  readonly publicKey: KeyObject;
+  readonly privateKey: KeyObject;
+}
+
+export interface Attestation {
+  readonly fmt: string;
+  readonly attStmt: ReadonlyMap<string, unknown>;
+}
+
 export interface RegistrationJson {
   id: string;
   rawId: string;
@@ -147,6 +166,7 @@ function cbor(value: unknown): Buffer {
     return Buffer.concat([head(3, bytes.length), bytes]);
   }
   if (Buffer.isBuffer(value)) return Buffer.concat([head(2, value.length), value]);
+  if (Array.isArray(value)) return Buffer.concat([head(4, value.length), ...value.map(cbor)]);
   if (value instanceof Map) {
     const parts = [head(5, value.size)];
     for (const [k, v] of value) parts.push(cbor(k), cbor(v));
