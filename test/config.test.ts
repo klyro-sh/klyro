@@ -752,6 +752,12 @@ describe("an opencode runtime", () => {
     expect(runtimeEntries(parseConfig(oc({ provider }, { inbox: { blindPickRuntime: "oc", blindPickModel: PROVIDER.model } }))).oc).toEqual({ kind: "opencode", command: "opencode", provider });
   });
 
+  it.each(READ_ONLY_HELPERS)("takes %s, with no model of its own or the entry's", (name) => {
+    for (const agents of [{}, { [name]: PROVIDER.model }]) {
+      expect(parseConfig(oc({}, { sessions: { agentRuntimes: { [name]: "oc" }, agents } })).sessions.agentRuntimes[name]).toBe("oc");
+    }
+  });
+
   it("is set with klyro config set, then serves the blind pick, and is not removed while the pick names it", async () => {
     const paths = await tempPaths();
     const set = async (key: string, value: string) => {
@@ -779,10 +785,10 @@ describe("an opencode runtime", () => {
     ["local", oc({ local: { server: "rec", model: "flint" } }), "runtimes.oc.local: only a local-pi runtime takes it"],
     ["localModel", oc({ localModel: { baseUrl: "http://127.0.0.1:1/v1", model: "m", contextTokens: 65_536 } }), "runtimes.oc.localModel: only a codex runtime takes it"],
     ["the id claude-code", { runtimes: { "claude-code": { kind: "opencode", provider: PROVIDER } } }, "runtimes.claude-code: this id is Claude Code's; give the opencode runtime another"],
-    ["the default runtime", oc({}, { defaultRuntime: "oc" }), "defaultRuntime: oc answers one-shot prompts only, so it cannot run sessions"],
-    ...["manager", "worker", "triage", "track-author"].map((role): [string, unknown, string] => [`the ${role}`, oc({}, { sessions: { [role]: { runtime: "oc" } } }), `sessions.${role}.runtime: oc answers one-shot prompts only, so it cannot run sessions`]),
+    ["the default runtime", oc({}, { defaultRuntime: "oc" }), "defaultRuntime: oc cannot run sessions"],
+    ...["manager", "worker", "triage", "track-author"].map((role): [string, unknown, string] => [`the ${role}`, oc({}, { sessions: { [role]: { runtime: "oc" } } }), `sessions.${role}.runtime: oc cannot run sessions`]),
     ["another blind pick model", oc({}, { inbox: { blindPickRuntime: "oc", blindPickModel: "other" } }), "inbox.blindPickModel: it must match oc's model, claude-x.1, or be null"],
-    ["a bound helper", oc({}, { sessions: { agentRuntimes: { "klyro-code-reviewer": "oc" } } }), "sessions.agentRuntimes.klyro-code-reviewer"],
+    ["another model for a bound helper", oc({}, { sessions: { agentRuntimes: { "klyro-code-reviewer": "oc" }, agents: { "klyro-code-reviewer": "other" } } }), "sessions.agents.klyro-code-reviewer: it must be unset, since oc runs only its configured model, claude-x.1; run `klyro role set klyro-code-reviewer model default`"],
     ["another api", oc({ provider: { ...PROVIDER, api: "google" } }), "runtimes.oc.provider.api"],
     ["a model with /", oc({ provider: { ...PROVIDER, model: "a/b" } }), "runtimes.oc.provider.model"],
     ["a model with #", oc({ provider: { ...PROVIDER, model: "a#b" } }), "runtimes.oc.provider.model"],

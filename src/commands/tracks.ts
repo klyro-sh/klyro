@@ -58,6 +58,9 @@ function signaturesLine(repo: string, branch: string, signatures: BranchProtecti
   return `${repo} ${branch}: ${answers[signatures]}`;
 }
 
+/** What a command says when no track is registered. */
+export const NO_TRACKS = "No tracks yet. `klyro track add owner/repo#123` adds one.";
+
 /** `klyro track …` and `klyro ticket …`. */
 export function registerTrackCommands(program: Command, deps: ContextDeps, io: ErrIo): void {
   const print = (text: string) => io.out(`${text}\n`);
@@ -95,7 +98,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: E
     .action(async (options: { json?: boolean }) => {
       const tracks = await named();
       if (options.json) return print(JSON.stringify(tracks.map(({ entry, name, set }) => ({ ...entry, ref: formatTicketRef(entry.ref), name, nameSet: set })), null, 2));
-      if (tracks.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
+      if (tracks.length === 0) return print(NO_TRACKS);
       // As a JSON string, so a title such as `autoMerge=true` cannot pose as a switch.
       for (const { entry, name } of tracks) print(`${formatTicketRef(entry.ref)}  ${JSON.stringify(name)}  ${formatSwitches(entry.switches)}`);
     });
@@ -114,7 +117,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: E
       if (options.json) {
         return print(JSON.stringify(all.map((r) => ({ ...r, error: r.error?.message })), refsAsJson, 2));
       }
-      if (all.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
+      if (all.length === 0) return print(NO_TRACKS);
       const counts = waitingCounts(all.flatMap((r) => (r.view ? [r.view] : [])));
       const blocks = all.map((r) =>
         r.view ? formatTrack(r.view, counts) : `${formatTicketRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,

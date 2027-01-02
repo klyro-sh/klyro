@@ -19,7 +19,9 @@ import type { EventBus, KlyroEvent } from "../events/bus.js";
 import { groupHelperRuns, type HelperRun } from "../helper-runs.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
+import type { SignalStore } from "../pipeline/signals.js";
 import type { RunnerWait } from "../pipeline/waits.js";
+import { summaryOf } from "./summary.js";
 import type { ShippedGitHub } from "../github/shipped-details.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
@@ -64,6 +66,7 @@ import {
   type TrackBoard,
   type TrackNamesView,
   type TriagePull,
+  type SummaryView,
   type WaitingView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
@@ -135,6 +138,8 @@ export interface WebViewDeps {
   readonly triagePulls?: () => Promise<readonly ChangeRef[]>;
   /** What the clerk last saw of each of them (triage-standing.json). */
   readonly triageStandings?: () => Promise<TriageStandingsRead>;
+  /** What slows work down (signals.json); absent, nothing is known to. */
+  readonly signals?: Pick<SignalStore, "read">;
   /** What GitHub knows about a merged PR and its ticket, read or kept, when the owner opens a shipped item. */
   readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
@@ -193,6 +198,14 @@ export class WebViews {
   async waiting(): Promise<WaitingView> {
     const { at, needsYou } = await this.read({ count: true });
     return { at, waiting: needsYou.filter((n) => n.decision === undefined).length };
+  }
+
+  /** How work is going, from the same copies as `now()`; code alone makes it. */
+  async summary(): Promise<SummaryView> {
+    const view = await this.now();
+    // After the boards, so a track read just now gives its name too.
+    const [{ names }, signals] = await Promise.all([this.trackNames(), this.deps.signals?.read() ?? { signals: [], unread: false }]);
+    return summaryOf(view, names, signals);
   }
 
   private async read(mode: ReadMode): Promise<NowView> {

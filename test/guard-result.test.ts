@@ -170,6 +170,6 @@ describe("the guard and klyro worker report", () => {
     for (const command of ["klyro worker report --file $(id)", "klyro worker report --file result.md; id", "klyro worker report --file a && rm a"]) {
       expect(guardBash(command, "worker"), command).toBe(PLAIN_CALL_REASON);
     }
-    expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask", "worker report"]);
+    expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask", "worker need-secret", "worker report"]);
   });
 });

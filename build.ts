@@ -962,7 +962,8 @@ class KlyroBuild extends Build {
           runsOn: "macos-latest",
           needs: ["check"],
           if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-          timeoutMinutes: 20,
+          // Passing runs take 16 to 19 minutes, so 20 cancelled slower ones.
+          timeoutMinutes: 30,
           permissions: { contents: "read" },
         },
         {

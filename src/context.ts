@@ -22,6 +22,7 @@ import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
+import { secretRequestGate } from "./sessions/need-secret.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { askOnce, type OneShotDeps } from "./one-shot-ask.js";
@@ -536,6 +537,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         ...(deps.secretStore !== undefined ? { secretStore: deps.secretStore } : {}),
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
         ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
+        ...(deps.github !== undefined ? { github: deps.github } : {}),
       }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
@@ -562,6 +564,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       const reminder = await reminderDeps(deps).catch(() => undefined);
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
+    signals: new SignalStore({ stateDir: deps.paths.stateDir }),
     misuses: () => readMisuses(deps.paths.stateDir),
     sectionEdits: () => new DraftStore({ stateDir: deps.paths.stateDir, clock }).openEdits(),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
@@ -758,6 +761,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
+    secretRequests: secretRequestGate({ environments: environmentStore(deps), store: secretStore(deps), look: (note, options) => outgoingCheck(deps).look(note, options) }),
     blindPick: (decision) => runBlindPick(decision, oneShot(deps, config, "blind-pick")),
     url: inboxUrl(config),
     now: () => clock.now(),

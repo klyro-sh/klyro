@@ -27,6 +27,8 @@ import {
   type ShippedView,
   type TrackNamesView,
   SWITCHES,
+  SUMMARY_GROUPS,
+  type SummaryView,
   TICKET_STATUSES,
   TRIAGE_STANDINGS,
   UPDATE_CHANNELS,
@@ -239,6 +241,49 @@ export const waitingSchema = z
   .strictObject({ at: iso, waiting: z.number().int().describe("The needsYou items of GET /now that name no decision") })
   .meta({ id: "WaitingView" });
 
+const summaryLink = z.strictObject({ ref: z.string(), url: z.string() }).meta({ id: "SummaryLink" });
+const summaryTicket = z
+  .strictObject({
+    ref: z.string(),
+    url: z.string(),
+    pr: summaryLink.optional(),
+    waitsFor: z
+      .strictObject({ open: z.array(summaryLink), unread: z.number().int().describe("How many blockers Klyro cannot read") })
+      .optional()
+      .describe("In the group waits only: its open blockers"),
+  })
+  .meta({ id: "SummaryTicket" });
+const summaryGroup = z
+  .strictObject({ id: z.enum(SUMMARY_GROUPS), text: z.string().describe("The count in words, such as 2 being built"), tickets: z.array(summaryTicket) })
+  .meta({ id: "SummaryGroup" });
+const summaryTrack = z
+  .strictObject({
+    ref: z.string(),
+    name: z.string(),
+    url: z.string(),
+    paused: z.boolean(),
+    fresh: z.boolean(),
+    fetchedAt: iso.optional(),
+    error: z.string().optional().describe("Why the track could not be read; the groups are then those of the last good copy, or none"),
+    groups: z.array(summaryGroup).describe("Each open ticket is in one of them; a group without tickets is left out"),
+  })
+  .meta({ id: "SummaryTrack" });
+const summarySlow = z
+  .strictObject({ text: z.string(), ticket: summaryLink.optional(), pr: summaryLink.optional(), since: iso.describe("When the signal was raised") })
+  .meta({ id: "SummarySlow" });
+
+export const summarySchema = z
+  .strictObject({
+    at: iso,
+    needsYou: z.array(need).describe("The needsYou items of GET /now"),
+    slow: z.array(summarySlow).describe("The raised signals, the one that was raised or got worse last first; at most 5"),
+    slowMore: z.number().int().describe("How many raised signals are not in slow"),
+    slowUnread: z.literal(true).optional().describe("The record of signals is there and cannot be used"),
+    tracks: z.array(summaryTrack),
+    sessionsError: z.string().optional().describe("Why the sessions could not be listed; no ticket is then in the group stuck"),
+  })
+  .meta({ id: "SummaryView" });
+
 export const trackNamesSchema = z
   .strictObject({ names: z.array(z.strictObject({ ref: z.string(), name: z.string(), set: z.boolean().describe("Whether the owner set the name") })) })
   .meta({ id: "TrackNamesView" });
@@ -412,6 +457,7 @@ const decision = z
       askFirst: z.enum(ASK_FIRST).optional(),
       important: z.boolean(),
       triage: z.literal(true).optional().meta({ description: "Set on the merge question for a pull request of the triage, which is on no track: track is then the pull request's ref." }),
+      secretRequest: z.strictObject({ secret: z.string(), host: z.string() }).optional().meta({ description: "Set on a worker's request for a secret, which the track's manager acts on: the secret's name and the host it is for, never a value. The answer added takes no note, and is refused until the secret is ready." }),
     }),
     blindPick: z
       .discriminatedUnion("state", [
@@ -683,6 +729,7 @@ export const settingsHelpSchema = z.record(z.string(), settingHelpSchema).meta({
 export type SchemaChecks = [
   Assert<Matches<z.infer<typeof nowSchema>, NowView>>,
   Assert<Matches<z.infer<typeof waitingSchema>, WaitingView>>,
+  Assert<Matches<z.infer<typeof summarySchema>, SummaryView>>,
   Assert<Matches<z.infer<typeof shippedSchema>, ShippedView>>,
   Assert<Matches<z.infer<typeof trackNamesSchema>, TrackNamesView>>,
   Assert<Matches<z.infer<typeof shippedDetailsSchema>, ShippedDetails>>,

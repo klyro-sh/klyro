@@ -587,6 +587,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const handlers: Handlers = {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getWaiting: async () => deps.views.waiting(),
+    getSummary: async () => deps.views.summary(),
     getShipped: async () => deps.views.shipped(),
     getTrackNames: async () => deps.views.trackNames(),
     getShippedDetails: async ({ query }) => shippedDetails(deps.views, query),

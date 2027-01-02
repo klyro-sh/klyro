@@ -704,7 +704,6 @@ function setsTriageTrack(keyPath: string, value: string): boolean {
 
 /** Why a `localModel` is on the wrong kind, or what runs on it names another model, or undefined. */
 function localModelProblem(config: KlyroConfig): string | undefined {
-  const { agentRuntimes, agents } = config.sessions;
   for (const [id, { kind, localModel }] of Object.entries(config.runtimes)) {
     if (localModel === undefined) continue;
     if (kind !== "codex") return `runtimes.${id}.localModel: only a codex runtime takes it`;
@@ -713,10 +712,16 @@ function localModelProblem(config: KlyroConfig): string | undefined {
     if (inboxBlindPickRuntime(config) === id && blindPickModel !== null && blindPickModel !== model) {
       return `inbox.blindPickModel: it must match ${id}'s model, ${model}, or be null`;
     }
-    const helper = READ_ONLY_HELPERS.find((name) => agentRuntimes[name] === id && agents[name] !== undefined && agents[name] !== model);
-    if (helper !== undefined) return `sessions.agents.${helper}: it must be unset, since ${id} runs only its configured model, ${model}; run \`klyro role set ${helper} model default\``;
+    const helper = helperModelProblem(config, id, model);
+    if (helper !== undefined) return helper;
   }
   return undefined;
+}
+
+/** Why a helper bound to `id`, which runs `model` alone, names another model, or undefined. */
+function helperModelProblem({ sessions: { agentRuntimes, agents } }: KlyroConfig, id: string, model: string): string | undefined {
+  const helper = READ_ONLY_HELPERS.find((name) => agentRuntimes[name] === id && agents[name] !== undefined && agents[name] !== model);
+  return helper === undefined ? undefined : `sessions.agents.${helper}: it must be unset, since ${id} runs only its configured model, ${model}; run \`klyro role set ${helper} model default\``;
 }
 
 /** Why a `local-pi` entry is wrong, or is named where only a session runtime may be, or undefined. */
@@ -730,7 +735,7 @@ function localPiProblem(config: KlyroConfig): string | undefined {
     if (entry.local === undefined) return `runtimes.${id}.local: a local-pi runtime needs its server and model`;
     const other = (["command", "permissionMode", "plugin"] as const).find((setting) => entry[setting] !== undefined);
     if (other !== undefined) return `runtimes.${id}.${other}: a local-pi runtime takes only local`;
-    const misused = oneShotProblem(config, id, entry.local.model);
+    const misused = noSessionsProblem(config, id, entry.local.model, `${id} answers one-shot prompts only, so it cannot run sessions`);
     if (misused !== undefined) return misused;
   }
   return undefined;
@@ -748,18 +753,18 @@ function openCodeProblem(config: KlyroConfig): string | undefined {
     // Other kinds' checks refuse `local` and `localModel`.
     const other = (["permissionMode", "plugin"] as const).find((setting) => entry[setting] !== undefined);
     if (other !== undefined) return `runtimes.${id}.${other}: an opencode runtime takes only command and provider`;
-    const misused = oneShotProblem(config, id, entry.provider.model);
+    const misused = noSessionsProblem(config, id, entry.provider.model, `${id} cannot run sessions`) ?? helperModelProblem(config, id, entry.provider.model);
     if (misused !== undefined) return misused;
   }
   return undefined;
 }
 
-/** Why `id`, which answers one-shot prompts on `model` alone, is named for more than that, or undefined. */
-function oneShotProblem(config: KlyroConfig, id: string, model: string): string | undefined {
+/** Why `id`, which runs no sessions and only `model`, is named for a session or with another blind pick model, or undefined. `why` says that it runs none. */
+function noSessionsProblem(config: KlyroConfig, id: string, model: string, why: string): string | undefined {
   const { manager, worker, triage, "track-author": author } = config.sessions;
-  if (config.defaultRuntime === id) return `defaultRuntime: ${id} answers one-shot prompts only, so it cannot run sessions`;
+  if (config.defaultRuntime === id) return `defaultRuntime: ${why}`;
   const role = Object.entries({ manager, worker, triage, "track-author": author }).find(([, values]) => values.runtime === id)?.[0];
-  if (role !== undefined) return `sessions.${role}.runtime: ${id} answers one-shot prompts only, so it cannot run sessions`;
+  if (role !== undefined) return `sessions.${role}.runtime: ${why}`;
   const { blindPickRuntime, blindPickModel } = config.inbox;
   if (blindPickRuntime === id && blindPickModel !== null && blindPickModel !== model) {
     return `inbox.blindPickModel: it must match ${id}'s model, ${model}, or be null`;

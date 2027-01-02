@@ -33,5 +33,5 @@ export const OPENCODE_DEFAULT_COMMAND = "opencode";
 /** The model is the one its settings name, so the catalog lists none. */
 export const OPENCODE_CATALOG: RuntimeCatalog = { models: [], acceptsOtherModels: true, effortLevels: [] };
 
-/** None: without `pre-tool-hook` no session role can run on it, and without `tool-limits` no helper. */
-export const OPENCODE_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set();
+/** What a read-only helper needs, which Klyro's sandbox holds. Without `pre-tool-hook` no session role can run on it. */
+export const OPENCODE_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set<RuntimeCapability>(["tool-limits", "helper-confinement"]);

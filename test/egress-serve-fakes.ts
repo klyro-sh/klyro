@@ -39,7 +39,7 @@ export class FakeEnvironments {
   readonly asked: string[] = [];
 
   give(name: string, ...secrets: EnvironmentSecret[]): void {
-    this.answer = { kind: "environment", name, secrets, refused: [], commands: [], refusedCommands: [] };
+    this.answer = { kind: "environment", name, binding: { kind: "track", target: "acme/app#1" }, secrets, refused: [], commands: [], refusedCommands: [] };
   }
 
   async forTicket(track: TicketRef, repo: string): Promise<TicketEnvironment> {

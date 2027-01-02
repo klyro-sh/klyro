@@ -11,6 +11,7 @@ import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from 
 import { boundRuntime, helperRuntime, missingHelperCapabilities } from "./runtimes/catalog.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
 import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime, type RuntimeDeps } from "./runtimes/index.js";
+import type { SecretStore } from "./secret-store/store.js";
 import { GITHUB_TOKEN_VARIABLES } from "./secrets.js";
 import { SAFE_NAME } from "./sessions/activity.js";
 import type { SessionRecord } from "./sessions/registry.js";
@@ -49,12 +50,14 @@ export interface HelperDeps {
   readonly signal: AbortSignal;
   /** The clock a runtime times its run with. */
   readonly clock: NonNullable<RuntimeDeps["clock"]>;
+  /** The owner's secrets, for a runtime that calls its provider with the owner's key. The session never gets a value. */
+  readonly secrets: Pick<SecretStore, "list" | "read">;
   /** Reads a model server on this machine; the global `fetch` when left out. */
   readonly localFetch?: typeof fetch | undefined;
   /** The temp folders a session can write; only tests set it. Defaults to `DEFAULT_TEMP_ROOTS`. */
   readonly tempRoots?: readonly string[];
   /** Defaults to `resolveRuntime`. */
-  readonly resolve?: (config: KlyroConfig, id: string, deps: Pick<RuntimeDeps, "clock" | "request" | "stateDir">) => KnownRuntime;
+  readonly resolve?: (config: KlyroConfig, id: string, deps: Pick<RuntimeDeps, "clock" | "request" | "stateDir" | "secrets" | "home">) => KnownRuntime;
   /** Defaults to `buildHelperPlugin`. */
   readonly buildPlugin?: () => Promise<string>;
 }
@@ -147,7 +150,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   if (record.role === "worker" && request.runtime !== own) throw refuse(`a worker's helper runs only on ${own}`);
   let runtime: KnownRuntime;
   try {
-    runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime, { clock: deps.clock, request: deps.localFetch, stateDir: deps.stateDir });
+    runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime, { clock: deps.clock, request: deps.localFetch, stateDir: deps.stateDir, secrets: deps.secrets, home: deps.home });
   } catch (error) {
     throw refuse(`the runtime ${request.runtime} is not configured (${(error as Error).message})`);
   }

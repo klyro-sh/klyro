@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isRepoName } from "../patterns.js";
+import { isRepoName, SECRET_NAME } from "../patterns.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
 import { asksAboutSection } from "./section-question-id.js";
@@ -55,6 +55,13 @@ function sameIssueRef(a: string, b: string): boolean {
 /** What the id of a merge question about a pull request of the triage starts with. */
 export const TRIAGE_QUESTION_PREFIX = "merge-triage-";
 
+/** What the id of a worker's request for a secret starts with (src/sessions/need-secret.ts). */
+export const SECRET_REQUEST_PREFIX = "secret-request-";
+/** The longest host a worker asks a secret for, so that the question always shows it whole. */
+export const MAX_REQUEST_HOST = 100;
+/** The option of such a request that says the owner stored the value and signed the entry. */
+export const SECRET_ADDED = "added";
+
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 /** The session a trust-folder decision is about: the folder Claude Code asks to trust, and the exact session instance. */
@@ -85,6 +92,13 @@ export const repoTrustSchema = z.strictObject({
     .optional(),
 });
 export type RepoTrust = z.infer<typeof repoTrustSchema>;
+
+/** The secret a worker asks for, and the one host it wants to send it to. */
+export const secretRequestSchema = z.strictObject({
+  secret: z.string().regex(SECRET_NAME),
+  host: z.string().max(MAX_REQUEST_HOST).regex(/^[a-z0-9.-]+$/),
+});
+export type SecretRequest = z.infer<typeof secretRequestSchema>;
 
 export const optionSchema = z.strictObject({
   id: z.string().regex(OPTION_ID, "use lowercase letters, digits and dashes"),
@@ -124,6 +138,8 @@ export const postSchema = z
     repoTrust: repoTrustSchema.optional(),
     /** Only on the merge question for a pull request of the triage, which is on no track and which only Klyro's clerk posts: `track` is then the pull request's own ref. */
     triage: z.literal(true).optional(),
+    /** Only on a worker's request for a secret, which only `klyro worker need-secret` posts. */
+    secretRequest: secretRequestSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if ((value.trust !== undefined) !== (value.askFirst === "trust-folder")) {
@@ -152,6 +168,14 @@ export const postSchema = z
       else if (!sameIssueRef(value.track, value.pr)) ctx.addIssue({ code: "custom", path: ["track"], message: "the track of a triage decision is its pr" });
     } else if (value.id?.startsWith(TRIAGE_QUESTION_PREFIX) === true) {
       ctx.addIssue({ code: "custom", path: ["triage"], message: `a decision whose id starts with "${TRIAGE_QUESTION_PREFIX}" has triage` });
+    }
+    if (value.secretRequest !== undefined) {
+      if (value.id?.startsWith(SECRET_REQUEST_PREFIX) !== true) ctx.addIssue({ code: "custom", path: ["id"], message: `a request for a secret has an id that starts with "${SECRET_REQUEST_PREFIX}"` });
+      if (value.ticket === undefined) ctx.addIssue({ code: "custom", path: ["ticket"], message: "a request for a secret names its ticket" });
+      if (value.askFirst !== undefined) ctx.addIssue({ code: "custom", path: ["askFirst"], message: "a request for a secret has no askFirst: its answer gives no access" });
+      if (value.important) ctx.addIssue({ code: "custom", path: ["important"], message: "a request for a secret is not important: no second agent is asked" });
+    } else if (value.id?.startsWith(SECRET_REQUEST_PREFIX) === true) {
+      ctx.addIssue({ code: "custom", path: ["secretRequest"], message: `a decision whose id starts with "${SECRET_REQUEST_PREFIX}" has secretRequest` });
     }
     const ids = value.options.map((o) => o.id);
     const dup = ids.find((id, i) => ids.indexOf(id) !== i);
