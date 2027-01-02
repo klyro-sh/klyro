@@ -548,7 +548,10 @@ describe("a session", () => {
     for (const [relay, served] of [[await openSession({ request, provider: name }), "this session"], [await start({ request, provider: name }), "this run"]] as const) {
       const program = await send(relay, whole(`${relay.basePath}/${path}`, body));
       expect(program.status).toBe(400);
-      expect(JSON.parse(program.body)).toEqual({ type: "error", error: { type: "invalid_request_error", message: `The key relay refused the request: model is not the model of ${served}` } });
+      const message = `The key relay refused the request: model is not the model of ${served}`;
+      expect(JSON.parse(program.body)).toEqual(name === "anthropic"
+        ? { type: "error", error: { type: "invalid_request_error", message } }
+        : { error: { message, type: "invalid_request_error", param: null, code: null } });
       expect(program.body).not.toContain("made-up-model");
     }
     expect(sent).toHaveLength(0);
