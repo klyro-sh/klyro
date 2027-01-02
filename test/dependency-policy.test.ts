@@ -101,6 +101,21 @@ function provenanceProblems(lock: Lockfile): string[] {
   return problems;
 }
 
+/**
+ * One message per certificate package installed more than once. Each copy of
+ * @peculiar/asn1-schema keeps its own list of types, and two copies of
+ * @peculiar/x509 share tsyringe's one container, so a second copy of either
+ * breaks the passkey checks and the egress proxy's authority.
+ */
+function certificateCopyProblems(lock: Lockfile): string[] {
+  const copies = new Map<string, string[]>();
+  for (const path of Object.keys(lock.packages)) {
+    const name = path.split("node_modules/").at(-1) ?? "";
+    if (name.startsWith("@peculiar/") || name === "asn1js" || name === "tsyringe") copies.set(name, [...(copies.get(name) ?? []), path]);
+  }
+  return [...copies].filter(([, paths]) => paths.length > 1).map(([name, paths]) => `${name} is installed ${paths.length} times: ${paths.join(", ")}`);
+}
+
 const MESSAGE_LINE = /^\s*(echo|Write-Warning|Write-Host|#)/;
 const INSTALL_LINE = /^\s*(& )?npm (ci|install|\$install)\b/;
 
@@ -141,6 +156,16 @@ describe("dependency policy on the repo", () => {
     const lock = await readJson<Lockfile>("package-lock.json");
     expect(Object.keys(lock.packages).filter((p) => p.startsWith("node_modules/")).length).toBeGreaterThan(0);
     expect(provenanceProblems(lock)).toEqual([]);
+  });
+
+  it("installs one copy of each certificate package", async () => {
+    const lock = await readJson<Lockfile>("package-lock.json");
+    expect(Object.keys(lock.packages)).toContain("node_modules/@peculiar/asn1-schema");
+    expect(certificateCopyProblems(lock)).toEqual([]);
+    const second = "node_modules/@simplewebauthn/server/node_modules/@peculiar/asn1-schema";
+    expect(certificateCopyProblems({ packages: { ...lock.packages, [second]: {} } })).toEqual([
+      `@peculiar/asn1-schema is installed 2 times: node_modules/@peculiar/asn1-schema, ${second}`,
+    ]);
   });
 
   it("installs with --ignore-scripts on every launcher command line", async () => {

@@ -13,9 +13,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@peculiar/asn1-schema": "2.11.1",
-    "@peculiar/asn1-x509": "2.11.1",
-    "@peculiar/x509": "2.2.0",
+    "@peculiar/asn1-schema": "3.3.0",
+    "@peculiar/asn1-x509": "3.3.0",
+    "@peculiar/x509": "3.1.0",
     "@simplewebauthn/server": "14.2.0",
     "commander": "15.1.0",
     "octokit": "5.0.7",
@@ -57,5 +57,16 @@
   "files": [
     "dist",
     "plugin"
-  ]
+  ],
+  "overrides": {
+    "@simplewebauthn/server": {
+      "@peculiar/asn1-schema": "$@peculiar/asn1-schema",
+      "@peculiar/asn1-x509": "$@peculiar/asn1-x509",
+      "@peculiar/x509": "$@peculiar/x509",
+      "@peculiar/asn1-android": "3.3.0",
+      "@peculiar/asn1-ecc": "3.3.0",
+      "@peculiar/asn1-rsa": "3.3.0",
+      "@peculiar/asn1-x509-post-quantum": "3.3.0"
+    }
+  }
 }
