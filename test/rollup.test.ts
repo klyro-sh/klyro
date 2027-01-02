@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type BotReview, type GqlRollupContext, KLYRO_RESULT, newestCheckTime, rollupChecks } from "../src/github/rollup.js";
-import { CHECK_CONTEXT } from "../src/quality/report.js";
+import { type BotReview, type GqlRollupContext, newestCheckTime, rollupChecks } from "../src/github/rollup.js";
 
 const run = (name: string, conclusion: string | null, startedAt: string, event = "pull_request", completedAt = startedAt, workflow = 1, app = 15368): GqlRollupContext => ({
   __typename: "CheckRun",
@@ -96,14 +95,14 @@ describe("rollupChecks", () => {
   });
 });
 
-describe("rollupChecks with a failed result of Klyro's own", () => {
+describe("rollupChecks with a failed proof or scenario", () => {
   const at = "2026-12-30T00:31:58Z";
   const status = (context: string, state: string): GqlRollupContext => ({ __typename: "StatusContext", context, state, createdAt: at });
   const job = (conclusion: string | null) => run("Proof (tests depend on the change)", conclusion, "2026-12-30T00:48:20Z");
 
   it("reads as pending while a job runs again, and as failure once it ended", () => {
     // Klyro sets the result as a commit status, or as a check run of its App.
-    for (const own of [status("klyro/proof", "FAILURE"), run("klyro/proof", "FAILURE", at)]) {
+    for (const own of [status("klyro/proof", "FAILURE"), run("klyro/proof", "FAILURE", at), status("klyro/scenario", "FAILURE")]) {
       expect(rollupChecks(rollup("FAILURE", [own, job(null)]), [])).toBe("pending");
       expect(rollupChecks(rollup("FAILURE", [own, status("ci/other", "PENDING")]), [])).toBe("pending");
       expect(rollupChecks(rollup("FAILURE", [own, job("SUCCESS")]), [])).toBe("failure");
@@ -119,8 +118,11 @@ describe("rollupChecks with a failed result of Klyro's own", () => {
     expect(rollupChecks(rollup("ERROR", [own, job(null)]), [])).toBe("failure");
   });
 
-  it("knows every result Klyro sets", () => {
-    for (const context of Object.values(CHECK_CONTEXT)) expect(context).toMatch(KLYRO_RESULT);
+  it("refuses: a failed security or code review is a failure at once, since no check that runs can change it", () => {
+    for (const context of ["klyro/security", "klyro/review"]) {
+      expect(rollupChecks(rollup("FAILURE", [status(context, "FAILURE"), job(null)]), []), context).toBe("failure");
+      expect(rollupChecks(rollup("FAILURE", [run(context, "FAILURE", at), status("klyro/proof", "FAILURE"), job(null)]), []), context).toBe("failure");
+    }
   });
 });
 
