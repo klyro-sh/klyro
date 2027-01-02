@@ -265,6 +265,13 @@ describe("the one filtered PATH for every program of a run", () => {
     expect(parts.runOpenCode.mock.calls.map(([run]) => run.path)).toEqual([expected, expected]);
     expect(parts.findRipgrep.mock.calls.map(([search]) => search.path)).toEqual([expected, expected]);
   });
+
+  it("leaves out the session's own folder, also outside the state and temp folders", async () => {
+    await runHelper({ cwd: SAFE, env: { PATH: SAFE } });
+    expect(parts.sandboxHolds.mock.calls.map(([, where]) => where?.path)).toEqual([""]);
+    expect(parts.findRipgrep.mock.calls.map(([search]) => search.path)).toEqual([""]);
+    expect(parts.runOpenCode.mock.calls.map(([run]) => run.path)).toEqual([""]);
+  });
 });
 
 describe("the texts about it", () => {
