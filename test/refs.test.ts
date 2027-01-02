@@ -14,6 +14,7 @@ import {
   REPO_KEY,
   sameChange,
   sameTicket,
+  shortRef,
   ticketFromPathSegments,
   ticketIdentity,
   ticketPathSegments,
@@ -22,6 +23,7 @@ import {
   ticketShortId,
   ticketUrl,
 } from "../src/refs.js";
+import { shortRef as shortRefOfNeeds } from "../src/web/needs.js";
 import { TicketRefError, trackerName } from "../src/refs.js";
 import { TicketRefError as GitHubTicketRefError } from "../src/github/refs.js";
 
@@ -221,5 +223,12 @@ describe("linearIssue", () => {
     expect(linearIssue(ticket)).toEqual({ workspace: "acme", id: "APP-123" });
     expect(addressedId(ticketUrl(ticket))).toEqual({ provider: "linear", ...linearIssue(ticket) });
     expect(linearIssue(parseTicketRef("o/r#123"))).toBeUndefined();
+  });
+});
+
+describe("shortRef", () => {
+  it("leaves the owner out, and is what needs.ts exports too", () => {
+    expect([shortRef("klyro-sh/klyro#221"), shortRef("linear:acme:o/r:APP-123")]).toEqual(["klyro#221", "r:APP-123"]);
+    expect(shortRefOfNeeds).toBe(shortRef);
   });
 });

@@ -6,11 +6,13 @@ import { Button, ErrorState, ListDetail, ListRow, LoadingState, TextField } from
 import { useInboxCount } from "../counts";
 import { groupOf, kindOf } from "../decision-groups";
 import { useIdentity } from "../identity";
+import { useNarrow } from "../narrow";
 import { registerPasskey, signWithPasskey } from "../passkey";
 import { useTrackNames } from "../track-names";
 import { type Polled, usePoll } from "../usePoll";
+import { CheckNow } from "./inbox/CheckNow";
 import { DecisionDetail, type Status } from "./inbox/DecisionDetail";
-import { covers, GONE, headingOf, isItemId, type Item, itemsOf, needCount } from "./inbox/items";
+import { covers, GONE, headingOf, isItemId, type Item, itemsOf, metaOf, needCount } from "./inbox/items";
 import { Moving } from "./inbox/Moving";
 import { movingTickets } from "./inbox/moving-tickets";
 import { NeedDetail } from "./inbox/NeedDetail";
@@ -88,12 +90,16 @@ function useInbox(past: boolean) {
   const whole = first.error === undefined && now.error === undefined && now.data?.sessionsError === undefined && !missed;
 
   const { openId, choose, close } = useOpenId({ loaded: settled(first) && settled(now), oldest: waiting[0]?.id });
-  const openItem = useOpenItem({ openId, items, entries, decisions: data?.decisions });
+  const [sought, setSought] = useState<string>();
+  // Only until the newest read lands. Set while rendering, so that no frame shows the old one.
+  if (sought !== undefined && !now.loading) setSought(undefined);
+  const rereading = sought !== undefined && sought === openId && now.loading;
+  const openItem = useOpenItem({ openId, items, entries, decisions: data?.decisions, rereading });
   const openDecision = useOpenDecision({ openId, data, past });
   const { view } = openDecision;
   const opened = view !== undefined || openItem.item !== undefined;
   // The address names one that the page has not looked up yet.
-  const lookingUp = !opened && openId !== undefined && (isItemId(openId) ? entries === undefined : !openDecision.unknown);
+  const lookingUp = !opened && openId !== undefined && (isItemId(openId) ? entries === undefined || rereading : !openDecision.unknown);
 
   return {
     decisions,
@@ -109,7 +115,14 @@ function useInbox(past: boolean) {
     shownId: opened ? openId : undefined,
     /** Nothing is open or about to be. */
     closed: !opened && !lookingUp,
+    /** The id the address names, or that of what opened by itself. */
+    openId,
     choose,
+    /** Reads GET /now at once for an item that the page may not know yet. */
+    seek(id: string) {
+      setSought(id);
+      void now.reload();
+    },
     close,
   };
 }
@@ -118,7 +131,7 @@ export function Inbox() {
   const signIn = useIdentity().view?.signIn === true;
   const { nameOf } = useTrackNames();
   const [past, setPast] = useState(false);
-  const { decisions: reads, now, list, openItem, openDecision, entry, moving, shownId: openedId, closed, choose, close } = useInbox(past);
+  const { decisions: reads, now, list, openItem, openDecision, entry, moving, shownId: openedId, openId: namedId, closed, choose, seek, close } = useInbox(past);
   const { first, data, accept } = reads;
   const { waiting, open, items, count } = list;
   const { item, itemGone, itemUnknown } = openItem;
@@ -126,6 +139,20 @@ export function Inbox() {
   useInboxCount(count);
   const heading = useRef<HTMLHeadingElement>(null);
   const { onBack } = useHeadingFocus(heading, openedId);
+  const narrow = useNarrow();
+  const head = useRef<HTMLDivElement>(null);
+  // What a row of "Check now" opens, until it shows.
+  const fromSummary = useRef<string>(undefined);
+  // The dialog gave the focus back to "Check now", which an open item hides on a phone.
+  useEffect(() => {
+    const id = fromSummary.current;
+    if (id === undefined || (openedId !== id && namedId === id)) return;
+    fromSummary.current = undefined;
+    const active = document.activeElement;
+    // The item can come later, when the owner has gone on to something else.
+    const free = active === null || active === document.body || head.current?.contains(active) === true;
+    if (openedId === id && narrow && free) document.querySelector<HTMLElement>(".inbox .k-list-detail-back")?.focus();
+  });
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
@@ -270,13 +297,21 @@ export function Inbox() {
     arriving.current = undefined;
     choose(id);
   };
+  /** Opens an item of the summary, or the decision that the list has in its place. */
+  const openFromSummary = (entry: Item) => {
+    const cover = data?.decisions.find((v) => covers(v, entry));
+    const id = cover === undefined ? entry.id : idOf(cover);
+    fromSummary.current = id;
+    seek(id);
+    show(id);
+  };
   const nextOpen = open.find((v) => idOf(v) !== openId && !selected.has(idOf(v)));
   const next = nextOpen === undefined ? items[0]?.id : idOf(nextOpen);
   const itemRow = (i: Item) => (
     <li key={i.id}>
       <ListRow
         title={i.title ?? i.text}
-        meta={[i.label, i.track !== undefined ? nameOf(i.track) : undefined].filter((part) => part !== undefined).join(", ") || undefined}
+        meta={metaOf(i, nameOf)}
         status={i.since !== undefined ? ago(i.since) : undefined}
         chosen={i.id === item?.id}
         onClick={() => show(i.id)}
@@ -307,13 +342,16 @@ export function Inbox() {
 
   return (
     <section className={view === undefined && item === undefined ? "view inbox" : "view inbox inbox-open"}>
-      <div className="view-head">
+      <div ref={head} className="view-head">
         <h1 ref={heading} tabIndex={-1}>
           {headingOf(count)}
         </h1>
-        <Button variant="text" aria-pressed={past} onClick={() => setPast(!past)}>
-          Past answers
-        </Button>
+        <div className="head-tools">
+          <CheckNow onOpen={openFromSummary} />
+          <Button variant="text" aria-pressed={past} onClick={() => setPast(!past)}>
+            Past answers
+          </Button>
+        </div>
       </div>
       {data !== undefined &&
         !data.passkey &&

@@ -1,9 +1,17 @@
-/* The Inbox view: what needs the owner, the open decision or item beside it, what moves without the owner and the enrollment notice. Classes start inbox-. */
+/* The Inbox view: what needs the owner, the open decision or item beside it, what moves without the owner, the summary of Check now and the enrollment notice. Classes start inbox-. */
 .inbox > .view-head { margin-bottom: var(--space-5); }
 .inbox-enroll { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); }
 .inbox-enroll > p { flex-basis: 100%; margin: 0; }
 .inbox-enroll > .k-field { width: auto; flex: 1 1 12rem; }
 .inbox-batch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
+
+/* Check now: the summary in its dialog. */
+.inbox-now h3 { margin: 0 0 var(--space-3); }
+.inbox-now p { margin: 0; }
+.inbox-now ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.inbox-now .inbox-now-tracks { gap: var(--space-5); }
+.inbox-now .inbox-now-groups { gap: var(--space-1); margin-top: var(--space-1); }
+.inbox-now-track > a { font-weight: var(--weight-strong); }
 
 .inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 
@@ -74,6 +82,7 @@
 
 @media (max-width: 720px) {
   .inbox-options > li > .k-button, .inbox-actions > .k-button, .inbox-actions > .session-terminal-link { width: 100%; }
+  .inbox-now p a, .inbox-now li a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
   .inbox-need-head > a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
   /* The open decision or item is a screen of its own; the notices and the status line stay. */
   .inbox-open > .view-head, .inbox-open > .inbox-batch { display: none; }

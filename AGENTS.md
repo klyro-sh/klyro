@@ -601,6 +601,7 @@ flowchart LR
   - `src/views/SignIn.tsx`: the sign-in screen.
   - `src/views/SignInRun.tsx`: one sign-in in a terminal, from the press on "Sign in" to what came of it, which the two sign-in pages share.
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
+  - `src/views/inbox/CheckNow.tsx`: the Inbox's "Check now", the button and the dialog with the summary of how work is going.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
     - `SearchField.tsx`: the Board's search field, its keys and the line that says how much it found.

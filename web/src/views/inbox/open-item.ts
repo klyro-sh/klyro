@@ -12,6 +12,8 @@ export interface OpenItemRead {
   /** What GET /now lists, or undefined before its first answer. */
   readonly entries: readonly NeedItem[] | undefined;
   readonly decisions: readonly DecisionViewJson[] | undefined;
+  /** GET /now is read again for the open item: until that read lands, nobody knows that the item is gone. */
+  readonly rereading: boolean;
 }
 
 export interface OpenItem {
@@ -23,7 +25,7 @@ export interface OpenItem {
   readonly itemUnknown: boolean;
 }
 
-export function useOpenItem({ openId, items, entries, decisions }: OpenItemRead): OpenItem {
+export function useOpenItem({ openId, items, entries, decisions, rereading }: OpenItemRead): OpenItem {
   const itemId = openId !== undefined && isItemId(openId) ? openId : undefined;
   const listed = items.find((i) => i.id === itemId);
   const [last, setLast] = useState<Item>();
@@ -41,7 +43,7 @@ export function useOpenItem({ openId, items, entries, decisions }: OpenItemRead)
 
   return {
     item,
-    itemGone: item === undefined || listed !== undefined ? undefined : asked ? ASKED : GONE,
-    itemUnknown: itemId !== undefined && item === undefined && entries !== undefined && entry === undefined,
+    itemGone: item === undefined || listed !== undefined ? undefined : asked ? ASKED : rereading ? undefined : GONE,
+    itemUnknown: !rereading && itemId !== undefined && item === undefined && entries !== undefined && entry === undefined,
   };
 }

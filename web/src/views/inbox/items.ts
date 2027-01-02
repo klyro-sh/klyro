@@ -6,6 +6,14 @@ import { groupOf, kindOf } from "../../decision-groups";
 /** An entry with the id the server always sets. It holds a colon, and a decision's never does. */
 export type Item = NeedItem & { readonly id: string };
 
+/** The entry with an id, its own or one made of what it says. */
+export const withId = (entry: NeedItem): Item => ({ ...entry, id: entry.id ?? `item:${entry.kind}:${entry.text}` });
+
+/** What a row says under an entry's title: its kind, and its track's name. */
+export function metaOf({ label, track }: NeedItem, nameOf: (ref: string) => string): string | undefined {
+  return [label, track !== undefined ? nameOf(track) : undefined].filter((part) => part !== undefined).join(", ") || undefined;
+}
+
 export const isItemId = (id: string) => id.includes(":");
 
 /** Whether the decision, open or answered and not acted on yet, asks the owner the same thing as the entry. The clerk does not always record its merge question, so one about the same held ticket counts too. */
@@ -20,7 +28,7 @@ export function covers(view: DecisionViewJson, entry: NeedItem): boolean {
 export function itemsOf(entries: readonly NeedItem[], decisions: readonly DecisionViewJson[]): Item[] {
   return entries
     .filter((entry) => entry.kind !== "decision" && !decisions.some((view) => covers(view, entry)))
-    .map((entry) => ({ ...entry, id: entry.id ?? `item:${entry.kind}:${entry.text}` }))
+    .map(withId)
     .sort((a, b) => byTime(a.since, b.since));
 }
 

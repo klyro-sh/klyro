@@ -4517,7 +4517,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
     The two can differ, which is accepted: the clerk does not always record the merge question it asked, and then `GET /now/waiting` counts the held ticket and the question, while the Inbox shows them as one.
     The sessions are read on `session` and `changed: sessions`, and every minute; the checks every 10 minutes at most on their timer, since a read the server's cache does not answer runs every check, and never with `remote.full` off.
     Nothing is read signed out.
-    The navigation never reads `GET /now`; only the Inbox and the Board do.
+    The navigation never reads `GET /now`; only the Inbox and the Board do, and only the Inbox's Check now reads `GET /now/summary`.
   - **The tab's title** is the place and "Klyro" ("Shipped · Klyro"), on System the tab's name, with the Inbox count before it ("(2) Shipped · Klyro"), the same on every page.
 - **Track names:** a view names a track by its short name (see "Data and state"), as plain text, with the ref in the element's `title`: the track's heading on the Board (its `title` adds the full issue title, and it adds the ref only where two tracks share a name), on a phone the Board's track picker, its cards and its lines (the ref added by the same rule, and the `title` on the link to the picked track's issue), the groups on Sessions, the track on Shipped (each row, and the open item; its filter adds the ref only where two tracks share a name), the line of a decision with no Related bar, the track's line under Tracks in Settings (with the ref beside it) and a linked track in a Related bar.
   A Sessions table's caption reads `Sessions of <short name> (<ref>)`.
@@ -4713,6 +4713,19 @@ Only what needs the operating system or another tool (installing a scanner, `log
   Its heading counts it ("3 need you").
   Below it a list, each row with its kind (such as "Merge", "Folder trust" or "Decision"), its track and its age, stands beside the open one: the open decisions and the other items oldest first, then "Answered, not acted on yet", then, while "Past answers" is pressed, the past ones among the newest 100.
   Up to 720px wide the open one is a screen of its own with Back.
+  - **Check now** stands beside "Past answers" and shows at once how work is going, from `GET /now/summary`, in a dialog titled "How work is going".
+    The documents call it the Inbox's Check now, since Updates has a "Check now" of its own.
+    Nothing is read before it is pressed; the dialog reads once as it opens and again on "Check again", which keeps the old summary until the new one is there, and never by itself.
+    Closing it ends a read on its way.
+    It shows the age of the summary, **Needs you**, **What slows work down** and **Tracks**, each empty part with one sentence, and runs no action.
+    - A question shows once: an item whose `decision` is a listed decision is left out, as `klyro now` does it.
+      A press on a row closes the dialog and opens that item in the Inbox, or the decision that the list has in its place, and reads `GET /now` again; the page says that the item no longer needs the owner only once that read has answered or failed.
+      The focus is then on the open item's Back up to 720px wide, and else on "Check now".
+    - A signal links to its pull request and ticket.
+      A track shows its name, "Paused", the age of a copy that is not fresh, why it could not be read, and a line for each group with its first 5 tickets, each with its pull request; a ticket that waits names its first 3 open blockers and how many Klyro cannot read.
+    - A ticket opens on the Board, or on its own page where the listener does not serve the Board, and an address that is not safe shows as text.
+    - A read that fails says why, with Try again, above the summary read before.
+    - It also works over Tailscale with `remote.full` off.
   - **What needs the owner** is what `GET /now` lists as `needsYou`: every decision that waits for the owner, and right after them every new device and client the owner has not confirmed (see "Identity", New devices and clients), and after those every misuse of a secret the owner has not settled ("Misuse" in [Injection](#injection)).
     A decision waits while it is not withdrawn, not acted on and not settled, so also an answer without the signature it needs, and one whose signature could not be checked.
     A session at its folder-trust prompt is one item, but not while a signed answer about this very run of it (its name and its start) waits for the clerk; once the clerk acted on that answer, or the question was withdrawn, a session still at its prompt is an item again.
@@ -5697,6 +5710,7 @@ One route table lists every route with its method, path, zod body and answer sch
   What it reads is kept for the Board too.
   The navigation reads it for the number beside Inbox and in the title (see "Web UI").
 - **Summary:** `GET /api/v1/now/summary` (remote rule `read`) answers how work is going now, and `klyro now` prints the same.
+  The Inbox's Check now shows it too (see "Web UI", **Inbox**).
   Plain code makes it (`src/web/summary.ts`) from what `GET /now` answers, with the same kept copies, and from `signals.json`; it asks no model of its own and is kept in no file.
   - **What it holds.**
     `at`, `needsYou` and `sessionsError` are those of `GET /now`.
