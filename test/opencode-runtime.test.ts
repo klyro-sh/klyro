@@ -82,6 +82,8 @@ describe("an ask", () => {
       system: expect.stringContaining("text alone"),
       prompt: "Which one?",
       read: null,
+      // /opt/oc is no folder here.
+      path: "",
       stateDir: paths.stateDir,
       timeoutMs: 290_000,
     });

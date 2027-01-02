@@ -78,6 +78,11 @@ export async function findOpenCode({ command, path, home, stateDir, writable, id
   return safeCommand(command, await safePath(path, roots), roots, id);
 }
 
+/** The one `PATH` for every program of a run: the caller's without the folders a session can write, "" when nothing is left. */
+async function programPath({ path, cwd, home, stateDir, writable }: Pick<OpenCodeProgramSearch, "path" | "home" | "stateDir" | "writable"> & { readonly cwd: string }): Promise<string> {
+  return safePath(path, await sessionWritableRoots({ cwd, stateDir, home, tempRoots: DEFAULT_TEMP_ROOTS, writable }));
+}
+
 /** What `--version` said: `failed` when the call failed, null for output Klyro cannot read. */
 type VersionRead = "failed" | string | null;
 
@@ -200,21 +205,22 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
   const find = (path: string | undefined) =>
     (parts.findProgram ?? findOpenCode)({ command, path, home: ownHome(), stateDir: ownStateDir(), writable, id });
 
+  const pathFor = (path: string | undefined, stateDir: string, cwd = stateDir) => programPath({ path, cwd, home: ownHome(), stateDir, writable });
   const requireModel = (model: string | null) => {
     if (model !== null && model !== provider.model) throw new NotStarted(`it runs only its configured model, ${provider.model}`);
   };
 
   /** Whether Klyro's sandbox would hold a run here. An ask's run and a helper's have the same fields in their policy. */
-  async function confinement(stateDir: string, configDir?: string): Promise<AskIsolation> {
+  async function confinement(where: { readonly stateDir: string; readonly configDir?: string; readonly path: string }): Promise<AskIsolation> {
     try {
       await (parts.refuseManaged ?? refuseManagedHere)();
     } catch (error) {
       return { status: "fail", detail: error instanceof Error ? error.message : String(error) };
     }
     // The check makes files and ports of its own: only which fields are there, and what is in `execute`, is a run's.
-    const folder = join(stateDir, "run");
+    const folder = join(where.stateDir, "run");
     const policy = { read: [folder], write: [folder], execute: [process.execPath], service: { port: 1, socket: join(folder, "relay.sock") }, ownPort: 2 };
-    const { ok, detail } = await (parts.sandboxHolds ?? sandboxHolds)(policy, { stateDir, ...(configDir === undefined ? {} : { configDir }) });
+    const { ok, detail } = await (parts.sandboxHolds ?? sandboxHolds)(policy, where);
     return { status: ok ? "ok" : "fail", detail };
   }
 
@@ -232,17 +238,18 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     requireModel(input.model);
     const stateDir = ownStateDir();
     await requireVersion(run, file, stateDir, remaining, signal);
-    const held = await confinement(stateDir);
+    const path = await pathFor(input.env.PATH, stateDir, cwd);
+    const held = await confinement({ stateDir, path });
     remaining();
     if (held.status !== "ok") throw new NotStarted(held.detail);
-    const ripgrep = await ripgrepFor({ path: input.env.PATH, stateDir, cwd, timeoutMs: remaining(), signal });
+    const ripgrep = await ripgrepFor({ path, stateDir, cwd, timeoutMs: remaining(), signal });
     remaining();
     if ("reason" in ripgrep) throw new NotStarted(ripgrep.reason);
     const system = `${input.system}\n\n${await helperNote(cwd)}`;
     const key = await readKey(secrets, provider.secret);
     const { api, model } = provider;
     const read = { folder: cwd, ripgrep: ripgrep.file, libraries: ripgrep.libraries };
-    return (parts.runOpenCode ?? runOpenCode)({ command: file, api, model, key, system, prompt: input.prompt, read, stateDir, timeoutMs: remaining(), signal });
+    return (parts.runOpenCode ?? runOpenCode)({ command: file, api, model, key, system, prompt: input.prompt, read, path, stateDir, timeoutMs: remaining(), signal });
   }
 
   async function ask(run: Runner, input: AskInput): Promise<AskResult> {
@@ -254,7 +261,7 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     await requireVersion(run, program.file, stateDir, remaining);
     const key = await readKey(secrets, provider.secret);
     const { api, model } = provider;
-    return (parts.runOpenCode ?? runOpenCode)({ command: program.file, api, model, key, system: SYSTEM, prompt: input.prompt, read: null, stateDir, timeoutMs: remaining() });
+    return (parts.runOpenCode ?? runOpenCode)({ command: program.file, api, model, key, system: SYSTEM, prompt: input.prompt, read: null, path: await pathFor(input.env.PATH, stateDir), stateDir, timeoutMs: remaining() });
   }
 
   async function probe(run: ProbeRun): Promise<RuntimeProbe> {
@@ -293,12 +300,13 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     installHint: INSTALL_HINT,
     signInArgs: null,
     probe,
-    askIsolation: (_run, _env, { stateDir, configDir }) => confinement(stateDir, configDir),
+    askIsolation: async (_run, env, { stateDir, configDir }) => confinement({ stateDir, configDir, path: await pathFor(env.PATH, stateDir) }),
     async helperIsolation(_run, env, { stateDir, configDir }) {
-      const held = await confinement(stateDir, configDir);
+      const path = await pathFor(env.PATH, stateDir);
+      const held = await confinement({ stateDir, configDir, path });
       if (held.status !== "ok") return held;
       // No session's folder is known here, so the state folder stands for it.
-      const ripgrep = await ripgrepFor({ path: env.PATH, stateDir, cwd: stateDir, timeoutMs: RIPGREP_CHECK_MS });
+      const ripgrep = await ripgrepFor({ path, stateDir, cwd: stateDir, timeoutMs: RIPGREP_CHECK_MS });
       return "reason" in ripgrep ? { status: "fail", detail: ripgrep.reason } : { status: "ok", detail: `${held.detail}, and rg starts in it` };
     },
     async ask(run, input) {

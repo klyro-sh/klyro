@@ -64,13 +64,14 @@ export async function findRipgrep(search: RipgrepSearch, deps: RipgrepDeps = {})
   try {
     signal?.throwIfAborted();
     const roots = await sessionWritableRoots({ cwd, stateDir, home, tempRoots, writable });
-    const found = await safeCommand("rg", await safePath(path, roots), roots, "");
+    const safe = await safePath(path, roots);
+    const found = await safeCommand("rg", safe, roots, "");
     // The texts of safeCommand name a setting that rg does not have.
     if ("reason" in found) return { reason: NOT_FOUND };
     // What was tried is what the caller gets, so its links are followed once, here, and the place they lead to is checked.
     const file = await realpath(found.file);
     if ((await placeInRoots(file, roots)) !== undefined) return { reason: NOT_FOUND };
-    return await withRunFolder(stateDir, "opencode", (folder) => tryUntilItStarts(file, folder, roots, deadline, signal, { ...deps, clock }));
+    return await withRunFolder(stateDir, "opencode", (folder) => tryUntilItStarts(file, folder, roots, safe, deadline, signal, { ...deps, clock }));
   } catch {
     // The error could quote what was given. An abort is one of them.
     return { reason: signal?.aborted === true ? STOPPED : NOT_TRIED };
@@ -82,6 +83,7 @@ async function tryUntilItStarts(
   file: string,
   folder: string,
   roots: readonly string[],
+  path: string,
   deadline: number,
   signal: AbortSignal | undefined,
   { runSandboxed: runIn = runSandboxed, clock, platform = process.platform }: RipgrepDeps & { readonly clock: Pick<Clock, "now"> },
@@ -104,6 +106,7 @@ async function tryUntilItStarts(
         timeoutMs: Math.min(RUN_MS, left),
         ...(signal === undefined ? {} : { signal }),
       },
+      { path },
     );
     signal?.throwIfAborted();
     if (run.timedOut) return tooSlow;

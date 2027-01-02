@@ -736,7 +736,8 @@ describe("klyro helper on an opencode runtime", () => {
   it("runs a bound helper with the stored key, the session's folder and the account's home folder", async () => {
     const ran = await wired([REVIEWER, ...FILE], OC);
     expect(ran).toMatchObject({ codes: [0], out: "no findings", err: "", reads: 1 });
-    expect(ran.findRipgrep).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ home, stateDir, cwd: records.w1.cwd, path: bin }));
+    // The test's own `bin` is in the temp folder, which a session can write.
+    expect(ran.findRipgrep).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ home, stateDir, cwd: records.w1.cwd, path: "" }));
     expect(ran.runOpenCode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: join(bin, "opencode"), key: "a made-up value", prompt: PROMPT, read: { folder: records.w1.cwd, ripgrep: "/opt/rg", libraries: [] } }));
     expect(JSON.stringify(ran.calls)).not.toContain("a made-up value");
   });

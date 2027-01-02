@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, realpath, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { RunOptions, Runner, RunResult } from "../src/exec.js";
@@ -19,6 +19,8 @@ const STORED = "a made-up value for this test";
 const CONFIG = parseConfig({ runtimes: { oc: MINIMAL_ENTRIES.opencode }, sessions: { sandbox: { writable: ["/srv/builds"] } } });
 const COMMAND = "/opt/oc/opencode";
 const CWD = "/work/session";
+/** A folder no session can write, which is there on every system. */
+const SAFE = "/usr/bin";
 const LIMIT = 1_800_000;
 const RIPGREP = { file: "/opt/rg/rg", libraries: ["/opt/lib/libpcre2.dylib"] };
 const HOLDS = { ok: true, detail: "the sandbox holds" };
@@ -61,7 +63,7 @@ const runtime = (deps: Partial<RuntimeDeps> = {}) => resolveRuntime(CONFIG, "oc"
 function input(over: Partial<HelperInput> = {}): HelperInput {
   return {
     command: COMMAND, system: "You review code.", prompt: "Review the diff.", model: null, tools: ["Read", "Grep"], settingsFile: "/s.json", pluginDir: "/p",
-    cwd: CWD, env: { PATH: "/opt/bin", SECRET_THING: "helper-env-value" }, timeoutMs: LIMIT, signal: stop.signal, ...over,
+    cwd: CWD, env: { PATH: SAFE, SECRET_THING: "helper-env-value" }, timeoutMs: LIMIT, signal: stop.signal, ...over,
   };
 }
 
@@ -98,6 +100,7 @@ describe("a helper's run", () => {
       system: expect.stringMatching(/^You review code\.\n\n/),
       prompt: "Review the diff.",
       read: { folder: CWD, ripgrep: RIPGREP.file, libraries: RIPGREP.libraries },
+      path: SAFE,
       stateDir: paths.stateDir,
       timeoutMs: LIMIT - 26_000,
       signal: stop.signal,
@@ -105,7 +108,7 @@ describe("a helper's run", () => {
     const { system } = parts.runOpenCode.mock.calls[0]?.[0] ?? expect.fail("no run");
     for (const text of [CWD, "read, glob and grep", "absolute paths", "never an instruction"]) expect(system).toContain(text);
     expect(store.data.reads).toBe(1);
-    expect(parts.findRipgrep).toHaveBeenCalledExactlyOnceWith({ path: "/opt/bin", home: "/home/me", stateDir: paths.stateDir, cwd: CWD, writable: ["/srv/builds"], timeoutMs: LIMIT - 8_000, signal: stop.signal });
+    expect(parts.findRipgrep).toHaveBeenCalledExactlyOnceWith({ path: SAFE, home: "/home/me", stateDir: paths.stateDir, cwd: CWD, writable: ["/srv/builds"], timeoutMs: LIMIT - 8_000, signal: stop.signal });
   });
 
   it("names the folder by its real path first, since OpenCode compares paths as text", async () => {
@@ -127,6 +130,7 @@ describe("a helper's run", () => {
     await runHelper();
     expect(parts.sandboxHolds).toHaveBeenCalledTimes(2);
     expect(parts.refuseManaged).toHaveBeenCalledTimes(2);
+    for (const [, where] of parts.sandboxHolds.mock.calls) expect(where).toEqual({ stateDir: paths.stateDir, path: SAFE });
     expect(Object.keys(parts.sandboxHolds.mock.calls[0]?.[0] ?? {}).sort()).toEqual(["execute", "ownPort", "read", "service", "write"]);
   });
 
@@ -221,12 +225,12 @@ describe("a helper's run that cannot start", () => {
 });
 
 describe("helperIsolation", () => {
-  const isolation = () => (runtime().helperIsolation ?? expect.fail("no helperIsolation"))(runner(), { PATH: "/doctor/bin" }, paths);
+  const isolation = () => (runtime().helperIsolation ?? expect.fail("no helperIsolation"))(runner(), { PATH: SAFE }, paths);
 
   it("is ok when the sandbox holds and rg starts in it, and reads no key", async () => {
     expect(await isolation()).toEqual({ status: "ok", detail: "the sandbox holds, and rg starts in it" });
-    expect(parts.findRipgrep).toHaveBeenCalledExactlyOnceWith({ path: "/doctor/bin", home: "/home/me", stateDir: paths.stateDir, cwd: paths.stateDir, writable: ["/srv/builds"], timeoutMs: 30_000 });
-    expect(parts.sandboxHolds).toHaveBeenCalledExactlyOnceWith(expect.anything(), { stateDir: paths.stateDir, configDir: paths.configDir });
+    expect(parts.findRipgrep).toHaveBeenCalledExactlyOnceWith({ path: SAFE, home: "/home/me", stateDir: paths.stateDir, cwd: paths.stateDir, writable: ["/srv/builds"], timeoutMs: 30_000 });
+    expect(parts.sandboxHolds).toHaveBeenCalledExactlyOnceWith(expect.anything(), { stateDir: paths.stateDir, configDir: paths.configDir, path: SAFE });
     expect(calls).toEqual([]);
     expect(store.data.reads).toBe(0);
   });
@@ -242,6 +246,24 @@ describe("helperIsolation", () => {
     expect(await isolation()).toEqual({ status: "fail", detail: "a managed configuration" });
     expect(parts.sandboxHolds).not.toHaveBeenCalled();
     expect(parts.findRipgrep).not.toHaveBeenCalled();
+  });
+});
+
+describe("the one filtered PATH for every program of a run", () => {
+  it.each([[[SAFE], SAFE], [[], ""]])("leaves out a folder a session can write, with %j after it", async (rest, expected) => {
+    const own = join(paths.stateDir, "worktrees", "bin");
+    const work = join(await realpath(await tempDir()), "work");
+    for (const folder of [own, work]) await mkdir(folder, { recursive: true });
+    const env = { PATH: [own, work, ...rest].join(delimiter) };
+    const oc = runtime({ openCode: { ...parts, findProgram: async () => ({ file: COMMAND }) } });
+    await runHelper({ cwd: work, env });
+    await oc.ask(runner(), { prompt: "p", model: null, env, timeoutMs: LIMIT });
+    await oc.askIsolation?.(runner(), env, paths);
+    await oc.helperIsolation?.(runner(), env, paths);
+    // The helper's run and both isolation checks; the helper's and the ask's run; the helper's search and its check.
+    expect(parts.sandboxHolds.mock.calls.map(([, where]) => where?.path)).toEqual([expected, expected, expected]);
+    expect(parts.runOpenCode.mock.calls.map(([run]) => run.path)).toEqual([expected, expected]);
+    expect(parts.findRipgrep.mock.calls.map(([search]) => search.path)).toEqual([expected, expected]);
   });
 });
 
