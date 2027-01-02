@@ -1945,7 +1945,7 @@ Then the pull request is read fresh, never from the clerk's cached read, and ref
 The clerk does nothing with the two results yet.
 
 - **Scan (code only).**
-  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), cve-lite over the JavaScript and Python ones among them (see **CVE Lite** below), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` finding for each file it read only in part (see **Record** below).
+  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), cve-lite over the JavaScript and Python ones among them (see **CVE Lite** below), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` or `not-parsed` finding for each file it read only in part or not at all (see **Record** below).
   Klyro's own code then looks for the values of the secret store (see **Stored secrets** below).
   Each scanner runs through the Runner with a timeout.
   The scan accepts only a worktree of Klyro's own clone (see **Git** below).
@@ -2164,7 +2164,9 @@ The clerk does nothing with the two results yet.
   semgrep gives each rule 180 seconds per file (`--timeout 180`; its own 5 seconds fails large files on a busy machine), within the run's 10 minutes, and gives up on a file after one rule ran out of time (`--timeout-threshold 1`), since that already fails the scan.
   A file semgrep read only in part (a `PartialParsing` warning: its parser does not know a syntax in it) still counts as scanned, but becomes one high `partial-parse` finding for that file, on changed lines or not, which needs a disposition like any other.
   The lines semgrep names are not all it may have missed, and a changed line can put the error on another line, so whoever settles it reads all the PR's changes to the file for what the scan would have caught.
-  A partial parse of a file semgrep does not name fails the scan.
+  A file it could not parse at all (a `Syntax error` warning that names the file) becomes one high `not-parsed` finding in the same way, so the other files keep their results.
+  Where semgrep is in `qualityGate.requiredScanners`, no disposition settles a `not-parsed` finding, and the gate stays closed.
+  A parse error of a file semgrep does not name fails the scan, and so does one it gives as an error and not as a warning.
   This does not cover code semgrep's parser misreads without reporting an error; the security review is the check there.
   Sessions never set these statuses by hand: the guard refuses `gh api …/statuses/` and the same call through curl, wget or httpie.
   `klyro check report --kind proof --file <result.json>` records a `klyro prove` result as the `klyro/proof` status instead; see Proof.
