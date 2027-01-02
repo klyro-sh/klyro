@@ -50,10 +50,13 @@ export type EnvironmentCommand = Pick<EnvironmentCommandContent, "command" | "pr
 
 /** What a worker gets. */
 export type TicketEnvironment =
-  | { readonly kind: "none" }
+  /** `binding` is the track's when it is bound to none on purpose, and absent when neither the track nor the repo has one. */
+  | { readonly kind: "none"; readonly binding?: BindingTarget }
   | {
       readonly kind: "environment";
       readonly name: string;
+      /** The binding that gives it. */
+      readonly binding: BindingTarget;
       /** The entries that count. */
       readonly secrets: readonly EnvironmentSecret[];
       /** The names of the others, each with why it does not count. */
@@ -62,7 +65,8 @@ export type TicketEnvironment =
       readonly commands: readonly EnvironmentCommand[];
       readonly refusedCommands: readonly { readonly command: string; readonly why: string }[];
     }
-  | { readonly kind: "refused"; readonly why: string };
+  /** `binding` does not count; `environment` is the one it names. */
+  | { readonly kind: "refused"; readonly why: string; readonly binding: BindingTarget; readonly environment: string };
 
 /** An entry as it is stored, with the time it was signed at; `why` says why it does not count, and is absent when it does. */
 export type EntryView = EnvironmentSecret & { readonly at: string; readonly why?: string };
@@ -173,14 +177,16 @@ export class EnvironmentStore {
   async forTicket(track: TicketRef, repo: string): Promise<TicketEnvironment> {
     const { file } = await this.read();
     const binding = this.bindingOf(file, { kind: "track", target: ticketIdentity(track) }) ?? this.bindingOf(file, { kind: "repo", target: parseRepoName(repo) });
-    if (binding === undefined || binding.environment === null) return { kind: "none" };
-    const { environment } = binding;
+    if (binding === undefined) return { kind: "none" };
+    const { environment, kind, target } = binding;
+    if (environment === null) return { kind: "none", binding: { kind, target } };
     const why = await this.bindingProblem(file, binding);
-    if (why !== undefined) return { kind: "refused", why: `the binding of ${describeTarget(binding)} does not count: ${why}` };
+    if (why !== undefined) return { kind: "refused", why: `the binding of ${describeTarget(binding)} does not count: ${why}`, binding: { kind, target }, environment };
     const [entries, commands] = await Promise.all([this.entriesOf(file, environment), this.commandsOf(file, environment)]);
     return {
       kind: "environment",
       name: environment,
+      binding: { kind, target },
       secrets: entries.filter((entry) => entry.why === undefined).map(({ at: _at, ...entry }) => entry),
       refused: entries.flatMap(({ secret, why: problem }) => (problem === undefined ? [] : [{ secret, why: problem }])),
       commands: commands.filter((command) => command.why === undefined).map(({ at: _at, ...command }) => command),

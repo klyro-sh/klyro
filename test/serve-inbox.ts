@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { Inbox } from "../src/decisions/inbox.js";
+import { Inbox, type SecretRequestGate } from "../src/decisions/inbox.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
 import { mcpWriteServices } from "../src/commands/mcp.js";
 import { type ContextDeps, identityCodes, signInConfig } from "../src/context.js";
@@ -64,7 +64,7 @@ export function watched(deps: Omit<OpenSessionsDeps, "every">) {
 }
 
 /** The localhost page's server over a folder of its own, closed after the test. */
-export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; mcp?: Partial<McpServices>; terminal?: (open: OpenSessions) => NonNullable<InboxServerDeps["terminal"]>; feedDeps?: Partial<LiveFeedDeps>; log?: (line: string) => void } = {}) {
+export async function serve(options: { secretRequests?: SecretRequestGate; onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; mcp?: Partial<McpServices>; terminal?: (open: OpenSessions) => NonNullable<InboxServerDeps["terminal"]>; feedDeps?: Partial<LiveFeedDeps>; log?: (line: string) => void } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -88,6 +88,7 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     passkeys,
     registry,
     events,
+    ...(options.secretRequests !== undefined ? { secretRequests: options.secretRequests } : {}),
     blindPick: async () => ({ state: "failed", error: "off" }),
     url: "http://localhost/inbox",
     now: () => clock.now(),

@@ -694,7 +694,7 @@ const OUTSIDE_CALL_FIRST = new RegExp(`^${OUTSIDE_CALL.source}`);
  * FORMER_OUTSIDE_COMMANDS gets, as the title of `gh pr create` is, and their
  * longer text comes from a file the command checks itself.
  */
-export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
+export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker need-secret", "worker report"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
 const FREE_TEXT_CALL = outsideCallPattern(FREE_TEXT_COMMANDS.map((c) => `klyro ${c}`));
 /** Command and process substitution, read from the whole call with its quotes: inside quotes too, as Claude Code keeps such a call in the sandbox. */

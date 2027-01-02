@@ -245,13 +245,13 @@ describe("a start", () => {
 
   it("notes a refused binding, a refused entry, an entry without a value and a host outside the list", async () => {
     const w = await world();
-    w.environments.answer = { kind: "refused", why: "the binding does not count" };
+    w.environments.answer = { kind: "refused", why: "the binding does not count", binding: { kind: "track", target: "acme/app#1" }, environment: "prod" };
     expect((await w.start()).notes).toEqual(["no secrets: the binding does not count"]);
     expect(await w.egress()).not.toHaveProperty("secrets");
     await w.svc.stop(W);
 
     const refused = [{ secret: "old", why: "it is not signed" }];
-    const answer = (secrets: EnvironmentSecret[]) => ({ kind: "environment", name: "prod", secrets, refused, commands: [], refusedCommands: [] }) as const;
+    const answer = (secrets: EnvironmentSecret[]) => ({ kind: "environment", name: "prod", binding: { kind: "track", target: "acme/app#1" }, secrets, refused, commands: [], refusedCommands: [] }) as const;
     w.environments.answer = answer([]);
     expect((await w.start()).notes).toEqual(["no secret old: it is not signed"]);
     expect(await w.egress()).not.toHaveProperty("secrets");

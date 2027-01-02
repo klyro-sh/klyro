@@ -1,15 +1,16 @@
 import type { EventBus } from "../events/bus.js";
 import { ASK_FIRST_GATES, type DecidableAskFirst, type KlyroConfig, STRICT_TRIAGE_MERGE_RULES, type TriageMergeRules } from "../config.js";
 import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
-import { parseTicketRef, sameTicket } from "../refs.js";
+import { Refusal } from "../refusal.js";
+import { parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { DeviceKeyStore } from "../identity/device-keys.js";
 import { ONE_SHOT_TIMEOUT_MS } from "../one-shot-ask.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isSectionQuestion, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, TRIAGE_QUESTION_PREFIX } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isSectionQuestion, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, SECRET_ADDED, SECRET_REQUEST_PREFIX, TRIAGE_QUESTION_PREFIX } from "./model.js";
 import { SECTION_QUESTION_PREFIX } from "./section-question-id.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
-import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
+import { answerProblem, checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
 
 /** The record of a decision made without asking could not be read or written, so the owner must be asked. */
 export class RecordFailedError extends Error {
@@ -17,6 +18,14 @@ export class RecordFailedError extends Error {
     super(`the gate-skipped event could not be recorded: ${(cause as Error).message}`, { cause });
     this.name = "RecordFailedError";
   }
+}
+
+/** What the answer to a worker's request for a secret is checked with (src/sessions/need-secret.ts). */
+export interface SecretRequestGate {
+  /** What is missing before a worker of the ticket can get the secret at the host; empty when nothing is. Rejects when that cannot be read. */
+  missing(wanted: { readonly track: TicketRef; readonly ticket: TicketRef; readonly secret: string; readonly host: string }): Promise<readonly string[]>;
+  /** Whether a note holds a stored value, or could not be checked. */
+  note(text: string): Promise<"clean" | "secret" | "unread">;
 }
 
 export interface InboxDeps {
@@ -30,6 +39,8 @@ export interface InboxDeps {
   /** Reads `selfImprovement.requireSignature` afresh, for the questions about the triage's pull requests. Without it, their answers count only signed. */
   readonly triageMergeRules?: () => Promise<TriageMergeRules>;
   readonly events: Pick<EventBus, "append" | "read">;
+  /** Without it, a request for a secret can only be declined, without a note. */
+  readonly secretRequests?: SecretRequestGate;
   /** Runs the second, blind pick on an important decision. */
   readonly blindPick: (decision: Decision) => Promise<BlindPick>;
   /** Where the owner answers, for messages. */
@@ -99,9 +110,11 @@ export class Inbox {
    * A "trust-folder" decision, and one whose id starts with `accept-` (a
    * result acceptance), `finding-` (a held review finding), `close-track-` (a finished track), `approve-section-` (a changed approved section) or `merge-triage-` (a pull
    * request of the triage, marked `triage`), or whose session is "clerk", such as the merge question, are posted only by Klyro's clerk (`clerk: true`), never by a session.
+   * A request for a secret is posted only by `klyro worker need-secret` (`secretRequest: true`), and not by the clerk either.
    */
-  async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
+  async post(input: unknown, options: { fresh?: boolean; clerk?: boolean; secretRequest?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
     if (options.clerk !== true) refuseClerkOnly(input);
+    if (options.secretRequest !== true) refuseSecretRequest(input);
     const result = await this.deps.store.post(input, options.fresh !== undefined ? { fresh: options.fresh } : {});
     // Only the post that created it runs the pick; a repeated post leaves it alone.
     if (result.created && result.decision.blindPick?.state === "pending") {
@@ -125,6 +138,7 @@ export class Inbox {
    */
   async recordDecided(input: unknown, askFirst: DecidableAskFirst, session: string): Promise<{ recommended: string; recorded: "new" | "already" }> {
     refuseClerkOnly(input);
+    refuseSecretRequest(input);
     const posted = normalise(checkedPost(input));
     const track = parseTicketRef(posted.track);
     const { recommended } = posted;
@@ -213,6 +227,37 @@ export class Inbox {
   }
 
   /**
+   * The rule on the answer to a request for a secret, wherever it comes from: "added" only once the secret is ready
+   * and without a note, and no note that holds a stored value. No refusal repeats the note.
+   */
+  private async checkRequestAnswer(decision: Decision, { chosen, digest }: AnswerRequest, note: string): Promise<void> {
+    const { posted } = decision;
+    const { secretRequest: wanted, ticket } = posted;
+    if (wanted === undefined || ticket === undefined) return;
+    // First what refuses any answer, such as one to a decision that is settled: the store repeats it under its lock.
+    answerProblem(decision, { chosen, digest });
+    const gate = this.deps.secretRequests;
+    if (chosen !== SECRET_ADDED) {
+      if (note === "") return;
+      const held = (await gate?.note(note)) ?? "unread";
+      if (held === "unread") throw new DecisionError("the note could not be checked; answer without one");
+      if (held === "secret") throw new DecisionError("the note holds a stored secret; answer without it");
+      return;
+    }
+    if (note !== "") throw new DecisionError("this answer takes no note; never put a value here");
+    const unknown = `Klyro cannot tell whether ${wanted.secret} is ready, so the decision stays open`;
+    if (gate === undefined) throw new DecisionError(unknown);
+    let missing: readonly string[];
+    try {
+      missing = await gate.missing({ track: parseTicketRef(posted.track), ticket: parseTicketRef(ticket), ...wanted });
+    } catch (error) {
+      // Any other error's text could hold anything.
+      throw new DecisionError(error instanceof Refusal ? `${unknown}: ${error.message}` : unknown);
+    }
+    if (missing.length > 0) throw new DecisionError(`${wanted.secret} is not ready for ${wanted.host}, so the decision stays open: ${missing.join("; ")}`);
+  }
+
+  /**
    * Records the owner's answer. One that must be signed is refused without
    * a valid passkey signature, so from the terminal only unsigned answers
    * go through. From a page, an answer to a merge question is signed once the
@@ -229,6 +274,7 @@ export class Inbox {
   async answer(id: string, request: AnswerRequest, signer?: Signer, client?: string): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
     const decision = await this.deps.store.get(id);
     const note = request.note?.trim() ?? "";
+    await this.checkRequestAnswer(decision, request, note);
     const tracks = await this.deps.registry.list();
     const required = signatureRequired(decision, tracks, await this.triageSignedFor([decision]));
     const remoteTriage = !required && signedFromAfar(decision, request.by);
@@ -383,6 +429,14 @@ function refuseClerkOnly(input: unknown): void {
   }
 }
 
+/** Throws when anyone but `klyro worker need-secret` posts a request for a secret, in any form. */
+function refuseSecretRequest(input: unknown): void {
+  const marked = input !== null && typeof input === "object" && (input as Record<string, unknown>).secretRequest !== undefined;
+  if (marked || claimsReservedPrefix(input, SECRET_REQUEST_PREFIX)) {
+    throw new DecisionError(`only \`klyro worker need-secret\` asks the owner for a secret; nobody else posts a decision with "secretRequest", or one whose id starts with "${SECRET_REQUEST_PREFIX}"`);
+  }
+}
+
 /**
  * The "ask me first" item of a decision that the owner's gates let a manager
  * decide without asking, or undefined when it asks: only the items of
@@ -416,7 +470,7 @@ function isTriageInput(input: unknown): boolean {
   return (input as Record<string, unknown>).triage !== undefined || claimsReservedPrefix(input, TRIAGE_QUESTION_PREFIX);
 }
 
-/** Whether a posted decision's id starts with `prefix`, a prefix only Klyro's clerk uses, in any case. */
+/** Whether a posted decision's id starts with `prefix`, a prefix Klyro keeps for itself, in any case. */
 function claimsReservedPrefix(input: unknown, prefix: string): boolean {
   if (input === null || typeof input !== "object") return false;
   const id = (input as Record<string, unknown>).id;

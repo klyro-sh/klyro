@@ -95,6 +95,7 @@ export const CRYPTO_INVENTORY = [
       "src/runtimes/claude-code/plugin.ts",
       "src/runtimes/codex/session-hooks.ts",
       "src/sessions/activity.ts",
+      "src/sessions/need-secret.ts",
       "src/sessions/service.ts",
       "src/tickets/brief.ts",
       "src/tracks/service.ts",

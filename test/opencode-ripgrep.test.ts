@@ -1,5 +1,5 @@
 import { chmod, mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SandboxedCall, SandboxedRun, SandboxPolicy } from "../src/platform/process-sandbox.js";
 import { findRipgrep, type RipgrepDeps, type RipgrepSearch } from "../src/runtimes/opencode/ripgrep.js";
@@ -93,6 +93,16 @@ describe("an rg that starts", () => {
     expect(call.cwd.startsWith(join(state, "run", "opencode-"))).toBe(true);
     expect(policy).toEqual({ read: [call.cwd], write: [], execute: [rg] });
     expect(call).toEqual({ program: rg, args: ["--version"], cwd: call.cwd, env: { HOME: call.cwd, PATH: "/usr/bin:/bin" }, timeoutMs: 15_000, signal });
+  });
+
+  it("starts in a sandbox that gets the PATH without the folders a session can write", async () => {
+    const paths: unknown[] = [];
+    const runSandboxed: RipgrepDeps["runSandboxed"] = async (_policy, _call, deps) => {
+      paths.push(deps?.path);
+      return started;
+    };
+    expect(await find({ path: [await folder("session", "bin"), bin].join(delimiter) }, { runSandboxed })).toEqual({ file: rg, libraries: [] });
+    expect(paths).toEqual([bin]);
   });
 
   it("is given with the libraries macOS's loader asked for, by their real paths and in that order", async () => {

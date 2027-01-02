@@ -80,7 +80,7 @@ Run `klyro doctor` again. Now the rows `runtime desk` and `sandbox` must be ok. 
 
 - The manager and the triage need Claude Code.
 - A worker needs Claude Code, or Codex CLI as a preview.
-- A read-only helper may run on Claude Code or Codex CLI. There are four: `klyro-brief-reviewer`, `klyro-code-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`.
+- A read-only helper may run on Claude Code, Codex CLI or OpenCode, which no real OpenCode has run. There are four: `klyro-brief-reviewer`, `klyro-code-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`.
 - The other helpers run in their session and have no runtime of their own.
 - A worker on Codex runs all four read-only helpers with `klyro helper`. One that is bound to no runtime then runs on the worker's own model. That is why the example binds both of the worker's reviewers: a model that reviews its own work is no second opinion.
 

@@ -16,8 +16,8 @@ import { saysSandboxMissing } from "./sandbox-missing.js";
 /**
  * One OpenCode run, from the prompt to the answer (SPEC.md "OpenCode"): the
  * key relay outside the sandbox, OpenCode's server and the run that asks it
- * inside. An ask of the `opencode` runtime (./index.ts) starts it. No real
- * OpenCode has run it.
+ * inside. An ask and a helper's run of the `opencode` runtime (./index.ts)
+ * start it. No real OpenCode has run it.
  *
  * What differs between macOS and Linux here (the managed paths, the relay's
  * address, the ports) is about OpenCode, so it stays in this file and not in
@@ -32,6 +32,8 @@ export interface OpenCodeRunInput extends Pick<OpenCodeLaunchInput, "api" | "mod
   readonly prompt: string;
   /** Null for an answer without tools, or the folder the model may read, the program file `rg` and the libraries the sandbox must open for it, all absolute paths. */
   readonly read: (NonNullable<OpenCodeLaunchInput["read"]> & { readonly libraries: readonly string[] }) | null;
+  /** Where the sandbox's own program is looked for: a `PATH` without the folders a session can write, "" when nothing is left. */
+  readonly path: string;
   /** Klyro's state folder, where the run's folder is made. */
   readonly stateDir: string;
   /** For everything from the call to the answer. */
@@ -91,7 +93,7 @@ export async function runOpenCode(input: OpenCodeRunInput, deps: OpenCodeRunDeps
 /** The run in its own folder, with real paths. Throws when it could not start or was stopped. */
 async function runIn(
   folder: string,
-  { command, api, key, model, system, prompt, read, timeoutMs, signal }: OpenCodeRunInput,
+  { command, api, key, model, system, prompt, read, path, timeoutMs, signal }: OpenCodeRunInput,
   { startRelay = startKeyRelay, runSandbox = runSandboxedWithServer, freePort = findFreePort, clock, platform }: OpenCodeRunDeps & { readonly clock: Pick<Clock, "now">; readonly platform: System },
   deadline: number,
 ): Promise<AskResult> {
@@ -130,6 +132,7 @@ async function runIn(
         ...(signal === undefined ? {} : { signal }),
       },
       { program: command, args: launch.serveArgs, readyLine: `server listening on http://127.0.0.1:${ports.own}`, readyMs: READY_MS },
+      { path },
     );
     // Before the relay closes: an abort from here on changes nothing.
     signal?.throwIfAborted();

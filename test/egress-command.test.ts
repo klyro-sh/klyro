@@ -232,7 +232,7 @@ describe("klyro egress serve", () => {
     expect(sources.store).toBe(secretStore);
     await mkdir(paths.configDir, { recursive: true });
     await writeFile(join(paths.configDir, "environments.json"), JSON.stringify({ version: 1, environments: {}, tracks: { "acme/app#1": { environment: null } }, repos: {} }));
-    expect(await sources.environments.forTicket(parseTicketRef("acme/app#1"), "acme/app")).toEqual({ kind: "none" });
+    expect(await sources.environments.forTicket(parseTicketRef("acme/app#1"), "acme/app")).toEqual({ kind: "none", binding: { kind: "track", target: "acme/app#1" } });
   });
 
   it("is a command that the help does not list, that leaves no line in the activity log, and that only the egress job runs", async () => {
