@@ -5681,6 +5681,7 @@ One route table lists every route with its method, path, zod body and answer sch
     Only the first 100 files of a PR are looked at: when a larger PR has no changelog entry among them, `change` is left out.
     No model runs for it.
 - **Settings help:** `GET /api/v1/settings/help` (remote rule `read`) answers the help catalogue for every config key and track switch, the same entries `klyro config explain` prints.
+  The first sentence of each entry has at most 120 characters, since a row of the Settings page shows it alone.
   It holds help text and defaults from the schema, never a value the owner set.
 - **Versions:** `GET /api/v1/meta` (remote rule `read`) answers `{ version, apiVersion, oldestAppApi }`: Klyro's version as `klyro --version` prints it, the API's version, and the oldest API version a mobile app may be built for, `"1"` today.
   It calls no GitHub and names no path, host or commit.
