@@ -285,7 +285,7 @@ Codex CLI answers one-shot prompts, runs read-only helper agents and, as a previ
 | Turn its events into activity events | Maps the runtime's own events into Klyro's activity records. Today: the plugin's hooks that "Session watch", Activity lists: SessionStart, UserPromptSubmit, Notification, Stop, StopFailure and SessionEnd. `src/runtimes/claude-code/hooks.ts` is their adapter: it reads each hook's input as a neutral hook event (`HookEvent`), and the hooks record only those events. A hook command names the runtime kind that sends the call, `klyro hook <name> --runtime <kind>`; without `--runtime` it is Claude Code's. `src/runtimes/hook-adapters.ts` holds the adapter of each kind: `claude-code` and `codex` (`src/runtimes/codex/hooks.ts`), whose hooks the settings file of a session on Codex registers. A kind without an adapter records nothing. |
 | Apply a guard decision before a tool runs | Runs Klyro's guard before every tool call and refuses the call when the guard says so. Today: the plugin's PreToolUse hooks; `src/runtimes/claude-code/hooks.ts` reads their input as a tool-call event and writes the guard's refusal as Claude Code's deny. With `--runtime codex` the guard reads Codex's `Bash` and `apply_patch` calls, every file of a patch included, and answers in Codex's format; there one hook, `guard-tool`, judges every tool and refuses the ones it does not know (see "Codex CLI", "The hooks of a session"). On every kind but `claude-code`, `guard-bash`, `guard-file`, `guard-tool` and `ask` fail closed ("Session sandbox", "Not covered"). |
 | Find transcripts and token-usage records | Says where a session's and its helpers' transcripts are, and how many tokens each model call used. Today: Claude Code's transcript files, read by `src/runtimes/claude-code/transcripts.ts` (the runtime's `transcripts` source), and Codex CLI's session files, read by `src/runtimes/codex/transcripts.ts`. |
-| Tell the weekly usage | Optional (`weeklyUsage`). Says how much of the account's weekly usage is spent, in percent, when the week resets, and when a session last reported it; nothing when that is not known or the week is over. It makes no request and reads no credential. Today: Claude Code's, from `weekly-usage.json` ("Data and state"), which the status line command of Klyro's own sessions writes (`src/runtimes/claude-code/status-line.ts`; see "Session sandbox"). The other kinds do not have it, and nothing shows or uses the number yet. |
+| Tell the weekly usage | Optional (`weeklyUsage`). Says how much of the account's weekly usage is spent, in percent, when the week resets, and when a session last reported it; nothing when that is not known or the week is over. It makes no request and reads no credential. Today: Claude Code's, from `weekly-usage.json` ("Data and state"), which the status line command of Klyro's own sessions writes (`src/runtimes/claude-code/status-line.ts`; see "Session sandbox"), and Codex CLI's, from the `token_count` events in the session files of Klyro's own Codex sessions (`src/runtimes/codex/weekly-usage.ts`): of the 20 files modified last, at most 8 days ago, the last weekly window of each, and of those the highest percentage among the newest and the ones at most an hour older or of the same week ("Codex CLI", **Session files**). The other kinds do not have it, and nothing shows or uses the number yet. |
 | Render the security policy | Writes Klyro's one security policy (the file deny rules, the Bash sandbox, the network allowlist; see "Session sandbox") into the runtime's own config. Today: the session's `settings.json`. Codex CLI: one plain object with everything the policy says, from which a worker's permission profile is made (see "Codex CLI"). |
 | Deliver the role's rules, skills, additions and helper agents | Gives the session Klyro's rules, its role's skills, the owner's additions and the helper agents (see "Roles", Delivery). Today: `AgentRuntime.delivery` (`src/runtimes/claude-code/plugin.ts`): the Klyro plugin, the shared rules followed by the `plugin/rules/claude-code.md` appendix, and `--append-system-prompt`. Codex CLI: no plugin; the `session-start` hook prints the rules, `plugin/rules/codex.md` and the role's whole playbook (see "Codex CLI", "What a session reads"). |
 | List its models and effort levels | Names the models and effort levels a role on it may use. Today: `CLAUDE_CODE_CATALOG` in `src/runtimes/claude-code/index.ts`: the models `haiku`, `sonnet`, `opus` and `fable` (any other model id also passes) and the effort levels `low` to `max`. Codex CLI: any model id passes, and the effort levels are `low`, `medium`, `high` and `xhigh`. OpenCode and Local Pi: only the model their entry names, and no effort level. |
@@ -541,6 +541,13 @@ The worker is a preview: everything about a session is written from Codex's sour
   What leaves the reader is numbers, times, ids, folder names, a cleaned model id and an escaped helper type.
   A helper's file counts under the session that started it, wherever the helper ran; of a thread the owner took back to an earlier turn, only the newest file counts.
   A conversation is resumed only from the session's own file, when that file and the thread's newest one name the session's folder.
+  Klyro also reads the account's weekly usage from them (`src/runtimes/codex/weekly-usage.ts`, from the same source; no real session file has confirmed it).
+  It takes the 20 files modified last, none changed more than 8 days ago, and in each reads back at most 2 MB from the end to the last `token_count` event with a weekly window: 10080 minutes, give or take 5%, of the account's own limit (`limit_id` missing, null or `codex`).
+  A file whose window has no percentage that is a finite number of 0 or more, or no reset within the next 8 days, gives nothing.
+  A percentage above 100 counts as Codex reports it.
+  Helpers' files and every file of a thread count here.
+  Codex repeats a session's last known limits with a new time, so the newest number can be an old one: Klyro answers with the highest percentage among the newest event, those at most an hour older, and older ones whose reset is within 10 minutes of the newest one's.
+  Only that percentage and the times of its event and its reset leave this reader.
   Compressed and archived files are not read.
 - **The sessions' home folder.**
   Codex reads its settings, sign-in, hooks, MCP servers and rules from one folder, and no option leaves the owner's out: they would run outside the session's sandbox, and an owner hook Codex was not told to trust would stop an unattended start.
@@ -2477,6 +2484,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#699 | The role's name and its settings, in [The author role](#the-author-role) and [Roles](#roles) |
 | klyro-sh/klyro#813 | What an author may read, write, run and reach, and the refusal to start without a sandbox, in [The author role](#the-author-role). Built |
 | klyro-sh/klyro#1020 | The refusals of the command line and the guard, what an author is told at its start and when it asks, and the first `track-author` skill, in [The author role](#the-author-role). Built |
+| klyro-sh/klyro#1161 | What an author's launch leaves out: the owner's and a repository's own setup, every tool but seven, and the reads of other sessions' files, in [The author role](#the-author-role). Built |
+| klyro-sh/klyro#1162 | The trial of an author's command line, settings and deny rules on a real Claude Code, the macOS Keychain included, in [The author role](#the-author-role) |
 | klyro-sh/klyro#811 | Starting, stopping, listing and restoring an author session, and its cost per role, in [The author role](#the-author-role) |
 | klyro-sh/klyro#812 | The checkouts, the idle stop and the cost of each draft, in [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
@@ -2542,11 +2551,27 @@ Its settings (see "Roles") and its security policy are built; nothing can start 
   - *What it is told.*
     At its start the author gets the shared rules, its draft and the skill `track-author`, a short first version that klyro-sh/klyro#702 replaces with the playbook.
     It asks the owner in its conversation: the refusal of the question tool says so, and a last message that asks something ends its turn as usual.
-  - *What it can still read, which is open:* every file of the owner's that no deny rule names, as every session can: Klyro's other clones and worktrees, the event files and the transcripts of other sessions among them.
+  - *What its launch leaves out:* the owner's own setup of the runtime and that of a repository it reads, either of which could name a program that runs outside the sandbox, such as a hook or a local MCP server.
+    `confinedRole` in `src/runtimes/capabilities.ts` is true for `track-author` alone, and a runtime that cannot start a confined session throws.
+    On Claude Code the command line has `--tools Bash,Read,Edit,Write,Grep,Glob,Skill`, so that a tool a later version adds is not there, `--setting-sources ""` and `--strict-mcp-config`.
+    Its settings have `disableClaudeAiConnectors`, `disableBundledSkills` and `claudeMdExcludes` with `**`, and the variable `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which takes the credentials Claude Code recognizes out of the environment of the commands it starts.
+    Settings that the machine's administrator manages still load, and the tool `EndConversation` stays.
+    A restore takes a command line only when it is confined exactly as its role is (`confinedAsRole` in `src/sessions/launch-record.ts`).
+  - *What it may not read,* beside what no session may: everything Klyro keeps directly below its state folder (`AUTHOR_CLOSED_STATE` in `src/sessions/sandbox.ts`), Klyro's clones and worktrees, the event files and the logs among it, and what Claude Code keeps of every session in `~/.claude`: `projects/`, `file-history/` and `history.jsonl` (`AUTHOR_CLOSED_HOME`).
+    Of the state folder three stay open (`AUTHOR_OPEN_STATE`): `memory/`, which `klyro recall` reads, `role-plugin/`, from which the session loads its skills, and `authors/`, for the author's own folder (klyro-sh/klyro#811) and its checkouts (klyro-sh/klyro#812).
+    What no list names is closed too: when an author's settings are built, `sessionSecurityPolicy` in `src/sessions/service.ts` reads what stands directly below the state folder, and each entry in no list gets a read rule for itself and one for everything in it.
+    Lock files, the temporary files of an atomic write and doctor's probe come and go, so a regular file with such a name gets none.
+    No author starts when that folder cannot be read, or when an entry in no list is a link or has a character in its name other than a letter, a digit, a dot, a dash or an underscore, since a rule might not close it; the refusal names it and says to move or rename it.
+    An entry that no list names stays readable when it is first written while an author runs, until the author's next start: klyro-sh/klyro#811 decides whether a running author ends then.
+    So the lists stay, and a test fails until a name that Klyro's code newly joins to the state folder is in one of them.
+    An unknown entry that appears or goes between a start and a restore changes the settings, so the restore is refused and the owner starts the author again.
+  - *What it can still read:* every other file of the owner's that no deny rule names, as every session can, and the temp folder, where other sessions leave files.
     What it learns there can reach a draft.
-    klyro-sh/klyro#811 closes the reads of those four before it starts an author, except for the author's own folder and the checkouts of klyro-sh/klyro#812.
+    klyro-sh/klyro#811 decides whether an author gets a temp folder of its own.
+    The rules for transcripts name `~/.claude` only: klyro-sh/klyro#811 refuses a start when `CLAUDE_CONFIG_DIR` names another folder or `~/.claude` is a link.
   - *The macOS Keychain* is held by those deny patterns only, not by the sandbox: a script that asks it gets past them.
-    klyro-sh/klyro#811 closes it for an author, or refuses the start while it answers.
+    An author does not start while the Keychain answers it: klyro-sh/klyro#1162 tries whether it does, and klyro-sh/klyro#811 closes it or checks it before each start.
+  - *Not tried on a real Claude Code yet:* any of this; klyro-sh/klyro#1162 does.
 - **What it never does.**
   It never starts or claims work, and never approves or publishes.
 - **How many.**
@@ -7301,6 +7326,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   `klyro worker push` and `fetch` take the worktree from the session's record, never the working folder, check its `.git` pointer as the janitor does, run with the clone's git folder named, keep TLS verified, and refuse a clone with alternate object stores.
 - **Bash sandbox, track authors.**
   A track author's settings turn on the same sandbox with no folder, no host and no command outside it, whatever the owner's settings add, and also deny the web tools and every MCP server ("[The author role](#the-author-role)").
+  They also deny the reads in `AUTHOR_CLOSED_STATE` and `AUTHOR_CLOSED_HOME` and of every entry of the state folder that no list names, load no connector, no bundled skill and no `CLAUDE.md` (`disableClaudeAiConnectors`, `disableBundledSkills`, `claudeMdExcludes`), and set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`.
   Nothing starts one yet.
 - **Credentials as processes.**
   A few commands run outside a worker's sandbox (Claude Code's `excludedCommands`, from the list `EXCLUDED_COMMANDS`, only as their own command), so they read their own sign-in (the Keychain, gh's config) while the model cannot, with the limits "The try at the Keychain" names for a worker on Codex on macOS.

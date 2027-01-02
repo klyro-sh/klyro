@@ -15,6 +15,14 @@ import { readClaudeResult } from "./result.js";
 const LAUNCH_FLAGS = ["--name", "--model", "--effort", "--permission-mode", "--plugin-dir", "--settings", "--append-system-prompt"] as const;
 type LaunchFlag = (typeof LAUNCH_FLAGS)[number];
 
+/** The built-in tools a confined session gets. A tool that a later Claude Code adds is not among them. */
+export const CONFINED_TOOLS: readonly string[] = ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill"];
+
+/** What a confined session's command line has right after its name: those tools, no settings source but `--settings`, and no MCP server. */
+const CONFINED_ARGS: readonly string[] = ["--tools", CONFINED_TOOLS.join(","), "--setting-sources", "", "--strict-mcp-config"];
+/** Where they stand: after the program, `--name` and the name. */
+const CONFINED_AT = 3;
+
 /** Variable-name prefixes a session must not inherit from Klyro's own environment: Claude Code's own markers. */
 export const CLAUDE_CODE_INHERITED_ENV_PREFIXES: readonly string[] = ["CLAUDE"];
 
@@ -24,6 +32,7 @@ export function claudeLaunchArgs(command: string, permissionMode: string | null,
     command,
     "--name",
     input.name,
+    ...(input.confined ? CONFINED_ARGS : []),
     ...(input.model !== null ? ["--model", input.model] : []),
     ...(input.effort !== null ? ["--effort", input.effort] : []),
     ...(permissionMode !== null ? ["--permission-mode", permissionMode] : []),
@@ -42,10 +51,12 @@ export function claudePromptArgs(prompt: string): string[] {
 /**
  * The inverse of `claudeLaunchArgs`: undefined for an argv it would not
  * build. Known flags as pairs, each once, in its order, with `--name`; no
- * value but `--append-system-prompt`'s may start with `-`.
+ * value but `--append-system-prompt`'s may start with `-`. CONFINED_ARGS count
+ * only whole and in their place: any other use of those flags is unknown here.
  */
 export function claudeParseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined {
-  const [program, ...rest] = argv;
+  const confined = CONFINED_ARGS.every((arg, i) => argv[CONFINED_AT + i] === arg);
+  const [program, ...rest] = confined ? argv.toSpliced(CONFINED_AT, CONFINED_ARGS.length) : argv;
   if (program === undefined || rest.length % 2 !== 0) return undefined;
   const flags = new Map<LaunchFlag, string>();
   let last = -1;
@@ -71,6 +82,7 @@ export function claudeParseLaunchArgs(argv: readonly string[]): ParsedLaunch | u
     settingsFile: settingsFile ?? null,
     pluginDir: value("--plugin-dir"),
     appendSystemPrompt: value("--append-system-prompt"),
+    confined,
     options: { permissionMode: value("--permission-mode") },
   };
 }
