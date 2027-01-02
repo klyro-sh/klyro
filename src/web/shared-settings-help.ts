@@ -57,7 +57,7 @@ export interface SettingConfirm {
 
 export interface SettingHelp {
   readonly title: string;
-  /** What it does. */
+  /** What it does. A row of the Settings page shows its first sentence alone, so that one has at most 120 characters. */
   readonly what: string;
   /** When you would change it. */
   readonly when: string;
@@ -170,7 +170,7 @@ function roleEntries(role: SessionRole, who: string, compactDefault: string, rem
     },
     [`${key}.runtime`]: {
       title: `${who} runtime`,
-      what: `The AI runtime ${who.toLowerCase()} sessions run on: an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
+      what: `The AI runtime ${who.toLowerCase()} sessions run on. It is an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
       when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? ` or Codex CLI. A worker on Codex CLI is a preview: it is written from Codex's source, and ${NO_REAL_CODEX}. It starts only with ${PREVIEW_SWITCH} on` : ""}.`,
       default: role === "triage" ? "null: the manager's runtime, or defaultRuntime when that is unset too." : "null: defaultRuntime.",
       risk: "high",
@@ -187,7 +187,7 @@ function helperRuntimeEntry(name: string, who: string): Record<string, SettingHe
   return {
     [`sessions.agentRuntimes.${name}`]: {
       title: `${who} runtime`,
-      what: `The AI runtime the helper agent ${name} runs on: an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
+      what: `The AI runtime the helper agent ${name} runs on. It is an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
       when: "Set it for a second opinion from another configured runtime, such as Codex or a second Claude Code install. On Codex it reads with shell commands that Codex's sandbox keeps to the session's folder, without writes or network, and what it reads goes to your Codex provider, or to the server of the runtime's localModel.",
       default: "null: the helper runs in the session that calls it.",
       risk: "high",
@@ -216,7 +216,7 @@ function legacyEntry(key: string, title: string, replacement: string): Record<st
   return {
     [key]: {
       title,
-      what: `Read for compatibility only: a config file that sets it still works, as ${replacement} with the same value. ${replacement} wins when only it is set, and a file that sets both to different values does not load.`,
+      what: `Read for compatibility only: a config file that sets it still works. It counts as ${replacement} with the same value. ${replacement} wins when only it is set, and a file that sets both to different values does not load.`,
       when: `Never set it: klyro config set refuses it. Set ${replacement} instead.`,
       default: "Unset: Klyro reads the new key.",
       risk: "high",
@@ -255,7 +255,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   awayHours: {
     title: "Away hours",
-    what: "A daily window, as { start, end } in 24-hour time, in which sessions treat you as away after 30 minutes without a prompt from you, and send their questions to the decision inbox.",
+    what: "A daily window in which sessions treat you as away after 30 minutes without a prompt from you. They then send their questions to the decision inbox. The window is { start, end } in 24-hour time.",
     when: "Set it to the hours you are usually off, such as 23:00 to 08:00, so sessions keep working without waiting on chat.",
     default: "null: no away hours; you are away only when you say so with klyro away on.",
     risk: "low",
@@ -278,7 +278,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Gates ----
   "gates.autoMerge": {
     title: "Auto merge on every track",
-    what: "The clerk merges green, approved and settled PRs without asking you, on every track that does not set its own autoMerge switch. Each such merge leaves a comment on its PR. A PR that changes a sensitive file still asks, unless gates.sensitiveExcept names the file.",
+    what: "The clerk merges green, approved and settled PRs without asking you, unless the track says otherwise. A track says so with its own autoMerge switch. Each such merge leaves a comment on its PR. A PR that changes a sensitive file still asks, unless gates.sensitiveExcept names the file.",
     when: "Turn it on when you trust the reviews on all your tracks to stand without you.",
     default: "false: the clerk asks you before each merge.",
     options: onOff("Approved PRs merge without asking, unless the track says otherwise.", "Each merge waits for your answer, unless the track says otherwise."),
@@ -290,7 +290,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.holdNewDependencies": {
     title: "Ask before new dependencies on every track",
-    what: "The merge question names each dependency a PR adds or changes, on every track that does not set its own holdNewDependencies switch. Off drops only those lines: dependency files still ask through the sensitive-path gate, unless gates.sensitiveExcept names them.",
+    what: "The merge question names each dependency a PR adds or changes, unless the track says otherwise. A track says so with its own holdNewDependencies switch. Off drops only those lines: dependency files still ask through the sensitive-path gate, unless gates.sensitiveExcept names them.",
     when: "Leave it on, so the question tells you which dependencies change.",
     default: "true: the question names them.",
     options: onOff("The merge question names dependency changes.", "The question leaves them out; dependency files still ask through the sensitive-path gate, unless gates.sensitiveExcept names them."),
@@ -302,7 +302,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.requireSignature": {
     title: "Passkey for ask-first answers on every track",
-    what: "An answer to an ask-first decision, a merge included, needs your passkey signature, on every track that does not set its own requireSignature switch. Each answer taken without one is recorded. A merge approved in the web app is signed also with this off, once the Mac has a passkey.",
+    what: "An answer to an ask-first decision, a merge included, needs your passkey signature, unless the track says otherwise. A track says so with its own requireSignature switch. Each answer taken without one is recorded. A merge approved in the web app is signed also with this off, once the Mac has a passkey.",
     when: "Leave it on. Turn it off only when no track has anything at stake.",
     default: "true: ask-first answers need your passkey.",
     options: onOff("Ask-first answers need your passkey, unless the track says otherwise.", "Any answer counts, signed or not, unless the track says otherwise."),
@@ -348,7 +348,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.sensitiveExcept": {
     title: "Sensitive files that need no question",
-    what: "Globs of files on Klyro's built-in sensitive list, such as build.ts, whose change no longer makes the clerk ask before a merge. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. Klyro's own guard and update code needs klyro-sh/klyro: in front. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",
+    what: "Files on Klyro's built-in sensitive list whose change no longer makes the clerk ask before a merge. Each entry is a glob, such as build.ts. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. Klyro's own guard and update code needs klyro-sh/klyro: in front. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",
     when: "Add the files you keep being asked about and always approve.",
     default: "[]: every file on the built-in list asks.",
     risk: "high",
@@ -393,7 +393,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.folderTrust": {
     title: "Repositories whose worker folders need no question",
-    what: "Repositories, as owner/repo in lower case, whose new worker folders the clerk trusts without asking you, for workers on Claude Code and on Codex CLI. Each folder is still checked: it must be Klyro's own worktree for a working ticket, or the clerk asks you. The clerk does not trust a folder that holds project settings files of the worker's own runtime: on Claude Code it asks you, on Codex CLI you answer in the session's window. Each use is recorded as a gate-skipped event. A listed repository still asks after you chose ask-each-time or revoked its standing approval, or when a question about it is open or ran out unanswered.",
+    what: "Repositories whose new worker folders the clerk trusts without asking you. Name each as owner/repo in lower case. This is for workers on Claude Code and on Codex CLI. Each folder is still checked: it must be Klyro's own worktree for a working ticket, or the clerk asks you. The clerk does not trust a folder that holds project settings files of the worker's own runtime: on Claude Code it asks you, on Codex CLI you answer in the session's window. Each use is recorded as a gate-skipped event. A listed repository still asks after you chose ask-each-time or revoked its standing approval, or when a question about it is open or ran out unanswered.",
     when: "Add a repository when you always trust its new worker folders. To stop it, remove the repository from this list; klyro repo-trust revoke does not stop the list.",
     default: "[]: the clerk asks you for each new worker folder, unless you signed a standing approval for its repository.",
     risk: "high",
@@ -408,7 +408,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sessions ----
   defaultRuntime: {
     title: "Default runtime",
-    what: `The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and it starts only with ${PREVIEW_SWITCH} on. The manager and the triage do not start on it, so give them a runtime of their own.`,
+    what: `The AI runtime every session role and the blind pick run on when they name none. It is an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and it starts only with ${PREVIEW_SWITCH} on. The manager and the triage do not start on it, so give them a runtime of their own.`,
     when: "Change it to move every role that names no runtime to another configured runtime at once.",
     default: "claude-code: Claude Code, as runtimes.claude-code configures it.",
     risk: "high",
@@ -441,7 +441,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "runtimes.claude-code.permissionMode": {
     title: "Permission mode",
-    what: "Passed to Claude Code as --permission-mode for every session on the claude-code runtime: how much a session may do without asking.",
+    what: "How much a session on the claude-code runtime may do without asking. Klyro passes it to Claude Code as --permission-mode for every such session.",
     when: "Change it only when you know which prompts you want sessions to skip or keep.",
     default: "null: Claude Code's own default mode.",
     options: PERMISSION_OPTIONS,
@@ -453,7 +453,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "runtimes.claude-code.plugin": {
     title: "Klyro plugin",
-    what: "Loads Klyro's Claude Code plugin into every session on the claude-code runtime: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads.",
+    what: "Loads Klyro's plugin, with its rules and its guard, into every session on the claude-code runtime. It is a Claude Code plugin with the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads.",
     when: "Leave it on. Turn it off only to debug a session without Klyro's plugin.",
     default: "true: every session loads the plugin.",
     options: onOff("Sessions load Klyro's rules, playbooks, helpers and guard.", "Sessions start without them: no guard, and no Klyro playbook."),
@@ -525,7 +525,7 @@ const CONFIG_HELP: SettingsHelp = {
   ...helperRuntimeEntry("klyro-security-reviewer", "Security reviewer"),
   "sessions.sandbox.enabled": {
     title: "Session sandbox",
-    what: "Starts every session with Klyro's own security settings: deny rules for credentials and Klyro's secrets, and for workers the runtime's OS sandbox with a network allowlist.",
+    what: "Denies every session your credentials and Klyro's secrets, and runs workers in the runtime's OS sandbox. These are Klyro's own security settings, which every session starts with: deny rules, and for workers the sandbox with a network allowlist.",
     when: "Leave it on. Turning it off lets sessions read your credentials and reach any host.",
     default: "true: sessions start sandboxed.",
     options: onOff("Deny rules for every session, and the runtime's OS sandbox for workers.", "No deny rules and no sandbox: a session can read your credentials and reach any host. A worker on Codex CLI does not start."),
@@ -669,7 +669,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "selfImprovement.triageStopAfter": {
     title: "Triage stop rule",
-    what: "After this many triage runs in a row that fixed nothing and opened no PR or issue, the triage stops starting sessions until klyro triage --resume. 0 never stops.",
+    what: "After this many triage runs in a row with no result, the triage stops starting sessions. A run has no result when it fixed nothing and opened no PR or issue. klyro triage --resume lets it start sessions again. 0 never stops.",
     when: "Lower it to stop spending sooner when the triage finds nothing.",
     default: "3 runs.",
     units: "runs",
@@ -697,7 +697,7 @@ const CONFIG_HELP: SettingsHelp = {
   "selfImprovement.autoMerge": {
     title: "Merge the triage's pull requests by itself",
     what:
-      "Whether the clerk merges a pull request of the daily triage without asking you, once a reviewer approved it, its checks passed, Klyro's security and code review passed too while selfImprovement.qualityGate is on, and it settled. " +
+      "Whether the clerk merges the daily triage's pull requests without asking you, once approved, green and settled. It waits for a reviewer's approval, for the checks, for Klyro's security and code review too while selfImprovement.qualityGate is on, and until the pull request settled. " +
       "It still asks about sensitive files, a fixed list of Klyro's own code (what decides these merges, what guards this machine, its secrets and your devices, what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready, how the page has you sign, what shows or records a loosened setting, what keeps Klyro's state and events whole and what sets up what a machine runs), new dependencies while gates.holdNewDependencies is on, and an ask-before-merge label on the pull request. A change to any other file merges. Each merge leaves a comment on the pull request. No track's switch and no gate changes this. " +
       "It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself, so the clerk asks about each one. Once one of them changes, merges nobody was asked about reach this machine with the next update. " +
       "In klyro-sh/klyro, Klyro's own repository, only pull requests that change nothing but changelog entries and SPEC.md merge without a question: any other change, a test too, can reach the machines of others, who install or work on Klyro from that branch.",
@@ -738,7 +738,7 @@ const CONFIG_HELP: SettingsHelp = {
   "selfImprovement.qualityGate": {
     title: "Security scan and code review for the triage's pull requests",
     what:
-      "Whether a pull request of the daily triage must pass klyro/security and klyro/review, Klyro's own security scan and code review, on its head before the clerk asks you about it or merges it. " +
+      "Whether a pull request of the daily triage must pass Klyro's own security scan and code review before it merges. They are klyro/security and klyro/review, and both must pass on its head before the clerk asks you about it or merges it. " +
       "Off, nothing of Klyro scans the pull request for a secret or reviews it before it merges. The question then says so. " +
       "GitHub's approval and checks stay needed, and a klyro/security or klyro/review that failed or is pending still stops it there. " +
       "With selfImprovement.autoMerge on too, a pull request in which nothing asks merges on GitHub's approval and checks alone. " +
@@ -900,7 +900,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "remote.full": {
     title: "Full portal over Tailscale",
-    what: "Serves the whole portal over Tailscale, not only Inbox, Sessions, More and the OAuth approval page: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
+    what: "Serves the whole portal, owner actions and web terminal included, over Tailscale to your login. That is every localhost route, not only Inbox, Sessions, More and the OAuth approval page, and only on an untagged device. Passkey registration and enrollment stay on the localhost page.",
     when: "Turn it on to run Klyro from another laptop on your tailnet without an SSH tunnel.",
     default: "false: only Inbox, Sessions, More and the OAuth approval page are served remotely.",
     options: onOff("Every page, action and the terminal over Tailscale.", "Only Inbox, Sessions, More and the OAuth approval page over Tailscale."),
@@ -914,7 +914,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sign-in ----
   "identity.signIn": {
     title: "Passkey sign-in",
-    what: "Asks for your passkey on the localhost page and the Tailscale page: without a signed-in session, every API call and the web terminal are refused. On the Tailscale page a device needs a code for its first sign-in: from klyro identity code for a passkey it has, or from klyro remote enroll to register one. A change counts within 5 seconds.",
+    what: "Asks for your passkey on the localhost page and the Tailscale page. Without a signed-in session, every API call and the web terminal are refused. On the Tailscale page a device needs a code for its first sign-in: from klyro identity code for a passkey it has, or from klyro remote enroll to register one. A change counts within 5 seconds.",
     when: "Leave it on, so a program that can reach the port, such as a Klyro session, cannot act as you. Turn it off only when a program of your own must call the API, or while you cannot sign in: any local program, and any device let in over Tailscale, can then act as you.",
     default: "true: both pages ask for a passkey sign-in.",
     options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
@@ -972,7 +972,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "github.budgetGuardPercent": {
     title: "Budget guard",
-    what: "Below this share of the owner's GitHub GraphQL or core budget, Klyro's runner skips its reads, the clerk reads only tickets with an open PR, wait-review sleeps until the reset, and sessions' gh reads are refused. 0 turns the guard off.",
+    what: "Below this share of the owner's GitHub GraphQL or core budget, Klyro reads less from GitHub. The runner then skips its reads, the clerk reads only tickets with an open PR, wait-review sleeps until the reset, and sessions' gh reads are refused. 0 turns the guard off.",
     when: "Raise it to keep more of the budget for your own use; set 0 to turn the guard off.",
     default: "20 percent.",
     units: "percent",
@@ -984,7 +984,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "github.acceptedBypass": {
     title: "Accepted branch bypasses",
-    what: "Repos, as owner/repo, whose default branch someone may bypass because you chose so: klyro doctor names the bypass without a warning. Every other gap still warns.",
+    what: "Repos whose default-branch bypass klyro doctor names without a warning, because you chose to keep it. Name each as owner/repo. The list changes nothing on GitHub: it only records that someone may bypass the branch because you chose so. Every other gap still warns.",
     when: "Add a repo where you keep an admin bypass on purpose.",
     default: "[]: every bypass warns.",
     risk: "high",
@@ -1057,7 +1057,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Watchdog ----
   "watchdog.autoFix": {
     title: "Watchdog fixes",
-    what: "Lets the clerk fix a stalled worker itself: a message to one idle on a review that asks for changes, one restart per run of failures of one stalled on an API error, and a compaction typed into an idle one whose screen asks for it. Off, it only reports.",
+    what: "Lets the clerk fix a stalled worker itself. It sends a message to one idle on a review that asks for changes, restarts one stalled on an API error once per run of failures, and types a compaction into an idle one whose screen asks for it. Off, it only reports.",
     when: "Turn it off to have every stall reported to you instead.",
     default: "true: the clerk fixes what it can.",
     options: onOff("The clerk messages, restarts or compacts a stalled worker.", "The clerk only reports stalls."),
@@ -1092,7 +1092,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "watchdog.stopAfter": {
     title: "Watchdog stop rule",
-    what: "The most automatic messages that did not clear the cause, and the most restarts of one session after API errors, before the clerk raises it to you and stops. Each is counted on its own, and a restart that does not clear its run of failures is raised at once.",
+    what: "The most automatic messages, and the most restarts, before the clerk raises a session to you and stops. It counts messages that did not clear the cause, and restarts of one session after API errors. Each is counted on its own, and a restart that does not clear its run of failures is raised at once.",
     when: "Lower it to hear about stuck sessions sooner.",
     default: "2 fixes.",
     units: "fixes",
@@ -1106,10 +1106,10 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Janitor ----
   "janitor.enabled": {
     title: "Janitor",
-    what: "Cleans up after workers: worktrees, klyro/* branches of merged or closed tickets, per-session files and Docker resources. Uncommitted or unpushed work is never removed, only reported. It also closes old findings.",
+    what: "Cleans up after workers: worktrees, branches, per-session files and Docker resources. The branches are the klyro/* ones of merged or closed tickets. Uncommitted or unpushed work is never removed, only reported. It also closes old findings.",
     when: "Turn it off only to keep everything for a while.",
     default: "true: the clerk runs it.",
-    options: onOff("The clerk sweeps after its run.", "Nothing is swept; klyro janitor run still works."),
+    options: onOff("The clerk sweeps after its run.", "Nothing is swept; only klyro janitor run --dry-run still works, and shows what it would remove."),
     risk: "low",
     takesEffect: "now",
     source: "src/pipeline/actions.ts",
@@ -1164,7 +1164,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "janitor.findingDays": {
     title: "Close old findings after",
-    what: "An open finding that only one session saw is closed once no session has reported it again for this many days; 0 never closes one. It is kept: klyro finding list --all shows it, and a new report opens it again.",
+    what: "An open finding that only one session saw is closed after this many days with no new report. 0 never closes one. A closed one is kept: klyro finding list --all shows it, and a new report opens it again.",
     when: "Raise it to keep findings open longer, or set 0 to close them only by hand.",
     default: "30 days.",
     units: "days",
@@ -1204,7 +1204,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Updates ----
   "updates.channel": {
     title: "What updates follow",
-    what: "What every update moves to: the newest commit of the branch the clone tracks, or the newest release that a key listed in the installed version signed. klyro update, auto update, klyro doctor and System > Updates all go by it.",
+    what: "What every update moves to: the newest commit, or the newest signed release. The commit is that of the branch the clone tracks. The release is one that a key listed in the installed version signed. klyro update, auto update, klyro doctor and System > Updates all go by it.",
     when: "Keep release unless you work on Klyro or need each change as soon as it is merged; then set it to branch.",
     default: "release.",
     options: [
@@ -1219,7 +1219,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "updates.auto": {
     title: "Auto update",
-    what: "Updates Klyro on its own: when there is something new on what updates.channel follows, a job runs the same update as klyro update, with no owner and no model.",
+    what: "Updates Klyro on its own, with no owner and no model. When there is something new on what updates.channel follows, a job runs the same update as klyro update.",
     when: "Turn it on when you trust what updates.channel follows, since it is built and run unattended: on branch, only when the tracked branch is protected.",
     default: "false: you update with klyro update.",
     options: onOff("Klyro updates itself when there is something new.", "Updates wait for you."),
@@ -1276,7 +1276,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "releaseReminder.versionPullRequest": {
     title: "Version pull request",
-    what: "While a release is due and main does not have its version yet, the daily job opens one pull request on GitHub with your sign-in, from a new branch, that sets the version in package.json and package-lock.json and adds a changelog entry. Klyro never merges it, and never writes to a branch that exists. It does nothing while releaseReminder.repo is not set or its clone tracks another branch than main.",
+    what: "While a release is due, the daily job opens one pull request on GitHub, with your sign-in, that sets its version. It does so while main does not have that version yet, and from a new branch. The pull request sets the version in package.json and package-lock.json and adds a changelog entry. Klyro never merges it, and never writes to a branch that exists. It does nothing while releaseReminder.repo is not set or its clone tracks another branch than main.",
     when: "Turn it on when you want only to merge that pull request and sign the tag.",
     default: "false: you set the version yourself.",
     options: onOff("Klyro opens the pull request that sets the version.", "The Inbox item says that the version has to be set, and Klyro writes nothing to GitHub for it."),
@@ -1420,7 +1420,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Klyro plugin`,
-        what: `Loads Klyro's Claude Code plugin into every session on the runtime ${id}: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads. Only a runtime of the kind claude-code has this setting.`,
+        what: `Loads Klyro's plugin, with its rules and its guard, into every session on the runtime ${id}. It is a Claude Code plugin with the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads. Only a runtime of the kind claude-code has this setting.`,
         when: "Leave it on. Turn it off only to debug a session without Klyro's plugin.",
         default: "true: every session on it loads the plugin.",
         options: onOff("Sessions on it load Klyro's rules, playbooks, helpers and guard.", "Sessions on it start without them: no guard, and no Klyro playbook."),
@@ -1432,7 +1432,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Permission mode`,
-        what: `Passed to Claude Code as --permission-mode for every session on the runtime ${id}: how much a session may do without asking. Only a runtime of the kind claude-code has this setting.`,
+        what: `How much a session on the runtime ${id} may do without asking. Klyro passes it to Claude Code as --permission-mode for every such session. Only a runtime of the kind claude-code has this setting.`,
         when: "Change it only when you know which prompts you want sessions to skip or keep.",
         default: "null: Claude Code's own default mode.",
         options: PERMISSION_OPTIONS,
@@ -1455,7 +1455,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Local server`,
-        what: `The server on this machine that the runtime ${id} asks, and its model: rec with its model flint, or an openai-compatible one with a model and an address on this machine. klyro local-ask and the blind pick can use it; no session runs on it. Only a runtime of the kind local-pi has this setting.`,
+        what: `The server on this machine that the runtime ${id} asks, and its model. It is rec with its model flint, or an openai-compatible one with a model and an address on this machine. klyro local-ask and the blind pick can use it; no session runs on it. Only a runtime of the kind local-pi has this setting.`,
         when: "Change it when the server listens on another port or you want another of its models.",
         default: "None: a local-pi runtime always names its server.",
         confirm: { text: `klyro local-ask, and the blind pick if it uses the runtime ${id}, will send their prompts to this server and model. Change it?` },
@@ -1466,7 +1466,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Local model`,
-        what: `The model server on this machine that Codex uses for the runtime ${id}: its address, the model, and the context in tokens the server gives it. The blind pick and helpers on this runtime then send prompts and code to that address, and need no OpenAI sign-in. A worker can run on it too, as a preview that is off by default, with at least 65,536 tokens: the ticket, the code and the output of its commands then go to that address. Klyro does not see what the server does with them: it may forward or log them. ${NO_REAL_LOCAL_MODEL} Only a runtime of the kind codex has this setting.`,
+        what: `The model server on this machine that Codex uses for the runtime ${id}. It names the server's address, the model, and the context in tokens the server gives it. The blind pick and helpers on this runtime then send prompts and code to that address, and need no OpenAI sign-in. A worker can run on it too, as a preview that is off by default, with at least 65,536 tokens: the ticket, the code and the output of its commands then go to that address. Klyro does not see what the server does with them: it may forward or log them. ${NO_REAL_LOCAL_MODEL} Only a runtime of the kind codex has this setting.`,
         when: "Set it to run the blind pick, a read-only helper or, as a preview, a worker on a model of your own. A small model's review is a second opinion, not the only review.",
         default: "None: Codex uses your own Codex sign-in and provider.",
         confirm: { text: `The blind pick and helpers on the runtime ${id} will send prompts and code to this address. A worker on it sends the ticket and the code there too, with the output of its commands. A small model's review is a second opinion, not the only review. Change it?` },
@@ -1477,7 +1477,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Provider`,
-        what: `Who answers for the runtime ${id}: api is anthropic or openai, model is the model's id there, and secret is the name under which klyro secret set stored your API key, never the key. Only the blind pick can use it: the question goes to that provider, with its facts and options, and each one costs money there. Klyro sets no limit, so set one at the provider. This is new: ${NO_REAL_OPENCODE}. Only a runtime of the kind opencode has this setting.`,
+        what: `The provider and the model that answer for the runtime ${id}, with your API key. api is anthropic or openai, model is the model's id there, and secret is the name under which klyro secret set stored your API key, never the key. Only the blind pick can use it: the question goes to that provider, with its facts and options, and each one costs money there. Klyro sets no limit, so set one at the provider. This is new: ${NO_REAL_OPENCODE}. Only a runtime of the kind opencode has this setting.`,
         when: "Change it to use another model, provider or key.",
         default: "None: an opencode runtime always names its provider.",
         confirm: { text: `If the blind pick uses the runtime ${id}, the text of its questions will go to this provider and is billed to this key. Change it?` },

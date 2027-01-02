@@ -46,12 +46,27 @@ describe("the first sentence of the help", () => {
     expect(first).not.toMatch(/(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|approx|incl|no|v?\d+)\.$/i);
   });
 
+  it("has at most 120 characters in every entry, also for the longest runtime id", () => {
+    const all = [...Object.keys(SETTINGS_HELP), ...RUNTIME_SETTINGS.map((name) => `runtimes.${"r".repeat(32)}.${name}`)];
+    const long = all.filter((key) => sentence(key).length > 120).map((key) => `${key}: ${sentence(key).length}`);
+    expect(long).toEqual([]);
+  });
+
   it("is the whole when no full stop has a space after it", () => {
     expect(splitHelp("Runs build.ts")).toEqual(["Runs build.ts", ""]);
   });
 });
 
 describe("what shows without a press", () => {
+  it("is the first sentence of the help, and the form of the away hours stands only under More", async () => {
+    await server.open("/settings?section=general");
+    const row = rowOf("awayHours");
+    const form = "The window is { start, end } in 24-hour time.";
+    expect(outside(row)).toContain("A daily window in which sessions treat you as away after 30 minutes without a prompt from you.");
+    expect(outside(row)).not.toContain(form);
+    expect(moreOf(row).textContent).toContain(form);
+  });
+
   it("is that a setting was changed, for a changed one only", async () => {
     await server.open("/settings?section=housekeeping", { values: { "janitor.docker": "false" } });
     expect(outside(rowOf("janitor.docker"))).toContain(CHANGED);

@@ -388,6 +388,16 @@ describe("config", () => {
     expect(failed).toBe(1);
   });
 
+  it("explains a setting with the whole of its help, and the janitor's switch with what still works while it is off", () => {
+    const { what } = SETTINGS_HELP["watchdog.autoFix"]!;
+    expect(what.startsWith("Lets the clerk fix a stalled worker itself. ")).toBe(true);
+    expect(explainSetting("watchdog.autoFix").text).toContain(what);
+
+    const janitor = explainSetting("janitor.enabled").text;
+    expect(janitor).toContain("Nothing is swept; only klyro janitor run --dry-run still works, and shows what it would remove.");
+    expect(janitor).not.toContain("klyro janitor run still works");
+  });
+
   it("suggests at most three keys, those containing the text first, else within three edits", () => {
     const keys = ["janitor.enabled", "janitor.docker", "janitor.warnGb", "janitor.intervalMinutes", "timeZone"];
     expect(suggestSettings("JANITOR", keys)).toHaveLength(3);
