@@ -721,6 +721,7 @@ export function lookoutDeps(deps: ContextDeps, config: KlyroConfig): LookoutDeps
     clerk: clerkStateStore(deps),
     decisions: decisionStore(deps),
     sessions: { list: async (options) => (await createSessionService(deps)).list(options) },
+    events: eventBus(deps),
     ask: async (prompt) => askOnce(prompt, oneShot(deps, config, "lookout")),
   };
 }
