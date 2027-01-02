@@ -3433,7 +3433,7 @@ This is built.
   It runs only in a worker's session, from its worktree's top folder, and takes no name of a session, track or environment.
   A bad egress file and environments that cannot be read are errors, never "no secrets" or "no broker commands", and the first names only what is wrong with the file.
 - **After a change by the owner,** the command shows the new state at once, and the shell at the session's next start, compaction or restore.
-- **The playbooks** tell a worker to send the variable as it is, to ask its manager about a secret that is missing or refused, never to turn a certificate check off, and never to use a key it finds.
+- **The playbooks** tell a worker to send the variable as it is, to ask the owner for a secret that is missing with `klyro worker need-secret` ([Asking for a secret](#asking-for-a-secret)) and its manager about one that is refused, never to turn a certificate check off, and never to use a key it finds.
   They tell a manager to check the need and the host first, and never to ask for a value.
 - **A brief can name them:** a `secrets:` line has the names of the secrets that the ticket's worker needs ("Brief" in "[GitHub model](#github-model)"), and Klyro checks that the worker would get them (`src/tickets/brief-secrets.ts`).
   - It looks in the environment that a worker on the ticket's parent, a track registered here, would get, and at the names in the secret store, and opens no value.
