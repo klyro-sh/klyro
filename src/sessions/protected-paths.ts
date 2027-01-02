@@ -82,6 +82,8 @@ export function klyroSecretPaths(stateDir: string, configDir: string, realPaths?
       file(join(d, "clerk.json")),
       // Which session has which secrets, and a worker must not clear what it did.
       file(join(d, "misuse.json")),
+      // Which ticket used which secret, and a worker must not clear its own uses.
+      file(join(d, "secrets-audit.jsonl")),
       // The sign-in of Klyro's own Codex sessions. The rest of that folder stays readable: a session's commands need parts of it.
       file(join(codexHomeDir(d), "auth.json")),
     ]),

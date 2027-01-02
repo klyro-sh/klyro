@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { type After, type Clock, realAfter } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
+import { type AuditOutcome, SecretAudit } from "./egress/audit.js";
 import { type EgressFileRead, readEgressFile } from "./egress/session-file.js";
 import { placeProblem, refusedProgram } from "./environments/model.js";
 import type { EnvironmentCommand, EnvironmentStore } from "./environments/store.js";
@@ -10,7 +12,7 @@ import { type HelperDeps, programFolders, requireDefaultFolders } from "./helper
 import { LockTimeoutError, withLock } from "./lock.js";
 import { bytesAsText, GRACE_MS, programStarter, type StartedProgram, type StartProgram, withoutTerminalSequences } from "./program-starter.js";
 import { Refusal } from "./refusal.js";
-import { parseTicketRef, ticketRepo, type TicketRef } from "./refs.js";
+import { formatTicketRef, parseTicketRef, ticketRepo, type TicketRef } from "./refs.js";
 import { placeInRoots, PROGRAM_FOLDERS, safeCommand, safePath } from "./runtime-command.js";
 import { StoredValues } from "./secret-store/forms.js";
 import { SECRET_NAME, type SecretStore } from "./secret-store/store.js";
@@ -89,6 +91,10 @@ interface ProgramFile {
 /** What a run starts, once every check passed. */
 interface Plan {
   readonly session: string;
+  /** The session's ticket, as Klyro writes it. */
+  readonly ticket: string;
+  /** The command's name. */
+  readonly command: string;
   /** As the owner signed it, and as it is started: some programs, such as Debian's `psql`, choose what to do from the name of a link to them. */
   readonly program: string;
   /** What `fileAt` gave for it when the checks looked at it. */
@@ -113,7 +119,10 @@ export async function runBrokerCommand(deps: BrokerDeps, name: string, given: re
     const plan = await planOf(deps, name, given);
     return await alone(deps, plan.session, async () => {
       const values = await readValues(deps, stop);
-      return withFolder(deps, (folder) => runProgram(deps, plan, values, folder, stop));
+      return withFolder(deps, async (folder) => {
+        const env = programEnv(deps, plan, values, folder);
+        return recorded(deps, plan, stop, (ran) => runProgram(deps, plan, { values, folder, env }, stop, ran));
+      });
     });
   } catch (error) {
     // The error of a system call is dropped: its text names a path.
@@ -154,7 +163,7 @@ async function planOf(deps: BrokerDeps, name: string, given: readonly string[]):
   // An empty PATH means the current folder to some programs.
   if (path === "") throw new Refusal(`a session can write every folder of the PATH that Klyro gives a broker command, so nothing was started; ${ASK}`);
   await checkFiles(command, args, roots);
-  return { session: self.session, program: command.program, file, args, path, variables: command.variables };
+  return { session: self.session, ticket: formatTicketRef(self.ref), command: command.command, program: command.program, file, args, path, variables: command.variables };
 }
 
 type Environment = Extract<Awaited<ReturnType<EnvironmentStore["forTicket"]>>, { kind: "environment" }>;
@@ -383,9 +392,37 @@ function programEnv({ platform }: BrokerDeps, { path, variables }: Plan, values:
   return { ...Object.fromEntries(secrets), PATH: path, HOME: folder, TMPDIR: folder, LC_ALL: platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8", NODE_V8_COVERAGE: undefined };
 }
 
-async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<string, string>, folder: string, stop: Stop): Promise<BrokerResult> {
+/**
+ * Runs `work` between the two lines of the audit log (src/egress/audit.ts). No
+ * program gets a secret without the first one. `work` calls `ran` once the
+ * program is over; until then the run counts as one that did not start.
+ */
+async function recorded<T>({ stateDir, clock }: BrokerDeps, { session, ticket, command, variables }: Plan, stop: Stop, work: (ran: (outcome: AuditOutcome) => void) => Promise<T>): Promise<T> {
+  // No program got a secret yet, so a call that was stopped leaves no line.
+  if (stop.came()) throw stopped();
+  const audit = new SecretAudit({ stateDir, clock });
+  const run = randomUUID();
+  await audit.run({ run, session, ticket, command, secrets: [...new Set(variables.map(({ secret }) => secret))] }).catch(() => {
+    // The error is dropped: its text names a path.
+    throw new Refusal(`Klyro cannot write to its log of used secrets, so nothing was started; ${ASK}`);
+  });
+  let outcome: AuditOutcome = "not-started";
+  try {
+    return await work((how) => (outcome = how));
+  } finally {
+    // The program did run, so the worker gets its result also without this line.
+    await audit.end({ run, session, outcome }).catch(() => undefined);
+  }
+}
+
+interface Given {
+  readonly values: ReadonlyMap<string, string>;
+  readonly folder: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+async function runProgram(deps: BrokerDeps, plan: Plan, { values, folder, env }: Given, stop: Stop, ran: (outcome: AuditOutcome) => void): Promise<BrokerResult> {
   const { start = programStarter(), after = realAfter, goneWaitMs = GRACE_MS + GONE_WAIT_MS } = deps;
-  const env = programEnv(deps, plan, values, folder);
   const chunks: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
   let bytes = 0;
   /** Why the program was ended, and so why nothing of its output is shown: a cut can leave a part of a value. */
@@ -395,7 +432,7 @@ async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<stri
     ended ??= why;
     program?.end(graceMs);
   };
-  // The read of the store can take long, and the file can be another one by now.
+  // The read of the store and the wait for the log can take long, and the file can be another one by now.
   const now = await fileAt(plan.program);
   if (now?.real !== plan.file.real || now.mark !== plan.file.mark) throw new Refusal(`the program changed while Klyro checked it, so it was not started; ${ASK}`);
   // Nothing is awaited from here to the start, so a signal that came before starts nothing.
@@ -414,6 +451,7 @@ async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<stri
   const code = await program.done;
   cancel();
   await gone(program, goneWaitMs);
+  if (code !== undefined) ran(ended !== undefined ? "ended" : code);
   if (ended !== undefined) throw ended;
   if (code === undefined) throw new Refusal(`the program could not be started; ${ASK}`);
   const stored = new StoredValues(values);

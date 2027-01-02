@@ -211,6 +211,7 @@ flowchart LR
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
+  - `audit.ts`: the log of used secrets, `secrets-audit.jsonl`: its lines, its one read, its cut to a size, and the lines of a broker run, which `src/broker.ts` writes and `klyro secret audit` prints.
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder, and doctor's read of one.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, and what doctor finds wrong with its certificate; the only importer of `@peculiar/x509` and the packages it needs.
   - `bounded-read.ts`: what the reads of a session's egress file and of its certificate share: what a failed open means, and a read up to a limit.

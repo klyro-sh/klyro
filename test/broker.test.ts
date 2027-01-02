@@ -9,11 +9,12 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, s
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Command } from "commander";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { BrokerDeps, BrokerParts } from "../src/broker.js";
 import type { After } from "../src/clock.js";
 import { UNCHECKED_COMMANDS } from "../src/commands/session-texts.js";
 import { registerWorkerCommands } from "../src/commands/sessions.js";
+import { secretAuditFile } from "../src/egress/audit.js";
 import type { EnvironmentCommand } from "../src/environments/store.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { guardBash } from "../src/plugin/hooks.js";
@@ -92,12 +93,13 @@ interface Call {
   readonly paths?: Partial<KlyroPaths>;
   readonly store?: Pick<SecretStore, "readAll">;
   readonly over?: BrokerParts;
+  readonly clock?: FakeClock;
   /** Leaves the listener for signals to this process as the command has it. */
   readonly realSignals?: boolean;
 }
 
 /** Runs `klyro worker run` with these words as the CLI does. A refusal is `error`. */
-async function run(words: readonly string[], { env = {}, cwd, session = SESSION, paths = {}, store = fullStore(), over = {}, realSignals = false }: Call = {}) {
+async function run(words: readonly string[], { env = {}, cwd, session = SESSION, paths = {}, store = fullStore(), over = {}, clock = new FakeClock(), realSignals = false }: Call = {}) {
   const seen = { out: "", err: "", code: 0, error: undefined as string | undefined };
   const n = session === SESSION ? 2 : 3;
   const given = { HOME: w.home, PATH: SYSTEM, KLYRO_ROLE: "worker", KLYRO_SESSION: session, KLYRO_REF: `acme/app#${n}`, ...env };
@@ -110,7 +112,7 @@ async function run(words: readonly string[], { env = {}, cwd, session = SESSION,
       home: w.home,
       cwd: cwd ?? w.worktreeOf(n),
       run: fakeRunner(() => undefined).run,
-      clock: new FakeClock(),
+      clock,
       secretStore: Object.assign(new FakeSecretStore(), { readAll: () => store.readAll() }),
       broker: { tempRoots: [w.writable], ...(realSignals ? {} : { onSignal: () => () => undefined }), ...over },
     },
@@ -670,6 +672,148 @@ wait`);
       expect(await exists(join(w.paths.stateDir, "sessions", SESSION, "broker.lock"))).toBe(false);
     }
     expect(starts).toEqual([]);
+  });
+});
+
+describe("the log of used secrets", () => {
+  const log = () => secretAuditFile(w.paths.stateDir);
+  const text = () => readFile(log(), "utf8").catch(() => "");
+  const lines = async () => (await text()).split("\n").slice(0, -1).map((line) => JSON.parse(line) as Record<string, unknown>);
+  const AT = new Date(new FakeClock().now()).toISOString();
+  const ID = expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown;
+  const REFUSED = "Klyro cannot write to its log of used secrets, so nothing was started";
+  const empty = () => rm(log(), { recursive: true, force: true });
+  beforeEach(async () => {
+    await empty();
+    onTestFinished(empty);
+  });
+
+  /** The one run of the log, whose two lines must have the same id, by how it ended. */
+  async function outcome(): Promise<unknown> {
+    const [first, last, ...rest] = await lines();
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ kind: "run", session: SESSION });
+    expect(last).toEqual({ kind: "end", at: AT, run: first?.run, session: SESSION, outcome: expect.anything() });
+    return last?.outcome;
+  }
+
+  it("has the run's line when the program starts, and its end with the exit code", async () => {
+    const copy = join(w.root, "log-at-start");
+    const variables = [{ variable: "A", secret: "db-url" }, { variable: "B", secret: "api" }, { variable: "C", secret: "db-url" }];
+    const name = await signed(`cp '${log()}' '${copy}'; exit 3`, { variables });
+    expect((await run([name])).code).toBe(3);
+    const started = { kind: "run", at: AT, run: ID, session: SESSION, ticket: "acme/app#2", command: name, secrets: ["db-url", "api"] };
+    expect(JSON.parse(await readFile(copy, "utf8"))).toEqual(started);
+    expect((await lines())[0]).toEqual(started);
+    expect(await outcome()).toBe(3);
+  });
+
+  it("has the full key of a Linear ticket", async () => {
+    const ref = "linear:acme:acme/app:APP-123";
+    onTestFinished(() => w.record(SESSION, 2));
+    await w.record(SESSION, 2, { ref });
+    expect((await run(["orders", "42"], { env: { KLYRO_REF: ref } })).error).toBeUndefined();
+    expect((await lines())[0]?.ticket).toBe(ref);
+  });
+
+  it("says that Klyro ended a program at a limit or for a signal", async () => {
+    const endings: [string, (program: Parameters<StartProgram>[2], limit: () => void, signal: () => void) => void][] = [
+      ["more than 5 minutes", (_, limit) => limit()],
+      ["more than 1 MiB", ({ output }) => output(Buffer.alloc(1024 * 1024 + 1))],
+      ["was stopped", (_, __, signal) => signal()],
+    ];
+    for (const [says, happens] of endings) {
+      await empty();
+      let limit = (): void => undefined;
+      let signal = (): void => undefined;
+      const start: StartProgram = (_, __, options) => {
+        let over = (_code: number): void => undefined;
+        const done = new Promise<number>((resolve) => (over = resolve));
+        // Once the run listens for both.
+        setImmediate(() => happens(options, limit, signal));
+        return { done, gone: Promise.resolve(), end: () => over(143) };
+      };
+      const after: After = (_, fn) => { limit = fn; return () => undefined; };
+      const onSignal: BrokerDeps["onSignal"] = (handler) => { signal = handler; return () => undefined; };
+      expect((await run(["orders", "42"], { over: { start, after, onSignal } })).error).toContain(says);
+      expect(await outcome(), says).toBe("ended");
+    }
+  });
+
+  it("says that a program did not start: one that changed or cannot be started, and after a signal that came in between", async () => {
+    const script = await w.script("log-changes", "exit 0");
+    const name = await signed("", { program: script });
+    const readAll = async () => { await writeFile(script, "#!/bin/sh\nexit 1\n"); return new Map([["db-url", VALUE]]); };
+    expect((await run([name], { store: { readAll } })).error).toContain("the program changed");
+    expect(await outcome()).toBe("not-started");
+
+    await empty();
+    const start: StartProgram = () => ({ done: Promise.resolve(undefined), gone: Promise.resolve(), end: () => undefined });
+    expect((await run(["orders", "42"], { over: { start } })).error).toContain("could not be started");
+    expect(await outcome()).toBe("not-started");
+
+    await empty();
+    let signal = (): void => undefined;
+    const onSignal: BrokerDeps["onSignal"] = (handler) => { signal = handler; return () => undefined; };
+    const starts: string[] = [];
+    const never: StartProgram = (file) => { starts.push(file); throw new Error("started"); };
+    // The signal comes while the run waits for the log's lock, which then goes.
+    const lock = `${log()}.lock`;
+    await writeFile(lock, "1\n");
+    const clock = new FakeClock();
+    clock.sleep = async () => { signal(); await rm(lock, { force: true }); };
+    expect((await run(["orders", "42"], { clock, over: { onSignal, start: never } })).error).toContain("was stopped");
+    expect(starts).toEqual([]);
+    expect(await outcome()).toBe("not-started");
+  });
+
+  it("holds no argument, output or value", async () => {
+    const name = await signed(`echo "out-MARKER $1"; echo err-MARKER >&2`, { args: [{ prefix: "fixed-MARKER:", kind: "word" }] });
+    expect((await run([name, "given_MARKER"], { store: fullStore({ "db-url": "postgres://MARKER-value" }) })).out).toContain("out-MARKER");
+    expect(await outcome()).toBe(0);
+    expect(await text()).not.toContain("MARKER");
+    expect(await text()).not.toContain(w.root);
+  });
+
+  it("keeps a program from starting when the run's line cannot be written, and names no path", async () => {
+    const starts: string[] = [];
+    const start: StartProgram = (file) => { starts.push(file); throw new Error("started"); };
+    const refusedRun = async (clock = new FakeClock()) => {
+      const { error, out } = await run(["orders", "42"], { clock, over: { start } });
+      expect(error).toContain(REFUSED);
+      expect(error).not.toMatch(/secrets-audit|\/(?!klyro)/);
+      expect({ starts, out }).toEqual({ starts: [], out: "" });
+      expect(await runFolders()).toEqual([]);
+    };
+    await mkdir(log());
+    await refusedRun();
+    await empty();
+    // A live process that is not this one holds the lock.
+    await writeFile(`${log()}.lock`, "1\n");
+    onTestFinished(() => rm(`${log()}.lock`, { force: true }));
+    const clock = new FakeClock();
+    const before = clock.now();
+    await refusedRun(clock);
+    expect(clock.now() - before).toBe(2_000);
+    expect(await text()).toBe("");
+  });
+
+  it("changes nothing for the worker when only the end cannot be written", async () => {
+    // The program puts a folder in the log's place.
+    const spoil = `rm '${log()}'; mkdir '${log()}'`;
+    const name = await signed(`${spoil}; echo fine; exit 3`);
+    expect(await run([name])).toMatchObject({ out: "fine\n", code: 3, error: undefined });
+    await empty();
+    const loud = await signed(`${spoil}; head -c 1048577 /dev/zero`);
+    expect((await run([loud])).error).toContain("more than 1 MiB");
+  });
+
+  it("has no line of a call that is refused before a program could get a secret", async () => {
+    await refuses(["orders"], "orders takes 1 argument");
+    await refuses(["nothing"], "has no broker command of that name");
+    expect((await run(["orders", "42"], { store: fullStore({ api: API }) })).error).toContain("has no value");
+    expect((await run(["orders", "42"], { store: { readAll: async () => { throw new Error("closed"); } } })).error).toContain("cannot read its secret store");
+    expect(await exists(log())).toBe(false);
   });
 });
 
