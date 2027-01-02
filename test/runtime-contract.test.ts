@@ -222,6 +222,22 @@ const BROKEN: readonly Broken[] = [
     }),
   },
   {
+    fails: "confined launch",
+    broken: "launchArgs drops confined",
+    make: (r) => ({ ...r, launchArgs: (input) => r.launchArgs({ ...input, confined: false }) }),
+  },
+  {
+    fails: "confined launch",
+    broken: "launchArgs refuses it without naming the role",
+    make: (r) => ({
+      ...r,
+      launchArgs: (input) => {
+        if (input.confined) throw new Error("no");
+        return r.launchArgs(input);
+      },
+    }),
+  },
+  {
     fails: "foreign argv",
     broken: "parseLaunchArgs ignores an unknown flag pair",
     make: (r) => ({

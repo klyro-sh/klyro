@@ -65,6 +65,21 @@ export class StoredValues {
   clean(text: string): string {
     return this.holds(text) ? LEFT_OUT : text;
   }
+
+  /**
+   * The text with LEFT_OUT in place of each line that holds a value, or for all
+   * of it when a value spans lines. `before` is the same text, line for line,
+   * before something was taken out of it: a value there counts too.
+   */
+  cleanLines(text: string, before: string = text): string {
+    // What a line holds its text holds too, so most texts are looked at once.
+    if (!this.holds(text) && (before === text || !this.holds(before))) return text;
+    const others = before.split("\n");
+    const lines = text.split("\n").map((line, i) => ({ line, other: others[i] ?? "" }));
+    const kept = lines.map(({ line, other }) => (this.holds(line) || (other !== line && this.holds(other)) ? { line: LEFT_OUT, other: LEFT_OUT } : { line, other }));
+    const cleaned = kept.map(({ line }) => line).join("\n");
+    return this.holds(cleaned) || (before !== text && this.holds(kept.map(({ other }) => other).join("\n"))) ? LEFT_OUT : cleaned;
+  }
 }
 
 function readings(text: string): Reading[] {

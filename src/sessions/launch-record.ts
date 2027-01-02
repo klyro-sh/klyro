@@ -1,8 +1,9 @@
 import { join, sep } from "node:path";
 import type { Runner } from "../exec.js";
 import { parseTicketRef, ticketPathSegments } from "../refs.js";
-import { STARTED_ROLES } from "../runtimes/choices.js";
-import { type AgentRuntime, DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
+import { confinedRole } from "../runtimes/capabilities.js";
+import { type SessionRole, STARTED_ROLES } from "../runtimes/choices.js";
+import { type AgentRuntime, DEFAULT_RUNTIME_ID, type ParsedLaunch } from "../runtimes/types.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 import { Workspaces } from "./git.js";
 import { type LaunchRecord, launchRecordSchema } from "./launch-file.js";
@@ -97,6 +98,7 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   // 4. The role.
   const { role } = registryRecord;
   if (!(STARTED_ROLES as readonly string[]).includes(role)) return mismatch;
+  if (!confinedAsRole(role, parsed)) return mismatch;
   // 5. The name Klyro derives for the role and ref, and 6. the folder.
   let cwd: string;
   if (role === "triage") {
@@ -151,6 +153,11 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
     return refuse(LOOSER);
   }
   return { ok: true };
+}
+
+/** Whether a command line is confined exactly when its role is, so that no restore starts a track author with more, or another role as one. */
+export function confinedAsRole(role: SessionRole, parsed: ParsedLaunch): boolean {
+  return parsed.confined === confinedRole(role);
 }
 
 /** Whether two option sets agree in every key either has, a missing key counted as null. */
