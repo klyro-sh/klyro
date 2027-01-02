@@ -10,7 +10,7 @@ import { safePrinter } from "../src/commands/comment-lines.js";
 import { summaryLines } from "../src/commands/now.js";
 import { NO_TRACKS } from "../src/commands/tracks.js";
 import { type ContextDeps, createInbox, createWebViews, trackRegistry } from "../src/context.js";
-import { type Signal, signalsFile } from "../src/pipeline/signals.js";
+import { type Signal, signalsFile, signalText } from "../src/pipeline/signals.js";
 import { parseTicketRef } from "../src/refs.js";
 import { summarySchema } from "../src/web/schemas.js";
 import { type NeedItem, type NowView, SUMMARY_GROUPS, type SummaryGroupId, type SummaryTrack, type SummaryView, type TicketCard, type TicketStatusName, type TrackBoard } from "../src/web/shared.js";
@@ -172,6 +172,19 @@ describe("what slows work down", () => {
     expect(lines).toContain(`  3 open tickets wait on o/r#4  ${url(4)}`);
     expect(lines).toContain(`  ${summary.slow[1]?.text}`);
   });
+});
+
+it.each(["low-memory", "overloaded"] as const)("names no process of a %s signal anywhere", (kind) => {
+  const busy: Signal = { kind, process: "SomeApp", count: 4, level: 3, since: T, raisedAt: T };
+  expect(signalText(busy)).toContain("SomeApp");
+  const summary = summarize(view([board({})]), { signals: [busy], unread: false });
+  expect(summary.slow).toEqual([{ text: expect.stringMatching(/^This computer has been .* for at least 4 hours$/), since: AT }]);
+  expect(JSON.stringify(summary)).not.toContain("SomeApp");
+});
+
+it("counts a blocker whose ref does not parse as one it cannot read", () => {
+  const [group] = groupsOf(view([board({ new: [card(5, { blockers: { open: ["no ref", "o/r#3"], unread: 1 } })] })]));
+  expect(group?.tickets[0]?.waitsFor).toEqual({ open: [{ ref: "o/r#3", url: url(3) }], unread: 2 });
 });
 
 it("drops only the links of a signal whose refs do not parse", () => {

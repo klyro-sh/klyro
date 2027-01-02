@@ -60,13 +60,14 @@ export function summaryOf(
   };
 }
 
-function slowOf(signal: RaisedSignal): SummarySlow {
+/** Without the process a signal about the computer names: the summary also leaves the machine, and there a signal adds only refs, counts, times and fixed words. */
+function slowOf({ process: _process, ...signal }: RaisedSignal): SummarySlow {
   const ticket = linkOrNone(signal.ticket, ticketLink);
   const pr = linkOrNone(signal.pr, (ref) => ({ ref, url: changeUrl(parseChangeRef(ref)) }));
   return { text: signalText(signal), ...(ticket !== undefined ? { ticket } : {}), ...(pr !== undefined ? { pr } : {}), since: new Date(signal.raisedAt).toISOString() };
 }
 
-/** The link of a ref a signal names; none for an absent ref, or for one that does not parse, which so costs no more than its link. */
+/** The link of a ref; none for an absent ref, or for one that does not parse, which so costs no more than its link. */
 function linkOrNone(ref: string | undefined, link: (ref: string) => SummaryLink): SummaryLink | undefined {
   if (ref === undefined) return undefined;
   try {
@@ -119,8 +120,14 @@ function ticketOf({ ref, url, related = [], blockers }: TicketCard, group: Summa
     ref,
     url,
     ...(pr !== undefined ? { pr } : {}),
-    ...(group === "waits" && blockers !== undefined ? { waitsFor: { open: blockers.open.map(ticketLink), unread: blockers.unread } } : {}),
+    ...(group === "waits" && blockers !== undefined ? { waitsFor: waitsForOf(blockers) } : {}),
   };
+}
+
+/** A blocker whose ref does not parse counts as one Klyro cannot read. */
+function waitsForOf({ open, unread }: NonNullable<TicketCard["blockers"]>): NonNullable<SummaryTicket["waitsFor"]> {
+  const links = open.flatMap((ref) => linkOrNone(ref, ticketLink) ?? []);
+  return { open: links, unread: unread + open.length - links.length };
 }
 
 function ticketLink(ref: string): SummaryLink {

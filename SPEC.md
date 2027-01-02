@@ -5624,6 +5624,7 @@ One route table lists every route with its method, path, zod body and answer sch
   - **What it holds.**
     `at`, `needsYou` and `sessionsError` are those of `GET /now`.
     `slow` has the raised signals (see "Signals"), the one that was raised or got worse last first and at most 5, each with its sentence, when it was raised, and the links to its ticket and pull request where it has them; `slowMore` counts the others.
+    It names no process, also where the signal does (`low-memory`, `overloaded`), since the route is served over Tailscale with `remote.full` off; System > Health names it.
     `slowUnread` is there only when `signals.json` exists and cannot be used, and says nothing of why.
     `tracks` has each track with its name, its link, whether it is paused and fresh, its error, and its `groups`.
   - **The groups.**
