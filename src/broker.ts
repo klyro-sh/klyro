@@ -122,7 +122,8 @@ export async function runBrokerCommand(deps: BrokerDeps, name: string, given: re
       return withFolder(deps, async (folder) => {
         const env = programEnv(deps, plan, values, folder);
         const over = await recorded(deps, plan, stop, () => runProgram(deps, plan, { values, folder, env }, stop));
-        return over.result();
+        if (over.refusal !== undefined) throw over.refusal;
+        return { code: over.outcome, ...cleaned(over.printed, values) };
       });
     });
   } catch (error) {
@@ -418,12 +419,13 @@ async function recorded({ stateDir, clock }: BrokerDeps, { session, ticket, comm
   }
 }
 
-/** A run that is over. */
-interface ProgramOver {
-  readonly outcome: AuditOutcome;
-  /** What the worker sees of it, or the refusal it gets. */
-  readonly result: () => BrokerResult;
-}
+/** What a program wrote, not yet cleaned: only `cleaned` makes text of it. */
+type Printed = Readonly<Record<"stdout" | "stderr", Buffer>>;
+
+/** A run that is over: with the refusal the worker gets, or with the exit code and what the program wrote. */
+type ProgramOver =
+  | { readonly outcome: AuditOutcome; readonly refusal: Refusal }
+  | { readonly outcome: number; readonly refusal?: undefined; readonly printed: Printed };
 
 interface ProgramInputs {
   readonly values: ReadonlyMap<string, string>;
@@ -461,23 +463,21 @@ async function runProgram(deps: BrokerDeps, plan: Plan, { values, folder, env }:
   const code = await program.done;
   cancel();
   await gone(program, goneWaitMs);
-  const refused = ended ?? (code === undefined ? new Refusal(`the program could not be started; ${ASK}`) : undefined);
-  if (code === undefined || refused !== undefined) {
-    return {
-      outcome: code === undefined ? "not-started" : "ended",
-      result: () => {
-        throw refused;
-      },
-    };
-  }
+  if (code === undefined) return { outcome: "not-started", refusal: ended ?? new Refusal(`the program could not be started; ${ASK}`) };
+  if (ended !== undefined) return { outcome: "ended", refusal: ended };
+  return { outcome: code, printed: { stdout: Buffer.concat(chunks.stdout), stderr: Buffer.concat(chunks.stderr) } };
+}
+
+/** The output as the worker sees it: without terminal sequences, stored values and the passwords in them. */
+function cleaned(printed: Printed, values: ReadonlyMap<string, string>): Pick<BrokerResult, "stdout" | "stderr"> {
   const stored = new StoredValues(values);
   const passwords = new StoredValues(passwordsOf(values));
-  const shown = (stream: "stdout" | "stderr"): string => {
-    const text = bytesAsText(Buffer.concat(chunks[stream]));
+  const shown = (bytes: Buffer): string => {
+    const text = bytesAsText(bytes);
     // The whole values first: a line left out for a password alone could hide that a value spans that line and others.
     return passwords.cleanLines(stored.cleanLines(withoutTerminalSequences(text), text), text);
   };
-  return { outcome: code, result: () => ({ code, stdout: shown("stdout"), stderr: shown("stderr") }) };
+  return { stdout: shown(printed.stdout), stderr: shown(printed.stderr) };
 }
 
 /** Waits until nothing of the program's group is left, for `waitMs` at most. The timer is a real one, not `after`'s, since it also keeps this process alive until what ignores SIGTERM got its SIGKILL. */

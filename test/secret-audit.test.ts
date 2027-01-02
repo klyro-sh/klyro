@@ -212,13 +212,15 @@ describe("klyro secret audit", () => {
 
   it("says what was removed and what cannot be read, with an option too", async () => {
     const w = await log(cut(12, [{ session: OTHER, lines: 3 }, { session: SESSION, lines: 7 }]), "torn", run());
-    const notes = `12 lines were removed to keep the log small: ${SESSION} 7, ${OTHER} 3, others 2\n1 lines could not be read.\n`;
+    const notes = `12 lines were removed to keep the log small: ${SESSION} 7, ${OTHER} 3, others 2\n1 line could not be read.\n`;
     expect((await w.audit()).out).toBe(`${LINE}  no end recorded\n${notes}`);
     expect((await w.audit("--secret", "openai")).out).toBe(`No use of a secret matches.\n${notes}`);
     await writeFile(w.file, text(cut(7, [{ session: SESSION, lines: 7 }])));
     expect((await w.audit()).out).toBe(`No use of a secret is recorded.\n7 lines were removed to keep the log small: ${SESSION} 7\n`);
     await writeFile(w.file, text(cut(9, [])));
     expect((await w.audit()).out).toBe("No use of a secret is recorded.\n9 lines were removed to keep the log small: others 9\n");
+    await writeFile(w.file, text(cut(1, []), "torn", "torn"));
+    expect((await w.audit()).out).toBe("No use of a secret is recorded.\n1 line was removed to keep the log small: others 1\n2 lines could not be read.\n");
   });
 
   it("names 50 sessions and the others after cuts from 51, with numbers that add up", async () => {

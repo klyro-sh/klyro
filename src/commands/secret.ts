@@ -152,7 +152,7 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
       const shown = runs.filter(wanted).map(runLine);
       if (shown.length === 0) shown.push(words.length === 0 ? "No use of a secret is recorded." : "No use of a secret matches.");
       if (cut !== undefined) shown.push(cutLine(cut));
-      if (unreadable > 0) shown.push(`${unreadable} lines could not be read.`);
+      if (unreadable > 0) shown.push(`${unreadable} ${unreadable === 1 ? "line" : "lines"} could not be read.`);
       io.out(shown.map((line) => `${line}\n`).join(""));
     },
   );
@@ -222,7 +222,7 @@ function endText(outcome: NonNullable<AuditRun["end"]>["outcome"] | undefined): 
 function cutLine({ lines, sessions }: AuditCut): string {
   const others = sessions.reduce((left, one) => left - one.lines, lines);
   const named = [...sessions].sort((a, b) => b.lines - a.lines).map((one) => `${one.session} ${one.lines}`);
-  return `${lines} lines were removed to keep the log small: ${[...named, ...(others > 0 ? [`others ${others}`] : [])].join(", ")}`;
+  return `${lines} ${lines === 1 ? "line was" : "lines were"} removed to keep the log small: ${[...named, ...(others > 0 ? [`others ${others}`] : [])].join(", ")}`;
 }
 
 const SEARCH_USE = "use `klyro secret search <owner/repo>`, with one repository and nothing else; what was typed is not repeated here, since it may hold a value";
