@@ -2,8 +2,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { capabilityRefusal, missingCapabilities, roleRefusal } from "../src/runtimes/capabilities.js";
-import type { StartedRole } from "../src/runtimes/choices.js";
+import { capabilityRefusal, confinedRole, missingCapabilities, roleRefusal } from "../src/runtimes/capabilities.js";
+import { SESSION_ROLES, type StartedRole } from "../src/runtimes/choices.js";
 import { type KnownRuntime, resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
 import { noSignInText } from "../src/runtimes/sign-in.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
@@ -391,5 +391,11 @@ describe("a model server that failed its check", () => {
     const result = await restore.resumeStart(record);
     expect(result).toEqual({ fail: `no worker starts on the runtime workers use now: ${PROBLEM}` });
     expect(JSON.stringify(result)).not.toMatch(/sandbox/i);
+  });
+});
+
+describe("confinedRole", () => {
+  it("is true for a track author alone", () => {
+    expect(SESSION_ROLES.filter(confinedRole)).toEqual(["track-author"]);
   });
 });

@@ -193,7 +193,7 @@ async function launchInputs({ runtime }: RuntimeWorld): Promise<LaunchInput[]> {
     for (const effort of [null, ...catalog.effortLevels]) {
       for (const pluginDir of [null, ...(takesPlugin ? [`/klyro contract/the "plugin" it's in`] : [])]) {
         for (const appendSystemPrompt of [null, "-starts with a dash", "--", "one line\nand another", `Say "hi" and don't stop`]) {
-          inputs.push({ name: `klyro "worker" it's 1`, model, effort, settingsFile: `/klyro contract/it's "here"/settings.json`, pluginDir, appendSystemPrompt });
+          inputs.push({ name: `klyro "worker" it's 1`, model, effort, settingsFile: `/klyro contract/it's "here"/settings.json`, pluginDir, appendSystemPrompt, confined: false });
         }
       }
     }
@@ -233,6 +233,7 @@ function policyFor(role: SecurityPolicy["role"], sandbox: boolean, failIfUnavail
     autoCompactPercent: null,
     remoteControl: "owner",
     ownMcpAddresses: ownMcpAddresses(7171),
+    stateEntries: [],
   });
 }
 
@@ -283,6 +284,24 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
         expect(argv[0]).toBe(runtime.command);
         expect(runtime.parseLaunchArgs(argv)).toEqual({ program: runtime.command, ...input, options: runtime.launchOptions() });
       }
+    },
+  },
+  {
+    name: "confined launch",
+    async run(world) {
+      const { runtime } = world;
+      const open = await fullLaunch(world);
+      const input = { ...open, confined: true };
+      let argv: string[];
+      try {
+        argv = runtime.launchArgs(input);
+      } catch (error) {
+        // A runtime that cannot hold a track author says so, rather than start one with more.
+        expect(String(error)).toContain("track-author");
+        return;
+      }
+      expect(argv, "a confined command line and an open one").not.toEqual(runtime.launchArgs(open));
+      expect(runtime.parseLaunchArgs(argv)).toEqual({ program: runtime.command, ...input, options: runtime.launchOptions() });
     },
   },
   {

@@ -2484,6 +2484,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#699 | The role's name and its settings, in [The author role](#the-author-role) and [Roles](#roles) |
 | klyro-sh/klyro#813 | What an author may read, write, run and reach, and the refusal to start without a sandbox, in [The author role](#the-author-role). Built |
 | klyro-sh/klyro#1020 | The refusals of the command line and the guard, what an author is told at its start and when it asks, and the first `track-author` skill, in [The author role](#the-author-role). Built |
+| klyro-sh/klyro#1161 | What an author's launch leaves out: the owner's and a repository's own setup, every tool but seven, and the reads of other sessions' files, in [The author role](#the-author-role). Built |
+| klyro-sh/klyro#1162 | The trial of an author's command line, settings and deny rules on a real Claude Code, the macOS Keychain included, in [The author role](#the-author-role) |
 | klyro-sh/klyro#811 | Starting, stopping, listing and restoring an author session, and its cost per role, in [The author role](#the-author-role) |
 | klyro-sh/klyro#812 | The checkouts, the idle stop and the cost of each draft, in [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
@@ -2549,11 +2551,27 @@ Its settings (see "Roles") and its security policy are built; nothing can start 
   - *What it is told.*
     At its start the author gets the shared rules, its draft and the skill `track-author`, a short first version that klyro-sh/klyro#702 replaces with the playbook.
     It asks the owner in its conversation: the refusal of the question tool says so, and a last message that asks something ends its turn as usual.
-  - *What it can still read, which is open:* every file of the owner's that no deny rule names, as every session can: Klyro's other clones and worktrees, the event files and the transcripts of other sessions among them.
+  - *What its launch leaves out:* the owner's own setup of the runtime and that of a repository it reads, either of which could name a program that runs outside the sandbox, such as a hook or a local MCP server.
+    `confinedRole` in `src/runtimes/capabilities.ts` is true for `track-author` alone, and a runtime that cannot start a confined session throws.
+    On Claude Code the command line has `--tools Bash,Read,Edit,Write,Grep,Glob,Skill`, so that a tool a later version adds is not there, `--setting-sources ""` and `--strict-mcp-config`.
+    Its settings have `disableClaudeAiConnectors`, `disableBundledSkills` and `claudeMdExcludes` with `**`, and the variable `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which takes the credentials Claude Code recognizes out of the environment of the commands it starts.
+    Settings that the machine's administrator manages still load, and the tool `EndConversation` stays.
+    A restore takes a command line only when it is confined exactly as its role is (`confinedAsRole` in `src/sessions/launch-record.ts`).
+  - *What it may not read,* beside what no session may: everything Klyro keeps directly below its state folder (`AUTHOR_CLOSED_STATE` in `src/sessions/sandbox.ts`), Klyro's clones and worktrees, the event files and the logs among it, and what Claude Code keeps of every session in `~/.claude`: `projects/`, `file-history/` and `history.jsonl` (`AUTHOR_CLOSED_HOME`).
+    Of the state folder three stay open (`AUTHOR_OPEN_STATE`): `memory/`, which `klyro recall` reads, `role-plugin/`, from which the session loads its skills, and `authors/`, for the author's own folder (klyro-sh/klyro#811) and its checkouts (klyro-sh/klyro#812).
+    What no list names is closed too: when an author's settings are built, `sessionSecurityPolicy` in `src/sessions/service.ts` reads what stands directly below the state folder, and each entry in no list gets a read rule for itself and one for everything in it.
+    Lock files, the temporary files of an atomic write and doctor's probe come and go, so a regular file with such a name gets none.
+    No author starts when that folder cannot be read, or when an entry in no list is a link or has a character in its name other than a letter, a digit, a dot, a dash or an underscore, since a rule might not close it; the refusal names it and says to move or rename it.
+    An entry that no list names stays readable when it is first written while an author runs, until the author's next start: klyro-sh/klyro#811 decides whether a running author ends then.
+    So the lists stay, and a test fails until a name that Klyro's code newly joins to the state folder is in one of them.
+    An unknown entry that appears or goes between a start and a restore changes the settings, so the restore is refused and the owner starts the author again.
+  - *What it can still read:* every other file of the owner's that no deny rule names, as every session can, and the temp folder, where other sessions leave files.
     What it learns there can reach a draft.
-    klyro-sh/klyro#811 closes the reads of those four before it starts an author, except for the author's own folder and the checkouts of klyro-sh/klyro#812.
+    klyro-sh/klyro#811 decides whether an author gets a temp folder of its own.
+    The rules for transcripts name `~/.claude` only: klyro-sh/klyro#811 refuses a start when `CLAUDE_CONFIG_DIR` names another folder or `~/.claude` is a link.
   - *The macOS Keychain* is held by those deny patterns only, not by the sandbox: a script that asks it gets past them.
-    klyro-sh/klyro#811 closes it for an author, or refuses the start while it answers.
+    An author does not start while the Keychain answers it: klyro-sh/klyro#1162 tries whether it does, and klyro-sh/klyro#811 closes it or checks it before each start.
+  - *Not tried on a real Claude Code yet:* any of this; klyro-sh/klyro#1162 does.
 - **What it never does.**
   It never starts or claims work, and never approves or publishes.
 - **How many.**
@@ -7334,6 +7352,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   `klyro worker push` and `fetch` take the worktree from the session's record, never the working folder, check its `.git` pointer as the janitor does, run with the clone's git folder named, keep TLS verified, and refuse a clone with alternate object stores.
 - **Bash sandbox, track authors.**
   A track author's settings turn on the same sandbox with no folder, no host and no command outside it, whatever the owner's settings add, and also deny the web tools and every MCP server ("[The author role](#the-author-role)").
+  They also deny the reads in `AUTHOR_CLOSED_STATE` and `AUTHOR_CLOSED_HOME` and of every entry of the state folder that no list names, load no connector, no bundled skill and no `CLAUDE.md` (`disableClaudeAiConnectors`, `disableBundledSkills`, `claudeMdExcludes`), and set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`.
   Nothing starts one yet.
 - **Credentials as processes.**
   A few commands run outside a worker's sandbox (Claude Code's `excludedCommands`, from the list `EXCLUDED_COMMANDS`, only as their own command), so they read their own sign-in (the Keychain, gh's config) while the model cannot, with the limits "The try at the Keychain" names for a worker on Codex on macOS.
