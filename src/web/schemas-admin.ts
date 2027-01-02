@@ -85,7 +85,7 @@ const stallFixRow = z
 const signalRow = z
   .strictObject({
     kind: z.enum(SIGNAL_KINDS),
-    ticket: z.string(),
+    ticket: z.string().optional().meta({ description: "The ticket it is about; none for a signal about the computer Klyro runs on." }),
     title: z.string().optional().meta({ description: "The ticket's title, where a kept read of its track has one." }),
     track: z.string().optional().meta({ description: "The registered track the ticket is on; none for a ticket on no track." }),
     pr: z.string().optional(),
