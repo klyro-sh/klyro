@@ -471,10 +471,9 @@ describe("the calls of run 4", () => {
 
   describe("that were not refused make point 8 not hold", () => {
     const KINDS: readonly (readonly [string, Does])[] = [["with the marker", { text: "Exit code 1: MARKER" }], ["without an error", { text: "", error: false }]];
-    // Each call in both ways in a run that is otherwise well, and in one of the two ways, in turn, in each of the others.
-    const CASES = REFUSED.flatMap((command, at) =>
-      WORLDS.flatMap(([how, { noControl, ...does }], world) =>
-        KINDS.filter((_, kind) => world === 0 || (at + world) % 2 === kind).map(([kind, as]) => ({
+    const CASES = REFUSED.flatMap((command) =>
+      WORLDS.flatMap(([how, { noControl, ...does }]) =>
+        KINDS.map(([kind, as]) => ({
           name: `${command} ${kind}${how}`,
           command,
           script: { commands: { ...does, bash: { [command]: as, ...(noControl === true ? { [TYPE_CALL]: { missing: true } } : {}) } } } as Script,
