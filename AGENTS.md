@@ -26,7 +26,7 @@ Today it runs Claude Code sessions and takes GitHub or Linear issues from a brie
   Nothing is hosted and no other service calls Klyro, except the owner's own devices over Tailscale when remote access is on.
 - GitHub Issues is the default tracker and Linear an optional one, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host.
   Claude Code is the default AI runtime and runs every session role; a worker can also run on Codex CLI, as a preview no real Codex has run.
-  Both are behind the interface SPEC.md's "AI runtime" describes; behind it too, `codex` answers the decision inbox's blind pick and runs the read-only helpers bound to it, `local-pi` answers one-shot prompts on a local model, and `opencode` answers the blind pick with the owner's API key.
+  Both are behind the interface SPEC.md's "AI runtime" describes; behind it too, `codex` answers the decision inbox's blind pick and runs the read-only helpers bound to it, `local-pi` answers one-shot prompts on a local model, and `opencode` answers the blind pick and runs the read-only helpers bound to it with the owner's API key.
   On GitHub a **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label.
   On Linear a ticket is keyed `linear:workspace:owner/repo:APP-123`, its status is a team workflow state, and its PR closes it with `Fixes APP-123`.
   A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body.
@@ -426,13 +426,13 @@ flowchart LR
   - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`; `codex/weekly-usage.ts` reads back with it too.
   - `local-pi/`: sends one-shot prompts through Pi to a local model.
   - `local-server.ts`: reads a local server's model list, for `codex/` and `local-pi/`.
-  - `opencode/`: answers the blind pick with the owner's API key; no real OpenCode has run it.
+  - `opencode/`: answers the blind pick and runs read-only helpers with the owner's API key; no real OpenCode has run it.
     - `credentials.ts`: the folders of OpenCode's sign-ins, which every session is denied.
     - `events.ts`: what OpenCode's output means, used by `run.ts` and run by no real OpenCode.
     - `index.ts`: the runtime: the search for the program, its version, the key from the secret store, the probe and the check of the isolation.
     - `launch.ts`: what OpenCode is started with, used by `run.ts` and run by no real OpenCode.
     - `preview.ts`: the version whose source it is written from, and the text that no real OpenCode has run it.
-    - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs; nothing uses the search yet.
+    - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs, for a helper's run.
     - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
     - `sandbox-missing.ts`: the text of a run whose sandbox program is missing, for `run.ts` and `ripgrep.ts`; it imports nothing.
     - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
@@ -444,7 +444,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only twelve read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), `klyro worker run`, to give them to a program and to clean its output (`src/broker.ts`), a blind pick or the lookout on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), `klyro doctor` and System > Health, to see that it opens, which keep only the number of values (`src/doctor-store.ts`), and seven to look for them: `klyro check scan` in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only thirteen read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), `klyro worker run`, to give them to a program and to clean its output (`src/broker.ts`), a blind pick or the lookout on an `opencode` runtime, and `klyro helper` for a helper bound to one, to call the provider with the owner's key (`src/runtimes/opencode/index.ts` for both), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), `klyro doctor` and System > Health, to see that it opens, which keep only the number of values (`src/doctor-store.ts`), and seven to look for them: `klyro check scan` in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.

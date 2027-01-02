@@ -5,8 +5,10 @@ import { parseConfig } from "../src/config.js";
 import type { RunOptions, Runner, RunResult } from "../src/exec.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { Refusal } from "../src/refusal.js";
+import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { type HelperInput, resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import type { OpenCodeParts } from "../src/runtimes/opencode/index.js";
+import { settingHelp } from "../src/web/shared-settings-help.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { expectOnlyEmptyRun, FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { MINIMAL_ENTRIES } from "./runtime-names.js";
@@ -240,5 +242,27 @@ describe("helperIsolation", () => {
     expect(await isolation()).toEqual({ status: "fail", detail: "a managed configuration" });
     expect(parts.sandboxHolds).not.toHaveBeenCalled();
     expect(parts.findRipgrep).not.toHaveBeenCalled();
+  });
+});
+
+describe("the texts about it", () => {
+  const read = (path: string) => readFile(join(import.meta.dirname, "..", path), "utf8");
+  const FILES = [
+    "SPEC.md", "README.md", "AGENTS.md", "docs/runtimes.md", "docs/runtimes/opencode.md", "docs/runtimes/mixing.md", "docs/runtimes/claude-code.md", "docs/security/threat-model.md",
+    "docs/security/crypto-policy.md", "src/web/shared-settings-help.ts", "src/runtimes/opencode/settings.ts", "src/runtimes/opencode/run.ts", "src/runtimes/opencode/index.ts", "changes/klyro-1136.md",
+  ];
+
+  it.each(FILES)("no longer say in %s that it runs no helper", async (file) => {
+    const text = await read(file);
+    const stale = [
+      "answers the blind pick only", "Only the blind pick can use it", "planned for helpers", "Read-only helpers (klyro-sh/klyro#1136) and sessions",
+      "It cannot run a manager, worker or triage session or a helper agent", "A read-only helper may run on Claude Code or Codex CLI.",
+    ];
+    expect(stale.filter((phrase) => text.includes(phrase))).toEqual([]);
+  });
+
+  it("say that no real OpenCode has run a helper, and that each run costs money", async () => {
+    for (const file of ["docs/runtimes/opencode.md", "SPEC.md"]) expect(await read(file), file).toContain("no real OpenCode has run a helper");
+    for (const name of READ_ONLY_HELPERS) expect(settingHelp(`sessions.agentRuntimes.${name}`)?.when, name).toContain("each run costs money");
   });
 });

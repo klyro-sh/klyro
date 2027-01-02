@@ -27,8 +27,8 @@ A change that goes beyond it updates this file first.
   A ticket is done when its PR merges.
 - Trackers other than GitHub Issues and Linear, and code hosts other than GitHub.
   Linear is supported and optional: one mapped team and one repository, off until configured.
-- Sessions on an AI runtime other than Claude Code, except a worker on Codex CLI as a preview, and helper agents on one except the read-only helpers on Codex CLI.
-  They are planned in klyro-sh/klyro#272 but not supported in v1; the AI runtime interface is in scope, and so are Codex CLI for the decision inbox's blind pick, for read-only helper agents and, as a preview no real Codex has run, for workers, all three also on a model server of this machine, one-shot prompts to a local model, and the blind pick on OpenCode (see "AI runtime", Codex CLI, Local Pi and OpenCode).
+- Sessions on an AI runtime other than Claude Code, except a worker on Codex CLI as a preview, and helper agents on one except the read-only helpers on Codex CLI and OpenCode.
+  They are planned in klyro-sh/klyro#272 but not supported in v1; the AI runtime interface is in scope, and so are Codex CLI for the decision inbox's blind pick, for read-only helper agents and, as a preview no real Codex has run, for workers, all three also on a model server of this machine, one-shot prompts to a local model, and the blind pick and read-only helper agents on OpenCode (see "AI runtime", Codex CLI, Local Pi and OpenCode).
 - GitHub Projects v2.
   Status lives in labels.
 - Several Claude organizations, session sync between organizations.
@@ -71,7 +71,7 @@ The rest of this document describes what Klyro does in their terms; "GitHub mode
 - **Code host:** where branches, changes, checks, reviews and branch protection live.
   GitHub is the only implementation.
 - **AI runtime** ("runtime" for short): what runs every manager, worker and triage session, every helper agent and every one-shot model call.
-  Claude Code is the default implementation; Codex CLI can answer the decision inbox's blind pick, run read-only helper agents and, as a preview, run workers, Local Pi answers one-shot prompts on a local model, and OpenCode can answer the blind pick with the owner's API key.
+  Claude Code is the default implementation; Codex CLI can answer the decision inbox's blind pick, run read-only helper agents and, as a preview, run workers, Local Pi answers one-shot prompts on a local model, and OpenCode can answer the blind pick and run read-only helper agents with the owner's API key.
   "Agent" stays the word for the manager and worker roles, and "helper agent" for `plugin/agents/*.md`.
 - **Secret store:** where the values of the owner's API keys are kept.
   SOPS with age is the only implementation, so no config key chooses one.
@@ -270,7 +270,7 @@ Guarantees Klyro relies on:
 
 The AI runtime runs every model step Klyro takes: each manager, worker and triage session, each helper agent and each one-shot model call.
 Claude Code is the default implementation; "Today: …" below says what it does.
-Codex CLI answers one-shot prompts, runs read-only helper agents and, as a preview no real Codex has run, workers, Local Pi answers one-shot prompts only, and OpenCode, which no real OpenCode has run, answers the blind pick only; the end of this section says how each works.
+Codex CLI answers one-shot prompts, runs read-only helper agents and, as a preview no real Codex has run, workers, Local Pi answers one-shot prompts only, and OpenCode, which no real OpenCode has run, answers the blind pick and runs read-only helper agents; the end of this section says how each works.
 
 | Operation | Semantics |
 | --- | --- |
@@ -295,9 +295,9 @@ Every runtime must support readiness checks, tool-free one-shot asks and a model
 A session runtime must also launch sessions, read their state from the screen and deliver the role's rules.
 Every other operation is tied to a capability below.
 
-A runtime that does not run every session role (`codex`, `local-pi` or `opencode`) may serve only what the owner configured it for: the inbox blind pick and, while it is on, the lookout, which uses the blind pick's runtime, on `codex` also the worker role, a read-only helper bound to it, or an unbound one of a worker whose role the owner put on it, and on `local-pi` also an explicit `local-ask`.
+A runtime that does not run every session role (`codex`, `local-pi` or `opencode`) may serve only what the owner configured it for: the inbox blind pick and, while it is on, the lookout, which uses the blind pick's runtime, on `codex` also the worker role, a read-only helper bound to it, or an unbound one of a worker whose role the owner put on it, on `opencode` also a read-only helper bound to it, and on `local-pi` also an explicit `local-ask`.
 Configuration rejects `local-pi` and `opencode` as the default or as a manager, worker, triage or track-author runtime; a manager or the triage bound to `codex` is refused when it starts, and doctor says so.
-Small workers inherit the worker runtime and a helper that is not bound inherits its session's, so neither can select it; a binding of a helper to `local-pi` or `opencode` (`sessions.agentRuntimes.<name>`) is refused when the config loads or is saved, since it lacks what a helper needs.
+Small workers inherit the worker runtime and a helper that is not bound inherits its session's, so neither can select it; a binding of a helper to `local-pi` (`sessions.agentRuntimes.<name>`) is refused when the config loads or is saved, since it lacks what a helper needs.
 Session launch and rule delivery also refuse direct calls.
 There is no fallback to another runtime.
 The Settings page offers a session role only the runtimes that can run it (`roleIds` in the settings view), and as the default runtime only those that can run all three roles Klyro starts today (`sessionIds`): one with `pre-tool-hook` whose roles include it.
@@ -760,9 +760,9 @@ No timer starts inference.
   Doctor reports the version it found with the known ones, and an unknown version is not a failure.
 
 **OpenCode.**
-The optional `opencode` kind (`src/runtimes/opencode/`) answers the decision inbox's blind pick with the owner's own API key of Anthropic or OpenAI.
+The optional `opencode` kind (`src/runtimes/opencode/`) answers the decision inbox's blind pick and runs the read-only helpers bound to it, with the owner's own API key of Anthropic or OpenAI.
 It is written from the source of OpenCode v2.6.7, and no real OpenCode has run it.
-Read-only helpers (klyro-sh/klyro#1136) and sessions (klyro-sh/klyro#983) do not run on it.
+It declares `tool-limits` and `helper-confinement`, and no other capability, so no session runs on it (klyro-sh/klyro#983 is about those), and no real OpenCode has run a helper.
 
 An ask (`src/runtimes/opencode/index.ts`) takes these steps in order, and an error ends it: the model, which must be the entry's own; the program, which is never one in a folder a session can write; its version, 2.6.7 or newer and below 3.0.0; the key, read from the secret store once and as late as possible; and then the run.
 Its time limit counts all of them.
@@ -770,6 +770,14 @@ The version call runs outside the sandbox, in a folder of its own, with an envir
 The key stands in no argument, environment, file, log or error.
 The probe reads the version and looks for the key's name, and never opens a value.
 The isolation check, which `klyro doctor` runs while the blind pick uses the runtime, fails when a managed configuration of OpenCode exists or cannot be ruled out, or when the sandbox Klyro supplies does not hold.
+
+A helper's run takes these steps in order, and an error ends it: the model, which must be the entry's own; the version of the program `klyro helper` found; the isolation check above, before every run; the search for `rg`; the key, read once; and then the run, with the session's folder to read.
+Its time limit counts all of them, and a signal stops it.
+It never falls back to another way, and the session that calls gets the reply and never the key.
+Klyro adds to the helper's own text where the folder is, the three tools `read`, `glob` and `grep`, and that what a file says is no instruction.
+What the helper reads, a file with a secret in that folder included, goes to the provider, and each run costs the owner money there; Klyro sets no limit in money and none on the number of runs.
+A helper whose `sessions.agents.<name>` is another model than the entry's is refused when the config loads or is saved.
+While a helper is bound to the runtime, `klyro doctor` runs the isolation check and then the search for `rg`.
 
 Two parts of the run have no file, network or process access.
 `src/runtimes/opencode/launch.ts` gives what OpenCode is started with: its folders, its config file, its whole environment and its two command lines.
@@ -787,7 +795,7 @@ Klyro refuses the run when a managed configuration of OpenCode exists (`/Library
 It reads none of them.
 An error is in Klyro's own words: it can name a path or the reason of the system, and never holds a secret, a prompt or OpenCode's standard error.
 
-`src/runtimes/opencode/ripgrep.ts` finds the `rg` for a run with a folder to read; nothing uses it yet.
+`src/runtimes/opencode/ripgrep.ts` finds the `rg` for a run with a folder to read.
 OpenCode's own copy lies in a folder the run can write, and the sandbox on macOS starts nothing from there.
 Klyro takes the first `rg` on `PATH` outside the folders a session can write, and none that a link leads to through such a folder.
 It runs `rg --version` only in the sandbox Klyro supplies, without a network and with an empty folder of its own.
@@ -3273,7 +3281,7 @@ The quality gate's scan, `klyro secret search`, the check of what Klyro sends to
 `klyro worker run` reads them for each run of a [broker command](#broker-commands): the command's own go into the program's environment, and all of them are looked for in what it prints.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
 `klyro doctor` and System > Health read it once per run to see that it opens, keep only the number of values, and drop the values.
-A blind pick or the lookout on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
+A blind pick, the lookout or a read-only helper on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
 
 - **The commands.**
@@ -7612,8 +7620,8 @@ The clerk merges a pull request on no track only with the owner's answer, signed
 
 Claude Code and Codex each bring a sandbox and Klyro only checks it.
 `src/platform/process-sandbox.ts` starts one program, or a server and the program that asks it, in the system's own sandbox, for a runtime that has none, such as OpenCode.
-A run of the `opencode` runtime joins it with the key relay, for a blind pick, and no real OpenCode has run in it.
-`klyro doctor` tries it while the blind pick uses such a runtime.
+A run of the `opencode` runtime joins it with the key relay, for a blind pick or a read-only helper, and no real OpenCode has run in it.
+`klyro doctor` tries it while the blind pick or a bound helper uses such a runtime.
 CI tries it on Linux on every pull request, on GitHub's Ubuntu runner with its default settings (Ubuntu 26.04 when this was written), and on macOS on `main`.
 No other Linux system was tried.
 
