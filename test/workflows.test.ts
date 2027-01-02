@@ -638,7 +638,7 @@ describe("the repository's workflows", () => {
     expect(scalarValue(zuke?.entries.get("uses"))?.startsWith("zuke-build/zuke@")).toBe(true);
     expect([...(zuke?.entries.keys() ?? [])]).toEqual(["name", "uses", "with"]);
     expect(steps.map((step) => scalarValue(step.entries.get("run"))?.trim())).toEqual([
-      "sudo apt-get update\nsudo apt-get install --yes bubblewrap",
+      "sudo apt-get update\nsudo apt-get install --yes bubblewrap ripgrep",
       "./zuke sandboxLive",
     ]);
     expect(steps.map((step) => [...step.entries.keys()])).toEqual([["name", "run"], ["name", "run", "env"]]);

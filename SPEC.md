@@ -781,10 +781,19 @@ In a folder of the run alone it starts the key relay, outside the sandbox, and t
 Afterwards it closes the relay and removes the folder.
 One time limit counts from the call to the answer.
 OpenCode may read only its config file and the one folder, and write only the run's own folders.
+With a folder to read, the sandbox also opens the program `rg` and the libraries the caller names for it.
 The owner's API key goes to the relay alone; the relay's token stands only in the config file, and the password of OpenCode's server only in the run's environment.
 Klyro refuses the run when a managed configuration of OpenCode exists (`/Library/Application Support/opencode` and `ai.opencode.managed.plist` in `/Library/Managed Preferences` or the user's folder there on macOS, `/etc/opencode` on Linux), or when it cannot tell, since nothing turns such a configuration off.
 It reads none of them.
 An error is in Klyro's own words: it can name a path or the reason of the system, and never holds a secret, a prompt or OpenCode's standard error.
+
+`src/runtimes/opencode/ripgrep.ts` finds the `rg` for a run with a folder to read; nothing uses it yet.
+OpenCode's own copy lies in a folder the run can write, and the sandbox on macOS starts nothing from there.
+Klyro takes the first `rg` on `PATH` outside the folders a session can write, and none that a link leads to through such a folder.
+It runs `rg --version` only in the sandbox Klyro supplies, without a network and with an empty folder of its own.
+On macOS, when the system's loader says there that a library is missing, Klyro opens that library too and tries again, for at most 10 libraries and within one time limit.
+It refuses a library that is not named by an absolute path, does not exist or lies in a folder a session can write.
+An `rg` that does not start this way is refused with a reason that quotes nothing it printed but the path of a library.
 
 ## GitHub model
 
@@ -7206,7 +7215,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   It replaces the record when there is no valid one, when the record's reset has passed, when `at` is more than 1 hour old or lies in the future, or when its percentage is not lower than the record's; so a session that was idle and repeats an old, lower number changes nothing while others work.
   The same percentage with a reset within one minute of the record's writes nothing while `at` is at most 5 minutes old.
   A missing, unreadable or invalid file, one with an unknown field, and a record whose reset has passed read as no weekly usage.
-- Klyro's own short-lived folders: `run/<name>-<random>/`, one per use, owner-only like `run/` itself, for Local Pi (`pi`), the working folder of Claude Code's ask (`claude-ask`), a draft's secret check (`draft-check`), the signers file of the release check (`release`), the packages of `klyro verify`, the place of the index it gives git and the manifest it downloads (`verify`) and Codex: the working folder of an ask (`codex-ask`), the files of the ask's check (`codex-probe`), of the check before a helper run (`codex-check`) and of the check of a session's profile (`codex-session`), and the Codex home of a run on a local model (`codex-local`), and for OpenCode: one for a run and one for each call that reads its version (`opencode`).
+- Klyro's own short-lived folders: `run/<name>-<random>/`, one per use, owner-only like `run/` itself, for Local Pi (`pi`), the working folder of Claude Code's ask (`claude-ask`), a draft's secret check (`draft-check`), the signers file of the release check (`release`), the packages of `klyro verify`, the place of the index it gives git and the manifest it downloads (`verify`) and Codex: the working folder of an ask (`codex-ask`), the files of the ask's check (`codex-probe`), of the check before a helper run (`codex-check`) and of the check of a session's profile (`codex-session`), and the Codex home of a run on a local model (`codex-local`), and for OpenCode: one for a run, one for each call that reads its version and one for a search for `rg` (`opencode`).
   Each is removed when its use ends; one a killed Klyro left stays.
   What needs one fails when `run` is no real folder or cannot be written, and never uses the temp folder instead.
   The one exception is the second folder of the check before a helper run, which is in `/tmp` because the check must see that the profile refuses the temp folder.

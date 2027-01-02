@@ -97,10 +97,10 @@ jobs:
           egress-policy: audit
           persist-credentials: "false"
           fetch-depth: "2"
-      - name: Install bubblewrap
+      - name: Install bubblewrap and ripgrep
         run: |
           sudo apt-get update
-          sudo apt-get install --yes bubblewrap
+          sudo apt-get install --yes bubblewrap ripgrep
       - name: Try the sandbox
         run: ./zuke sandboxLive
         env:
