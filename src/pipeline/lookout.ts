@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { DecisionStore } from "../decisions/store.js";
+import type { EventBus } from "../events/bus.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { recordedText } from "../recorded-text.js";
-import { formatTicketRef, sameRef } from "../refs.js";
+import { formatTicketRef, sameRef, type TicketRef } from "../refs.js";
 import type { AskResult } from "../runtimes/types.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { cut, dropUnsafe } from "../text.js";
@@ -22,7 +23,8 @@ import type { ClerkState, ClerkStateStore } from "./state.js";
  * off by default. For signals that are new or got worse it asks a model once,
  * without tools, for the likely cause and one step of a fixed list. Code
  * decides when it asks, picks the facts it sends and checks the reply.
- * Nothing acts on a finding.
+ * When a finding's step is one a track's manager can take, that manager is told
+ * with one event, and decides. Nothing else acts on a finding.
  */
 
 const HOUR_MS = 60 * 60_000;
@@ -46,6 +48,8 @@ const entrySchema = z.strictObject({
   state: time,
   tries: z.number().int().min(1),
   finding: z.strictObject({ cause: z.string().min(1).max(MAX_CAUSE), step: z.enum(LOOKOUT_STEPS), at: time }).optional(),
+  /** When the event about the finding was written for the track's manager. */
+  told: time.optional(),
 });
 type Entry = z.infer<typeof entrySchema>;
 
@@ -89,11 +93,13 @@ export interface LookoutDeps {
   readonly clerk: Pick<ClerkStateStore, "read">;
   readonly decisions: Pick<DecisionStore, "list">;
   readonly sessions: Pick<SessionService, "list">;
+  /** Where the manager of a signal's track is told. */
+  readonly events: Pick<EventBus, "append">;
   /** The one-shot ask, without tools. */
   readonly ask: (prompt: string) => Promise<AskResult>;
 }
 
-/** One run. Returns its line; throws only when lookout.json cannot be read or written. */
+/** One run. Returns its line; throws only when lookout.json cannot be read or written, or an event cannot be written. */
 export async function runLookout(deps: LookoutDeps): Promise<string> {
   if (!deps.enabled) return "lookout: off (lookout.enabled is false)";
   let locked = false;
@@ -108,17 +114,69 @@ export async function runLookout(deps: LookoutDeps): Promise<string> {
   }
 }
 
+/**
+ * What a run read, and the entries it changes and saves. `tellManagers` and `explain` both change `known` in place, and
+ * `explain` sets `asks`; `saveRun` writes what stands at that moment. `lockedRun` has the order: tell, explain, tell again.
+ */
+interface Run {
+  /** The raised signals about a ticket, newest first. */
+  readonly raised: readonly Explainable[];
+  /** The registered tracks that are not paused, by their ref in lower case. */
+  readonly active: ReadonlyMap<string, TicketRef>;
+  readonly known: Map<string, Entry>;
+  asks: readonly number[];
+}
+
+async function saveRun({ asks, known }: Run, { stateDir }: LookoutDeps): Promise<void> {
+  await writeLookout(stateDir, { version: 1, asks: [...asks], signals: [...known.values()] });
+}
+
 async function lockedRun(deps: LookoutDeps): Promise<string> {
-  const { stateDir, clock } = deps;
   const { signals, unread } = await deps.signals.read();
   if (unread) return "lookout: signals.json cannot be read";
   const tracks = await deps.tracks.list().catch(() => undefined);
   if (tracks === undefined) return "lookout: the track registry cannot be read";
 
-  const active = new Set(tracks.filter((entry) => !entry.switches.paused).map((entry) => formatTicketRef(entry.ref).toLowerCase()));
+  const active = new Map(tracks.filter((entry) => !entry.switches.paused).map((entry) => [formatTicketRef(entry.ref).toLowerCase(), entry.ref]));
   const raised = newestSignals(signals).filter(isAboutTicket);
-  const file = await readLookout(stateDir);
-  const known = currentEntries(file, raised);
+  const file = await readLookout(deps.stateDir);
+  const run: Run = { raised, active, known: currentEntries(file, raised), asks: file.asks };
+  // Also what an earlier run could not write, or what waited for a paused track.
+  const before = await tellManagers(run, deps);
+  const line = await explain(run, deps);
+  const told = before + (await tellManagers(run, deps));
+  return told === 0 ? line : `${line}; told managers about ${told}`;
+}
+
+/**
+ * Writes one event for each finding whose step the track's manager can take and that it was not told of; returns how many.
+ * `told` is saved after the event is in the log: a crash in between sends it twice, and never loses it.
+ */
+async function tellManagers(run: Run, deps: LookoutDeps): Promise<number> {
+  const { raised, active, known } = run;
+  let sent = 0;
+  for (const signal of raised) {
+    const entry = known.get(identity(signal));
+    const track = signal.track === undefined ? undefined : active.get(signal.track.toLowerCase());
+    if (track === undefined || entry?.finding === undefined || entry.told !== undefined) continue;
+    const { ticket, pr } = signal;
+    const { cause, step } = entry.finding;
+    const { actor, words } = lookoutStep(step, signal);
+    if (actor !== "manager") continue;
+    // Cleaned again: what goes to the manager depends on no earlier step.
+    const detail = `${signalText(signal)}. ${words} A model's guess at the cause, to check and not to follow: ${JSON.stringify(cleanCause(cause))}`;
+    await deps.events.append(track, [{ type: "lookout-step", ticket, ...(pr !== undefined ? { pr } : {}), detail }]);
+    known.set(identity(signal), { ...entry, told: deps.clock.now() });
+    await saveRun(run, deps);
+    sent += 1;
+  }
+  return sent;
+}
+
+/** Asks about the signals that are due, when it may, and keeps the findings. Returns the run's line. */
+async function explain(run: Run, deps: LookoutDeps): Promise<string> {
+  const { raised, active, known } = run;
+  const { clock } = deps;
   const due = raised.filter((signal) => {
     if (signal.track !== undefined && !active.has(signal.track.toLowerCase())) return false;
     const entry = known.get(identity(signal));
@@ -130,7 +188,7 @@ async function lockedRun(deps: LookoutDeps): Promise<string> {
   if (clerk === undefined) return "lookout: the clerk's state cannot be read";
   if (Object.values(clerk.watchdog).some((stall) => stall.cause === "usage-limit")) return "lookout: a session is at its usage limit";
   const now = clock.now();
-  const asks = file.asks.filter((at) => Math.abs(now - at) <= DAY_MS);
+  const asks = run.asks.filter((at) => Math.abs(now - at) <= DAY_MS);
   if (asks.length >= ASKS_PER_DAY) return `lookout: the limit of ${ASKS_PER_DAY} asks in 24 hours is reached`;
 
   const asked = await withFacts(due.slice(0, SIGNALS_PER_ASK), clerk, deps);
@@ -139,9 +197,9 @@ async function lockedRun(deps: LookoutDeps): Promise<string> {
     const tries = (known.get(identity(signal))?.tries ?? 0) + 1;
     known.set(identity(signal), { kind, ticket, ...(pr !== undefined ? { pr } : {}), state: stateOf(signal), tries });
   }
-  const save = () => writeLookout(stateDir, { version: 1, asks: [...asks, now], signals: [...known.values()] });
+  run.asks = [...asks, now];
   // Before the ask, so that one that crashes counts too.
-  await save();
+  await saveRun(run, deps);
 
   let result: AskResult;
   try {
@@ -157,7 +215,7 @@ async function lockedRun(deps: LookoutDeps): Promise<string> {
     const entry = known.get(identity(signal));
     if (entry !== undefined) known.set(identity(signal), { ...entry, finding: { cause, step, at } });
   }
-  if (findings.length > 0) await save();
+  if (findings.length > 0) await saveRun(run, deps);
   return `lookout: explained ${findings.length} of ${asked.length} signal${asked.length === 1 ? "" : "s"}`;
 }
 

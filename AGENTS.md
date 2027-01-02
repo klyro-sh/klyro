@@ -311,7 +311,7 @@ flowchart LR
   - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
   - `lookout-steps.ts`: the steps the lookout may name, who acts on each and their words; it imports nothing, so the web app can load it.
-  - `lookout.ts`: the lookout (SPEC.md "Lookout"): which signals are due, the facts, the prompt, the check of the reply, the store of `lookout.json`, and one run, the last step of `klyro daily`.
+  - `lookout.ts`: the lookout (SPEC.md "Lookout"): which signals are due, the facts, the prompt, the check of the reply, the events to the tracks' managers, the store of `lookout.json`, and one run, the last step of `klyro daily`.
   - `main-failure.ts`: how the clerk gives a failure of CI on `main` to a triage session, which `src/triage-start.ts` starts for it as for pull requests, or to the owner when it cannot (`main-failures.json`).
   - `merge-hold.ts`: the clerk's own hold for a merge answer: when it ends, and the "Hold it" that keeps it.
   - `merge-rules.ts`: the clerk's merge rules that need only the pull request (the settle time, what its files hold, whether it is ready, the quality gate and the evidence of a merge question).

@@ -75,6 +75,8 @@ export const EVENT_TYPES = [
   "secret-misuse",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",
+  /** The lookout explained a signal about a ticket of the track, and named a step the manager can take; once per finding. */
+  "lookout-step",
   /** A draft was published as this track; once per draft. */
   "track-published",
 ] as const;
