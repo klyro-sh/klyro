@@ -127,7 +127,11 @@ export function sameTicket(a: TicketRef, b: TicketRef): boolean {
   return a.provider === b.provider && ticketIdentity(a) === ticketIdentity(b);
 }
 
-/** Whether two texts name the same ticket or change; false when one is no ref. */
+/**
+ * Whether two texts name the same ticket, by the rules of a ticket ref; false
+ * when either is none. A GitHub change is written as a ticket is, so two of
+ * those compare too; for parsed changes use `sameChange`.
+ */
 export function sameRef(a: string, b: string): boolean {
   try {
     return ticketIdentity(parseTicketRef(a)) === ticketIdentity(parseTicketRef(b));
