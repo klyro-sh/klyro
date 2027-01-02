@@ -12,6 +12,9 @@ export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 export const SESSION_KINDS = ["claude-code", "codex"] as const satisfies readonly RuntimeKind[];
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
+/** The name owner texts call each of those kinds by: the runtime's `displayName`. */
+export const SESSION_KIND_NAMES = { "claude-code": "Claude Code", codex: "Codex CLI" } as const satisfies Record<SessionKind, string>;
+
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
 export const DEFAULT_RUNTIME_ID = "claude-code";
 

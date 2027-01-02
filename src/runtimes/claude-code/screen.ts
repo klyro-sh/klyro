@@ -11,6 +11,7 @@
  */
 
 import { INPUT_BOX, plainScreen, printable, screenRows, styledText } from "../../sessions/screen-redact.js";
+import { SESSION_KIND_NAMES } from "../choices.js";
 import type { ScreenReader, ScreenState } from "../types.js";
 import { MENU_PROMPT, NO_OPTION, readTrustPrompt, TRUST_OPTION } from "./trust-prompt.js";
 
@@ -211,4 +212,4 @@ export const CLAUDE_CODE_SCREEN: ScreenReader = {
 };
 
 /** What owner texts call this kind: its runtime's `displayName`. */
-export const CLAUDE_CODE_NAME = "Claude Code";
+export const CLAUDE_CODE_NAME = SESSION_KIND_NAMES["claude-code"];

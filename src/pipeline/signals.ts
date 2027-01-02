@@ -4,8 +4,7 @@ import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { type ComputerReading, PROCESS_NAME } from "../platform/computer.js";
 import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
-import { SESSION_KINDS, type SessionKind } from "../runtimes/choices.js";
-import { SESSION_SCREENS } from "../runtimes/index.js";
+import { SESSION_KIND_NAMES, SESSION_KINDS, type SessionKind } from "../runtimes/choices.js";
 import type { WeeklyUsage } from "../runtimes/types.js";
 import type { Ticket } from "../tickets/model.js";
 import { waitingCounts } from "../tracks/claim-order.js";
@@ -398,7 +397,7 @@ export function signalText({ kind, ticket = "", pr = "", count, why, process, ru
   if (kind === "low-disk") return `This computer has had less than 10 GB of free disk space for ${hours}`;
   if (kind === "overloaded") return `This computer has been overloaded for ${hours}${uses(" CPU time")}`;
   if (kind === "usage-running-out") {
-    const name = runtime === undefined ? "An AI runtime" : SESSION_SCREENS[runtime].runtimeName;
+    const name = runtime === undefined ? "An AI runtime" : SESSION_KIND_NAMES[runtime];
     if (used === 100) return `${name} has used up its weekly usage`;
     return `${name} has used ${used}% of its weekly usage; at this pace it ${count >= 100 ? "runs out before" : "only just lasts until"} the reset`;
   }
