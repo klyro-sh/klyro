@@ -25,6 +25,7 @@ import { refuseOrNoteCodexOwnSignIn } from "./own-sign-in.js";
 import { codexSessionSignIn, codexSessionSignInPlace } from "./session-sign-in.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 import { tomlString } from "./toml.js";
+import { codexWeeklyUsage } from "./weekly-usage.js";
 
 export { LOCAL_MODEL_SETTINGS } from "./local-model.js";
 
@@ -102,6 +103,8 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
     sessionEnv: (state) => codexSessionEnv(state, localModel),
     prepareSession: (input) => prepareCodexSession(command, input, localModel),
     transcripts: (env, home) => codexTranscripts(env, home),
+    // Also with a local model: all Codex runtimes share one home folder, and a caller asks only the first of a kind.
+    weeklyUsage: codexWeeklyUsage,
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: renderCodexSessionSettings,
