@@ -933,6 +933,7 @@ new ──brief──▶ ready ──claim──▶ working ──PR──▶ re
    The clerk never updates a branch that is behind; the worker does.
    **Cancelled runs taken over.**
    The clerk reads the head's checks as GitHub's combined state, except that a check run that completed as `cancelled` does not fail the head when another run took it over: a newer check run of the same job on the head that passed or still runs (same name, App, workflow and event; one skipped or neutral checked nothing, so it does not count), or, for a run a `pull_request_target` workflow started, a review on the head by a bot with write access, submitted after it was cancelled, or an approval of the head by such a bot, submitted since the run started (a person's review never counts; a review command cancels the review a push started, and the command's own run is on the default branch, not the head, and posts nothing when the head is already approved).
+   A failed `klyro/proof` or `klyro/scenario` on the head (a status or a check run) reads as pending while any other check still runs, and as a failure once none does: it stays until the next report, so a CI job that is run again for that report would otherwise never read as running.
    It reads the head's first 100 contexts; with more, with one GitHub left out, or with any other failed run or status, GitHub's state stands.
    **macOS re-run.**
    GitHub sometimes never gives the `Full check (macos-latest)` job a runner and cancels it.
@@ -4746,6 +4747,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
   The list and a search result open a section with a history entry of its own, a link inside a section takes that entry's place, and so one Back, the page's or the browser's, leads to the list, with the focus on the row of the section that was open; a section opened by its address has the list put in its place.
   When the window changes its width the address decides what shows, and no entry is added.
   A draft in one section survives a look at another, at the list and a change of width.
+  Each group of a tab but History is a block with its name, one line that says what it is for and how many of its settings are changed from the default, and a track's line also says when one of its gates is looser than its default.
   A row has the setting's name and the first sentence of its help at the left, and its control at the right, a number's with its unit; under the sentence stand only the text of the choice a select shows, "Changed from the default.", that a gate is looser than its default, and a note on the saved value.
   These lines, and "paused" on a track, follow the saved value, not the draft.
   On a track's and a helper agent's row the name leaves out whose it is, since the heading above says it.

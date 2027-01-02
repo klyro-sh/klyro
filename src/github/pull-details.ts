@@ -96,7 +96,7 @@ const checkRunContextSchema = z.object({
     })
     .nullable(),
 });
-const statusContextSchema = z.object({ __typename: z.literal("StatusContext"), state: z.string(), createdAt: timeSchema });
+const statusContextSchema = z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string(), createdAt: timeSchema });
 const rollupSchema = z.object({
   state: z.string(),
   contexts: z.object({

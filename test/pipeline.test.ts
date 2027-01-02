@@ -7811,6 +7811,28 @@ describe("clerk: carry-on lines and the nudge", () => {
     expect(w.typing.sent).toEqual([[W, CHECKS], [W, CHECKS]]);
   });
 
+  it("wakes a worker again once a proof job re-run on its head ended, though klyro/proof stays failed all the while", async () => {
+    const w = await ciWorld("FAILURE");
+    const at = "2026-12-30T00:31:58Z";
+    const proof = { __typename: "StatusContext", context: "klyro/proof", state: "FAILURE", createdAt: at };
+    const job = { __typename: "CheckRun", name: "Proof", status: "COMPLETED", conclusion: "SUCCESS", startedAt: at, completedAt: at, checkSuite: { app: { databaseId: 15368 }, workflowRun: null } };
+    w.pull.rollupContexts = [proof, job];
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    // The manager starts the job again; GitHub's own state stays FAILURE for the old result.
+    w.pull.rollupContexts = [proof, { ...job, status: "IN_PROGRESS", conclusion: null, completedAt: null }];
+    w.clock.advance(REPORT_AFTER_MS);
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    expect(await idleEvents(w)).toEqual([]);
+    w.pull.rollupContexts = [proof, job];
+    w.clock.advance(REPORT_AFTER_MS);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS], [W, CHECKS]]);
+  });
+
   it("sends a ready PR's ci line again when a re-run fails again, though ci-failed goes out once per head", async () => {
     const w = await ciWorld("FAILURE");
     w.pull.isDraft = false;
