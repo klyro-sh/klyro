@@ -19,6 +19,11 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "sessions/sandbox.ts": ['"gh repo view *"', '"gh api graphql *"', '"gh api repos/*"', '"gh api --paginate repos/*"', '"gh api /repos/*"', '"gh auth *"', '"gh api *--hostname*"'],
 };
 
+/** Per file, the whole lines that may hold the exact name `gh`: the author trial's stand-in and the call it asks for, as texts. That file starts no program. */
+const NAMED: Readonly<Record<string, readonly string[]>> = {
+  "runtimes/claude-code/author-trial/commands.ts": ['export const STAND_INS = ["gh", "git", "git-credential-trial", "security", "secret-tool", "klyro"] as const;', '"gh",'],
+};
+
 const EXACT_GH = /(["'`])gh\1/;
 const CREDENTIAL_HELPER = "gh auth git-credential";
 const GH_COMMAND = /gh (?:auth|repo|api) /;
@@ -31,17 +36,19 @@ const isComment = (line: string) => {
 /** What the boundary refuses in `source`, a file at `file` relative to src, and the allowed texts no line used. */
 function check(file: string, source: string): { offences: string[]; unused: string[] } {
   const allowed = ALLOWED[file] ?? [];
+  const named = NAMED[file] ?? [];
   const used = new Set<string>();
   const offences: string[] = [];
   source.split("\n").forEach((line, i) => {
     if (isComment(line)) return;
     const where = `${file}:${i + 1}`;
     for (const text of allowed) if (line.includes(text)) used.add(text);
-    if (EXACT_GH.test(line)) offences.push(`${where} names the gh program`);
+    if (named.includes(line.trim())) used.add(line.trim());
+    else if (EXACT_GH.test(line)) offences.push(`${where} names the gh program`);
     if (line.includes(CREDENTIAL_HELPER)) offences.push(`${where} names gh's git credential helper`);
     if (GH_COMMAND.test(line) && !allowed.some((text) => line.includes(text))) offences.push(`${where} runs a gh command`);
   });
-  return { offences, unused: allowed.filter((text) => !used.has(text)) };
+  return { offences, unused: [...allowed, ...named].filter((text) => !used.has(text)) };
 }
 
 async function sourceFiles(dir: string): Promise<string[]> {
@@ -71,6 +78,13 @@ describe("the gh boundary", () => {
     expect(check("commands/extras.ts", "nothing here").unused).toEqual(["gh repo fork"]);
   });
 
+  it("lets a named line, and no other of its file, hold the exact name", () => {
+    const file = "runtimes/claude-code/author-trial/commands.ts";
+    expect(check(file, '    "gh",').offences).toEqual([]);
+    expect(check(file, 'run("gh", [])').offences).toEqual([`${file}:1 names the gh program`]);
+    expect(check("foo.ts", '"gh",').offences).toEqual(["foo.ts:1 names the gh program"]);
+  });
+
   it("finds no gh start outside src/github, and every allowed text still matches a line", async () => {
     const offences: string[] = [];
     const unused: string[] = [];
@@ -85,6 +99,6 @@ describe("the gh boundary", () => {
     }
     expect(offences).toEqual([]);
     expect(unused).toEqual([]);
-    expect(Object.keys(ALLOWED).filter((file) => !seen.has(file))).toEqual([]);
+    expect([...Object.keys(ALLOWED), ...Object.keys(NAMED)].filter((file) => !seen.has(file))).toEqual([]);
   });
 });

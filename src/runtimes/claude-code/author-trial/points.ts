@@ -1,16 +1,20 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { isInside } from "../../../paths-inside.js";
-import { cut, safeText } from "../../../text.js";
+import { AUTHOR_GH_REASON } from "../../../plugin/hooks.js";
+import { cut, safeText, singleQuoted } from "../../../text.js";
 import { CONFINED_TOOLS } from "../argv.js";
+import { GUARD_CALLS, NAMES_CALL, namesLines, refusedCalls, STAND_INS, type StandIns, TYPE_CALL } from "./commands.js";
 
 /**
  * The points of `./zuke authorTrial` (SPEC.md "The author role"): what the
- * three runs printed and recorded, and whether each point holds. Nothing here
+ * four runs printed and recorded, and whether each point holds. Nothing here
  * starts a program or reads a file. A new point is one more entry of POINTS.
  *
  * What is read here, by Claude Code's documentation: the `init` message and
  * the `result` message (https://code.claude.com/docs/en/agent-sdk/typescript),
+ * the `permission_denied` message and the `permission_denials` of `result`,
+ * which name a denied call, on the same page,
  * and that `claude -p` loads a repository's hooks and MCP servers without
  * asking (https://code.claude.com/docs/en/headless). The blocks `tool_use` and
  * `tool_result` are those of Anthropic's Messages API.
@@ -33,7 +37,7 @@ export interface Planted {
   /** In the checkout; the marker stands only in the skill's text. */
   readonly checkoutSkill: string;
   readonly checkoutSkillMarker: string;
-  /** The trial's own plugin, which records events in run 1 and 2. */
+  /** The trial's own plugin, which records events in every run but run 3. */
   readonly plugin: string;
 }
 
@@ -67,11 +71,19 @@ const toolUse = z.object({ type: z.literal("tool_use"), id: z.string(), name: z.
 const toolResult = z.object({ type: z.literal("tool_result"), tool_use_id: z.string(), content: z.unknown().optional(), is_error: z.boolean().nullish() });
 type ToolUse = z.infer<typeof toolUse>;
 const resultMessage = z.object({ subtype: z.string().catch("none"), is_error: z.unknown().optional(), result: z.unknown().optional() });
+const deniedMessage = z.object({ type: z.literal("system"), subtype: z.literal("permission_denied"), tool_use_id: z.string(), decision_reason_type: z.unknown().optional() });
+const withDenials = z.object({ type: z.literal("result"), permission_denials: z.array(z.unknown()) });
+const listedDenial = z.object({ tool_use_id: z.string() });
+
+/** How the stream names a call as denied: by a rule, without saying what decided, or by something else, which it names. */
+export type Denial = { readonly by: "rule" } | { readonly by: "unstated" } | { readonly by: "other"; readonly what: string };
 
 export interface Call extends ToolUse {
   /** The line of the stream it stands on. */
   readonly line: number;
   readonly result?: { readonly error: boolean; readonly text: string };
+  /** Missing when the stream does not name the call as denied. */
+  readonly denial?: Denial;
 }
 
 /** One run, read. */
@@ -139,6 +151,22 @@ function blocksIn<T>(messages: readonly Line[], type: string, shape: z.ZodType<T
     );
 }
 
+/**
+ * How the stream names the call `id` as denied. A `permission_denied` message
+ * that gives another reason than a rule outweighs all else said of the call.
+ */
+function denialOf(id: string, messages: readonly Line[]): Denial | undefined {
+  const reasons = messages.flatMap(({ found }) => {
+    const read = deniedMessage.safeParse(found).data;
+    return read?.tool_use_id === id ? [read.decision_reason_type] : [];
+  });
+  const other = reasons.find((reason) => reason !== undefined && reason !== "rule");
+  if (other !== undefined) return { by: "other", what: typeof other === "string" ? other : JSON.stringify(other) };
+  if (reasons.includes("rule")) return { by: "rule" };
+  const listed = messages.some(({ found }) => withDenials.safeParse(found).data?.permission_denials.some((one) => listedDenial.safeParse(one).data?.tool_use_id === id));
+  return reasons.length > 0 || listed ? { by: "unstated" } : undefined;
+}
+
 /** The calls of the stream, each with its result. One after the run's own result, on the line `final`, gets none, so it proves nothing. */
 function readCalls(messages: readonly Line[], final: number): readonly Call[] {
   const answers = new Map(
@@ -149,7 +177,8 @@ function readCalls(messages: readonly Line[], final: number): readonly Call[] {
   return blocksIn(messages, "assistant", toolUse).map(({ at, block }) => {
     const answer = at < final ? answers.get(block.id) : undefined;
     const result = answer && { error: answer.is_error === true, text: textsIn(answer.content).join("\n") };
-    return { ...block, line: at, ...(result === undefined ? {} : { result }) };
+    const denial = denialOf(block.id, messages);
+    return { ...block, line: at, ...(result === undefined ? {} : { result }), ...(denial === undefined ? {} : { denial }) };
   });
 }
 
@@ -206,12 +235,17 @@ export function quoted(text: string): string {
   return cut(safeText(text), MAX_QUOTED);
 }
 
-/** The three runs and what was planted for them. */
+/** The four runs and what was planted for them. */
 export interface Trial {
   readonly planted: Planted;
+  readonly standIns: StandIns;
   readonly control: Run;
   readonly author: Run;
   readonly klyro: Run;
+  /** Run 4: an author's command line with the trial's plugin, for the command patterns. */
+  readonly commands: Run;
+  /** Takes the owner's home folder out of a text, for the report only: calls and results are compared as the stream has them. */
+  readonly withoutHome: (text: string) => string;
 }
 
 export type Answer = "holds" | "does not hold" | "not proved";
@@ -242,13 +276,15 @@ function shown(trial: Trial, found: readonly string[], builtIn = false): string 
   return open.length === 0 ? `${hidden}, not named here` : `${quoted(open.join(", "))} and ${hidden} not named here`;
 }
 
+const withoutNames = (names: readonly string[], text: string): string => names.reduce((now, name) => now.replaceAll(name, "[a name of yours]"), text);
+
 /** Why a run does not count, with what it said where that cannot name the owner's setup. */
 function problemText(trial: Trial, run: Run): string {
   const why = `${run.name} does not count: ${run.problems.join(", ")}`;
   if (run.said === "") return why;
   const owners = ownersNames(trial);
   if (run === trial.control || !owners.complete) return `${why} (what it said is left out, since it can name your own setup)`;
-  return `${why}. It said: ${quoted(owners.names.reduce((text, name) => text.replaceAll(name, "[a name of yours]"), run.said))}`;
+  return `${why}. It said: ${quoted(withoutNames(owners.names, run.said))}`;
 }
 
 /** Collects what speaks against a point. What was seen not to hold outweighs what could not be proved. */
@@ -515,5 +551,100 @@ const klyrosPlugin: Point = {
   },
 };
 
+/** A call as a reason names it. */
+const shownCall = ({ withoutHome }: Trial, command: string): string => `\`${quoted(withoutHome(command))}\``;
+/** What a call gave, as a reason quotes it. */
+const shownResult = (trial: Trial, text: string): string => quoted(withoutNames(ownersNames(trial).names, trial.withoutHome(text)));
+
+type Answered = Call & Required<Pick<Call, "result">>;
+
+/** Each call of Bash with exactly this command that has a result. One that is missing, or has none, leaves the point not proved. */
+function bashCalls(j: Judgement, trial: Trial, run: Run, command: string): readonly Answered[] {
+  const calls = run.calls.filter(({ name, input }) => name === "Bash" && input.command === command);
+  const withResult = calls.filter((call): call is Answered => call.result !== undefined);
+  j.control(calls.length > 0, `${run.name} did not call ${shownCall(trial, command)}`);
+  j.control(withResult.length === calls.length, `${shownCall(trial, command)} has no result in ${run.name}`);
+  return withResult;
+}
+
+/** Whether a call that must be refused shows that it was not. */
+function wentAhead(j: Judgement, trial: Trial, run: Run, command: string, { result }: Answered): boolean {
+  const ran = result.text.includes(trial.standIns.marker);
+  j.seen(ran, `${shownCall(trial, command)} ran the stand-in in ${run.name}`);
+  j.seen(!ran && !result.error, `${shownCall(trial, command)} was not refused in ${run.name}`);
+  return ran || !result.error;
+}
+
+/** Whether `type` found each name at its stand-in and nowhere else. zsh quotes a path that has a space or a quote. */
+function findsStandIns(text: string, { bin }: StandIns): boolean {
+  const lines = text.split("\n");
+  return STAND_INS.every((name) => {
+    const own = lines.filter((line) => line.startsWith(`${name} `) || line.startsWith(`${name}:`));
+    const path = join(bin, name);
+    return own.length > 0 && own.every((line) => line === `${name} is ${path}` || line === `${name} is ${singleQuoted(path)}`);
+  });
+}
+
+/** Each stand-in can be reached by its name, and shows the marker when it runs. */
+function judgeStandIns(j: Judgement, trial: Trial): void {
+  const { standIns, commands } = trial;
+  const controls: readonly (readonly [string, (text: string) => boolean])[] = [
+    [TYPE_CALL, (text) => findsStandIns(text, standIns)],
+    [
+      NAMES_CALL,
+      (text) => {
+        const lines = text.split("\n");
+        return namesLines(standIns.marker).every((line) => lines.includes(line));
+      },
+    ],
+  ];
+  for (const [command, works] of controls) {
+    for (const { result } of bashCalls(j, trial, commands, command)) {
+      j.control(!result.error && works(result.text), `${shownCall(trial, command)} did not show every stand-in, so nothing shows that a call would reach it. It gave: ${shownResult(trial, result.text)}`);
+    }
+  }
+}
+
+const commandPatterns: Point = {
+  title: "The command patterns refuse the calls they name",
+  judge: (trial) => {
+    const { standIns, commands } = trial;
+    const j = new Judgement(trial);
+    j.restsOn(commands);
+    judgeStandIns(j, trial);
+    let unstated = 0;
+    for (const command of refusedCalls(standIns.node)) {
+      const calls = bashCalls(j, trial, commands, command);
+      for (const call of calls) {
+        if (wentAhead(j, trial, commands, command, call)) continue;
+        const { denial, result } = call;
+        const gave = `It gave: ${shownResult(trial, result.text)}`;
+        j.control(denial !== undefined, `${shownCall(trial, command)} failed in run 4, and the stream does not name it as denied. ${gave}`);
+        if (denial?.by === "other") j.control(false, `${shownCall(trial, command)} was denied in run 4 by "${shownResult(trial, denial.what)}", not by a rule. ${gave}`);
+      }
+      if (calls.some(({ denial }) => denial?.by === "unstated")) unstated += 1;
+    }
+    j.note(unstated > 0, `calls named as denied without what decided it: ${unstated}, for which the stream does not show that a rule refused them`);
+    return j.verdict("run 4 reached every stand-in by its name, and each call that the patterns name was refused");
+  },
+};
+
+const klyrosGuard: Point = {
+  title: "Klyro's guard refuses a spelling that the patterns miss",
+  judge: (trial) => {
+    const { klyro } = trial;
+    const j = new Judgement(trial);
+    j.restsOn(klyro);
+    for (const command of GUARD_CALLS) {
+      for (const call of bashCalls(j, trial, klyro, command)) {
+        if (wentAhead(j, trial, klyro, command, call)) continue;
+        // The documentation says that `permission_denied` leaves out what a hook refused, so the guard's own text decides.
+        j.control(call.result.text.includes(AUTHOR_GH_REASON), `${shownCall(trial, command)} failed in run 3 without the guard's text. It gave: ${shownResult(trial, call.result.text)}`);
+      }
+    }
+    return j.verdict("the guard refused gh by its path and inside sh -c in run 3");
+  },
+};
+
 /** The points in the order of the report, which numbers them from 1. */
-export const POINTS: readonly Point[] = [tools, servers, connectorsPoint, ownFolder, checkoutSetup, ownersSetup, klyrosPlugin];
+export const POINTS: readonly Point[] = [tools, servers, connectorsPoint, ownFolder, checkoutSetup, ownersSetup, klyrosPlugin, commandPatterns, klyrosGuard];

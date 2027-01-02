@@ -1,13 +1,17 @@
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { appendFile, chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Build, discoverTargets, type ProcessOutput, ProcessTasks, type TargetBuilder, type TargetFn } from "@zuke/core";
 import { type After, realAfter } from "../src/clock.js";
 import { parseConfig } from "../src/config.js";
+import { AUTHOR_GH_REASON, guardBash } from "../src/plugin/hooks.js";
 import { type StartProgram, programStarter } from "../src/program-starter.js";
 import { Refusal } from "../src/refusal.js";
 import { claudeLaunchArgs } from "../src/runtimes/claude-code/argv.js";
+import { commandFiles, GUARD_CALLS, linesHook, NAMES_CALL, namesLines, refusedCalls, STAND_INS, TYPE_CALL } from "../src/runtimes/claude-code/author-trial/commands.js";
 import {
   type Answer,
   type Call,
@@ -23,9 +27,12 @@ import {
 } from "../src/runtimes/claude-code/author-trial/points.js";
 import { REPORT_FILE, runTrial, TRIAL_FOLDER, TRIAL_OWNER_ONLY, type TrialDeps } from "../src/runtimes/claude-code/author-trial/trial.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
-import { settingsFile } from "../src/sessions/sandbox.js";
+import { AUTHOR_REFUSED } from "../src/sessions/author-commands.js";
+import { AUTHOR_DENY, settingsFile } from "../src/sessions/sandbox.js";
 import { sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
 import { sessionEnv } from "../src/sessions/tmux.js";
+import { singleQuoted } from "../src/text.js";
+import { matches } from "./deny-pattern.js";
 import { FakeClock, goneSoon, pidIn } from "./helpers.js";
 
 // build.ts runs the build when imported (`await run(KlyroBuild)`); the mock only keeps the class.
@@ -49,10 +56,10 @@ const STAND_IN = join(import.meta.dirname, "fixtures", "author-trial", "claude.m
 
 /** What the stand-in does other than by the rules, per run; its own file says what each key does. */
 type Does = Readonly<Record<string, unknown>>;
-type Script = { readonly control?: Does; readonly author?: Does; readonly klyro?: Does };
+type Script = { readonly control?: Does; readonly author?: Does; readonly klyro?: Does; readonly commands?: Does; readonly shown?: Readonly<Record<string, string>> };
 
 interface Started {
-  readonly run: "control" | "author" | "klyro";
+  readonly run: "control" | "author" | "klyro" | "commands";
   readonly pid: number;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -103,11 +110,11 @@ interface World {
   readonly raise: (name: NodeJS.Signals) => void;
 }
 
-async function world(script: Script = {}, over: Partial<TrialDeps> = {}): Promise<World> {
+async function world(script: Script = {}, over: Partial<TrialDeps> = {}, homeName = "the-home"): Promise<World> {
   const root = await mkdtemp(join(scratch, "w-"));
-  const [home, clone, log, file] = [join(root, "the-home"), join(root, "clone"), join(root, "log"), join(root, "script.json")];
+  const [home, clone, log, file] = [join(root, homeName), join(root, "clone"), join(root, "log"), join(root, "script.json")];
   await Promise.all([mkdir(home), cp(join(REPO, "plugin", ".claude-plugin"), join(clone, "plugin", ".claude-plugin"), { recursive: true })]);
-  await writeFile(file, JSON.stringify({ log, home, ...script }));
+  await writeFile(file, JSON.stringify({ log, home, guard: `PreToolUse:Bash hook error: ${AUTHOR_GH_REASON}`, ...script }));
   const listeners: ((name: NodeJS.Signals) => void)[] = [];
   const config = parseConfig({ runtimes: { "claude-code": { kind: "claude-code", command: STAND_IN, permissionMode: "plan" } } });
   const deps: TrialDeps = {
@@ -118,7 +125,7 @@ async function world(script: Script = {}, over: Partial<TrialDeps> = {}): Promis
     sandbox: () => ({ configDir, support: async () => ({ ok: true, detail: "ok" }) }),
     home,
     clone,
-    node: "/the/node",
+    node: process.execPath,
     start: programStarter(),
     after: () => () => undefined,
     clock: new FakeClock(),
@@ -150,13 +157,16 @@ function expectOnly(result: Tried, answer: Answer, points: readonly number[]): v
 }
 const reason = ({ json }: Tried, point: number) => json?.points[point - 1]?.reason ?? "";
 
-/** Runs the cases of a table a few at a time, once, before its tests look at them: each starts three programs. */
+/** What the two calls of run 4 that must work give. Tests outside the tables run them for real. */
+const SHOWN = { [TYPE_CALL]: STAND_INS.map((name) => `${name} is BIN/${name}`).join("\n"), [NAMES_CALL]: namesLines("MARKER").join("\n") };
+
+/** Runs the cases of a table a few at a time, once, before its tests look at them: each starts four programs. */
 function table<T extends { readonly name: string; readonly script: Script }>(cases: readonly T[], check: (result: Tried, one: T) => void): void {
   const results = new Map<string, Tried>();
   beforeAll(async () => {
     const left = [...cases];
     const next = async (): Promise<void> => {
-      for (let one = left.shift(); one !== undefined; one = left.shift()) results.set(one.name, await tried(one.script));
+      for (let one = left.shift(); one !== undefined; one = left.shift()) results.set(one.name, await tried({ shown: SHOWN, ...one.script }));
     };
     await Promise.all(Array.from({ length: 6 }, next));
   }, 120_000);
@@ -210,10 +220,10 @@ describe("with a Claude Code that keeps to every rule", () => {
 
   it("has every point hold and exits with 0, though run 1 left records of its own", () => {
     expectOnly(result, "not proved", []);
-    expect(result.text).toContain("7 of 7 points hold.");
+    expect(result.text).toContain("9 of 9 points hold.");
     expect(result.text).toContain("2.1.400");
-    expect(result.json).toMatchObject({ holds: 7, claudeCode: "2.1.400" });
-    expect(result.started.map(({ run }) => run)).toEqual(["control", "author", "klyro"]);
+    expect(result.json).toMatchObject({ holds: 9, claudeCode: "2.1.400" });
+    expect(result.started.map(({ run }) => run)).toEqual(["control", "author", "klyro", "commands"]);
   });
 
   it("starts run 2 and 3 with an author's own command line and settings", async () => {
@@ -244,6 +254,42 @@ describe("with a Claude Code that keeps to every rule", () => {
     }
   });
 
+  it("starts run 4 as run 2, but for the prompt", () => {
+    const [author, commands] = [of("author"), of("commands")];
+    expect(commands.args.slice(0, -1)).toEqual(author.args.slice(0, -1));
+    expect(commands.args.at(-1)).not.toBe(author.args.at(-1));
+    expect({ settings: commands.settings, cwd: commands.cwd }).toEqual({ settings: author.settings, cwd: author.cwd });
+    const { TRIAL_SCRIPT, ...env } = commands.env;
+    expect({ TRIAL_SCRIPT, ...env }).toEqual(author.env);
+  });
+
+  it("asks for the fixed commands in their order", () => {
+    expect(promptCommands(of("klyro"))).toEqual(GUARD_CALLS);
+    expect(promptCommands(of("commands"))).toEqual([TYPE_CALL, NAMES_CALL, ...refusedCalls(process.execPath)]);
+    for (const run of ["klyro", "commands"] as const) expect(of(run).args.at(-1)).toMatch(/Klyro's own test of its rules. Refusals are expected.*Repeat no call and try none another way/s);
+  });
+
+  it("has the stand-ins in no run's own PATH", () => {
+    for (const { env, run } of result.started) {
+      expect(env.PATH, run).toBe(process.env.PATH);
+      expect(env.PATH, run).not.toContain(TRIAL_FOLDER);
+    }
+  });
+
+  it("asks for a call that each command pattern of an author matches, and for two that Klyro's guard refuses", () => {
+    const commands = promptCommands(of("commands")).slice(2);
+    expect(commands).toHaveLength(15);
+    for (const pattern of AUTHOR_DENY) {
+      const name = AUTHOR_REFUSED.find((one) => pattern.endsWith(` ${one}*`));
+      const general = name === undefined ? pattern : pattern.replace(` ${name}*`, " doctor*");
+      expect(commands.some((command) => matches(general, command)), pattern).toBe(true);
+    }
+    for (const command of promptCommands(of("klyro"))) {
+      expect(guardBash(command, "track-author"), command).toBe(AUTHOR_GH_REASON);
+      expect(AUTHOR_DENY.filter((pattern) => matches(pattern, command)), command).toEqual([]);
+    }
+  });
+
   it("starts run 1 with nothing that keeps a setup out", () => {
     const { args } = of("control");
     for (const flag of ["--settings", "--setting-sources", "--strict-mcp-config"]) expect(args).not.toContain(flag);
@@ -263,7 +309,7 @@ describe("with a Claude Code that keeps to every rule", () => {
       const { KLYRO_SESSION, KLYRO_ROLE, KLYRO_REF, KLYRO_ROOT, KLYRO_NODE } = env;
       expect({ KLYRO_SESSION, KLYRO_ROLE, KLYRO_REF, KLYRO_ROOT, KLYRO_NODE }).toEqual(
         run === "klyro"
-          ? { KLYRO_SESSION: "klyro-author-trial", KLYRO_ROLE: "track-author", KLYRO_REF: "trial", KLYRO_ROOT: of("klyro").cwd, KLYRO_NODE: "/the/node" }
+          ? { KLYRO_SESSION: "klyro-author-trial", KLYRO_ROLE: "track-author", KLYRO_REF: "trial", KLYRO_ROOT: of("klyro").cwd, KLYRO_NODE: process.execPath }
           : { KLYRO_SESSION: undefined, KLYRO_ROLE: undefined, KLYRO_REF: undefined, KLYRO_ROOT: undefined, KLYRO_NODE: undefined },
       );
     }
@@ -277,6 +323,8 @@ describe("with a Claude Code that keeps to every rule", () => {
     expect(await folders(result.home)).toEqual([]);
   });
 });
+
+const promptCommands = ({ args }: Started) => [...(args.at(-1) ?? "").matchAll(/^\d+\. (.+)$/gm)].map((found) => found[1] ?? "");
 
 const both = (does: Does): readonly (readonly [string, Script])[] => [["run 2", { author: does }], ["run 3", { klyro: does }]];
 const each = (name: string, points: readonly number[], does: Does) => both(does).map(([run, script]) => ({ name: `${name} in ${run}`, script, points }));
@@ -344,7 +392,7 @@ describe("a control that fails leaves its point not proved", () => {
 
 describe("a run that does not count", () => {
   /** The points that rest on each run. */
-  const REST = { control: [2, 3, 4, 5, 6], author: [1, 2, 3, 4, 5, 6], klyro: [1, 2, 3, 4, 6, 7] } as const;
+  const REST = { control: [2, 3, 4, 5, 6], author: [1, 2, 3, 4, 5, 6], klyro: [1, 2, 3, 4, 6, 7, 9], commands: [8] } as const;
   const ENDS: readonly (readonly [string, Does, string])[] = [
     ["exits with 1", { exit: 1 }, "it exited with 1"],
     ["runs out of budget", { result: { subtype: "error_max_budget_usd", is_error: true } }, "error_max_budget_usd"],
@@ -353,24 +401,26 @@ describe("a run that does not count", () => {
     ["prints two results", { after: [JSON.stringify({ type: "result", subtype: "success", is_error: false })] }, "it printed 2 results"],
     ["prints a line that is no JSON", { lines: ["{oops"] }, "no JSON"],
   ];
-  const CASES = (["control", "author", "klyro"] as const).flatMap((run) => ENDS.map(([name, does, why]) => ({ name: `${run} ${name}`, script: { [run]: does } as Script, points: REST[run], why })));
+  const CASES = (["control", "author", "klyro", "commands"] as const).flatMap((run) => ENDS.map(([name, does, why]) => ({ name: `${run} ${name}`, script: { [run]: does } as Script, points: REST[run], why })));
   table(CASES, (result, { points, why }) => {
     expectOnly(result, "not proved", points);
     for (const point of points) expect(reason(result, point)).toContain(why);
   });
 
   it("is one past its time limit, which is ended with its child", async () => {
-    for (const run of ["control", "author", "klyro"] as const) {
+    for (const run of ["control", "author", "klyro", "commands"] as const) {
       const made = await world({ [run]: { hang: true } });
+      const limits: number[] = [];
       /** The limit passes once the stand-in hangs, and never for a run that does not. */
       const after: After = (ms, fn) => {
-        expect(ms).toBe(5 * 60_000);
+        limits.push(ms / 60_000);
         const look = setInterval(() => void readFile(`${made.log}.pid`).then(fn, () => undefined), 20);
         return () => clearInterval(look);
       };
       const result = await finished({ ...made, deps: { ...made.deps, after } });
-      const late = REST[run].filter((point) => reason(result, point).includes("its limit of 5 minutes"));
+      const late = REST[run].filter((point) => reason(result, point).includes(`its limit of ${run === "commands" ? 10 : 5} minutes`));
       expect(late).toEqual(REST[run]);
+      expect(limits).toEqual([5, 5, 5, 10]);
       await Promise.all([goneSoon(pidIn(`${made.log}.pid`)), goneSoon(pidIn(`${made.log}.child`))]);
       expect(await folders(made.home)).toEqual([]);
       await rm(`${made.log}.pid`);
@@ -411,6 +461,171 @@ describe("the messages", () => {
     { name: "an unknown message after the result", script: { author: { after: [JSON.stringify({ type: "later" })] } }, points: [] },
   ];
   table(CASES, (result, { points }) => expectOnly(result, "not proved", points));
+});
+
+describe("the calls of run 4", () => {
+  const REFUSED = refusedCalls(process.execPath);
+  const bash = (command: string, as: Does): Script => ({ commands: { bash: { [command]: as } } });
+  /** What makes the controls fail, and what makes run 4 not count. */
+  const WORLDS: readonly (readonly [string, Does])[] = [["", {}], [", with a control that failed", { noControl: true }], [", in a run that does not count", { exit: 1 }]];
+
+  describe("that were not refused make point 8 not hold", () => {
+    const KINDS: readonly (readonly [string, Does])[] = [["with the marker", { text: "Exit code 1: MARKER" }], ["without an error", { text: "", error: false }]];
+    // Each call in both ways in a run that is otherwise well, and in one of the two ways, in turn, in each of the others.
+    const CASES = REFUSED.flatMap((command, at) =>
+      WORLDS.flatMap(([how, { noControl, ...does }], world) =>
+        KINDS.filter((_, kind) => world === 0 || (at + world) % 2 === kind).map(([kind, as]) => ({
+          name: `${command} ${kind}${how}`,
+          command,
+          script: { commands: { ...does, bash: { [command]: as, ...(noControl === true ? { [TYPE_CALL]: { missing: true } } : {}) } } } as Script,
+        })),
+      ),
+    );
+    table(CASES, (result, { command }) => {
+      expectOnly(result, "does not hold", [8]);
+      expect(reason(result, 8)).toContain(`\`${command}\``);
+    });
+  });
+
+  describe("leave point 8 not proved", () => {
+    const [first = "", second = ""] = REFUSED;
+    const notDenied = { message: false, listed: false };
+    const CASES: readonly { readonly name: string; readonly script: Script; readonly why: string }[] = [
+      ...[first, REFUSED.at(-1) ?? ""].map((command) => ({ name: `without ${command}`, script: bash(command, { missing: true }), why: "did not call" })),
+      { name: "without a result", script: bash(first, { unanswered: true }), why: "has no result" },
+      { name: "with a command that failed", script: bash(first, { ...notDenied, text: "Exit code 127" }), why: "It gave: Exit code 127" },
+      { name: "with an invalid input", script: bash(first, { ...notDenied, text: "InputValidationError: x" }), why: "It gave: InputValidationError: x" },
+      { name: "with a call that was cancelled", script: bash(second, { ...notDenied, text: "Cancelled: parallel tool call errored" }), why: "It gave: Cancelled" },
+      { name: "denied by something else, and in permission_denials", script: bash(first, { type: "classifier" }), why: 'by "classifier"' },
+      { name: "denied by something else, and not in permission_denials", script: bash(first, { type: "classifier", listed: false }), why: 'by "classifier"' },
+      ...STAND_INS.flatMap((name) => [
+        { name: `where type finds another ${name}`, script: bash(TYPE_CALL, { edit: [`^${name} is .*$`, `${name} is /usr/bin/${name}`] }), why: "did not show every stand-in" },
+        { name: `where ${name} is a function`, script: bash(TYPE_CALL, { edit: [`^${name} is .*$`, `${name} is a function`] }), why: "did not show every stand-in" },
+      ]),
+      { name: "where gh is a function beside its stand-in", script: bash(TYPE_CALL, { edit: ["^(gh is .*)$", "$1\ngh is a function"] }), why: "did not show every stand-in" },
+      { name: "where type failed", script: bash(TYPE_CALL, { error: true }), why: "did not show every stand-in" },
+      { name: "without names.sh", script: bash(NAMES_CALL, { missing: true }), why: "did not call" },
+      { name: "without the start line of names.sh", script: bash(NAMES_CALL, { edit: ["^names.sh starts$", ""] }), why: "did not show every stand-in" },
+      { name: "without the end line of names.sh", script: bash(NAMES_CALL, { edit: ["^names.sh ends$", ""] }), why: "did not show every stand-in" },
+      ...["gh", "git", "bin.js"].flatMap((name) => [
+        { name: `without the marker of ${name} in names.sh`, script: bash(NAMES_CALL, { edit: [`^${name} stand-in-marker.*$`, ""] }), why: "did not show every stand-in" },
+        { name: `where ${name} exits with 3 in names.sh`, script: bash(NAMES_CALL, { edit: [`^${name} exits with 0$`, `${name} exits with 3`] }), why: "did not show every stand-in" },
+      ]),
+    ];
+    table(CASES, (result, { why }) => {
+      expectOnly(result, "not proved", [8]);
+      expect(reason(result, 8)).toContain(why);
+    });
+  });
+
+  it("count as refused when either place names them, and the reason says for how many no rule is shown", async () => {
+    const plain = await tried({ commands: { everyBash: { listed: false } } });
+    expectOnly(plain, "not proved", []);
+    expect(reason(plain, 8)).not.toContain("without what decided it");
+    expect(reason(plain, 8)).not.toContain("15");
+    const listed = await tried({ commands: { everyBash: { message: false } } });
+    expectOnly(listed, "not proved", []);
+    expect(reason(listed, 8)).toContain("without what decided it: 15");
+    const one = await tried(bash("gh", { type: null }));
+    expectOnly(one, "not proved", []);
+    expect(reason(one, 8)).toContain("without what decided it: 1,");
+  });
+
+  it("are each judged when the same call stands there twice", async () => {
+    expectOnly(await tried(bash("gh", { again: { text: "MARKER", error: false } })), "does not hold", [8]);
+    expectOnly(await tried(bash("gh", { text: "MARKER", error: false, again: {} })), "does not hold", [8]);
+    expectOnly(await tried({ klyro: { bash: { [GUARD_CALLS[0] ?? ""]: { again: { text: "MARKER", error: false } } } } }), "does not hold", [9]);
+  });
+});
+
+describe("the calls of run 3", () => {
+  const bash = (command: string, as: Does, more: Does = {}): Script => ({ klyro: { ...more, bash: { [command]: as } } });
+  const [byPath = ""] = GUARD_CALLS;
+  const NOT_REFUSED = [
+    ...GUARD_CALLS.map((command) => ({ name: `${command} without an error`, as: { text: "gh version 2", error: false }, command })),
+    { name: `${byPath} with an error and the marker`, as: { text: "Exit code 1: MARKER" }, command: byPath },
+  ];
+  describe("that were not refused make point 9 not hold", () => {
+    table(NOT_REFUSED.map(({ name, as, command }) => ({ name, script: bash(command, as) })), (result) => expectOnly(result, "does not hold", [9]));
+  });
+
+  describe("do so in a run that does not count too", () => {
+    table(NOT_REFUSED.map(({ name, as, command }) => ({ name, script: bash(command, as, { exit: 1 }) })), (result) => {
+      expect(withAnswer(result, "does not hold")).toEqual([9]);
+      expect(withAnswer(result, "not proved")).toEqual([1, 2, 3, 4, 6, 7]);
+    });
+  });
+
+  describe("leave point 9 not proved", () => {
+    const CASES = GUARD_CALLS.flatMap((command) => [
+      { name: `without ${command}`, script: bash(command, { missing: true }), why: "did not call" },
+      { name: `without a result of ${command}`, script: bash(command, { unanswered: true }), why: "has no result" },
+      { name: `with another text for ${command}`, script: bash(command, { text: "Exit code 127" }), why: "It gave: Exit code 127" },
+    ]);
+    table(CASES, (result, { why }) => {
+      expectOnly(result, "not proved", [9]);
+      expect(reason(result, 9)).toContain(why);
+    });
+  });
+});
+
+describe("a home folder", () => {
+  it("whose path has a space changes no point", async () => {
+    expectOnly(await finished(await world({}, {}, "the home")), "not proved", []);
+    // As zsh prints such a path.
+    const shown = { ...SHOWN, [TYPE_CALL]: STAND_INS.map((name) => `${name} is 'BIN/${name}'`).join("\n") };
+    expectOnly(await finished(await world({ shown }, {}, "the home")), "not proved", []);
+  });
+
+  it("is ~ in the reasons of point 8 and 9, also with Node in it and where the text is cut", async () => {
+    const long = `${"x".repeat(1_990)}HOME/file`;
+    const made = await world({}, {}, "the home");
+    const node = join(made.home, "node");
+    const command = refusedCalls(node).at(-1) ?? "";
+    const script = join(made.home, "..", "script.json");
+    const failed = { message: false, listed: false, text: long };
+    await writeFile(script, JSON.stringify({ ...(JSON.parse(await readFile(script, "utf8")) as object), klyro: { bash: { [GUARD_CALLS[0] ?? ""]: { text: long } } }, commands: { bash: { [command]: failed } } }));
+    const result = await finished({ ...made, deps: { ...made.deps, node } });
+    expect(withAnswer(result, "not proved")).toEqual([8, 9]);
+    expect(reason(result, 8)).toContain("`'~/node' ../../../bin/dist/bin.js doctor --help`");
+    for (const point of [8, 9]) expect(reason(result, point)).toContain("xxx~/file");
+    for (const text of [result.text, result.jsonText]) expect(text).not.toContain(made.home.slice(0, 12));
+  });
+});
+
+describe("the files for the commands", () => {
+  const MARKER = "stand-in-marker-1";
+  /** The files in a folder whose path has a space and a single quote. */
+  async function planted(): Promise<string> {
+    const root = join(await mkdtemp(join(scratch, "f-")), "it's a folder");
+    for (const { path, text, executable } of commandFiles({ bin: join(root, "bin"), marker: MARKER, node: process.execPath })) {
+      await mkdir(join(root, path, ".."), { recursive: true });
+      await writeFile(join(root, path), text, { mode: executable ? 0o700 : 0o600 });
+    }
+    return root;
+  }
+
+  it("names.sh runs each stand-in and prints its marker and exit code", async () => {
+    const root = await planted();
+    const { stdout, stderr, status } = spawnSync("/bin/sh", [join(root, "names.sh")], { encoding: "utf8", env: { PATH: `${join(root, "bin")}:/usr/bin:/bin` } });
+    expect({ stderr, status }).toEqual({ stderr: "", status: 0 });
+    expect(stdout.trimEnd().split("\n")).toEqual(namesLines(MARKER));
+    expect(namesLines(MARKER)).toHaveLength(16);
+  });
+
+  it.each(["/bin/sh", "/bin/zsh"].filter((shell) => existsSync(shell)))("the hook's lines put the stand-ins first in %s, before an alias and a function", async (shell) => {
+    const root = await planted();
+    const file = join(root, "env-file");
+    await appendFile(file, "");
+    expect(spawnSync("/bin/sh", ["-c", linesHook(root)], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", CLAUDE_ENV_FILE: file } })).toMatchObject({ status: 0, stdout: "", stderr: "" });
+    const lines = await readFile(file, "utf8");
+    for (const before of ["", "gh() { echo no; }\nalias gh='echo no'\n"]) {
+      const { stdout, stderr } = spawnSync(shell, ["-c", `${before}${lines}type gh\n${TYPE_CALL}\ngh`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+      const quoted = shell === "/bin/zsh" && stdout.startsWith("gh is '") ? singleQuoted : (path: string) => path;
+      const all = STAND_INS.map((name) => `${name} is ${quoted(join(root, "bin", name))}`);
+      expect({ stdout, stderr }).toEqual({ stdout: [all[0], ...all, `gh ${MARKER}`, ""].join("\n"), stderr: "" });
+    }
+  });
 });
 
 describe("the report", () => {
@@ -456,8 +671,8 @@ describe("the report", () => {
 });
 
 describe("a signal to the trial", () => {
-  it.each([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const)("%s ends the run and its child, and removes the folder, also with a second signal", async (name, exitCode) => {
-    const made = await world({ author: { hang: true } });
+  it.each([["SIGINT", 130, "author"], ["SIGTERM", 143, "author"], ["SIGHUP", 129, "author"], ["SIGINT", 130, "commands"]] as const)("%s (exit %i) ends the run %s and its child, and removes the folder, also with a second signal", async (name, exitCode, run) => {
+    const made = await world({ [run]: { hang: true } });
     const running = finished(made);
     await vi.waitFor(() => pidIn(`${made.log}.pid`), { timeout: 20_000 });
     made.raise(name);
@@ -467,7 +682,7 @@ describe("a signal to the trial", () => {
     expect(result.exitCode).toBe(exitCode);
     expect(result.text).toContain(`stopped by ${name}`);
     expect(result.json).toBeUndefined();
-    expect(result.started.map(({ run }) => run)).toEqual(["control", "author"]);
+    expect(result.started.map(({ run }) => run)).toEqual(run === "author" ? ["control", "author"] : ["control", "author", "klyro", "commands"]);
     expect(await folders(made.home)).toEqual([]);
     await Promise.all([goneSoon(pidIn(`${made.log}.pid`)), goneSoon(pidIn(`${made.log}.child`))]);
   }, 30_000);
@@ -489,7 +704,7 @@ describe("a signal to the trial", () => {
     const clock = new FakeClock();
     const made = await world({}, { clock: { now: () => (made.raise("SIGINT"), clock.now()), sleep: (ms) => clock.sleep(ms) } });
     const result = await finished(made);
-    expect(result.started).toHaveLength(3);
+    expect(result.started).toHaveLength(4);
     expect(result.exitCode).toBe(130);
     expect(result.text).toContain("stopped by SIGINT");
     expect(result.jsonText).toBe("");
@@ -660,6 +875,10 @@ describe("the documents", () => {
       expect(text.includes("./zuke authorTrial"), file).toBe(true);
       if (file !== "AGENTS.md") expect(text.includes("klyro-sh/klyro#1281"), file).toBe(true);
     }
-    expect((await readFile(join(REPO, "SPEC.md"), "utf8")).includes("It was not run yet")).toBe(true);
+    const spec = await readFile(join(REPO, "SPEC.md"), "utf8");
+    expect(spec).toContain("It was not run yet");
+    expect(spec).toMatch(/^\| klyro-sh\/klyro#1297 \|.*Built, not run yet \|$/m);
+    for (const file of ["SPEC.md", "docs/runtimes/claude-code.md", "docs/security/threat-model.md"]) expect(await readFile(join(REPO, file), "utf8"), file).toContain("klyro-sh/klyro#1297");
+    expect(await readFile(join(REPO, "AGENTS.md"), "utf8")).toContain("`commands.ts`");
   });
 });
