@@ -68,7 +68,7 @@ describe("the versioned API", () => {
   it("marks exactly the routes the mobile app's token opens: reads and its own phone with read, and the five of decisions with answer", () => {
     const doc = buildOpenApi() as { paths: Record<string, Record<string, any>> };
     const marked = Object.entries(doc.paths).flatMap(([path, ops]) => Object.entries(ops).filter(([, op]) => "x-klyro-app-scope" in op).map(([method, op]) => `${method} ${path} ${op["x-klyro-app-scope"]}`));
-    const open = ["/now", "/now/waiting", "/shipped", "/shipped/details", "/tracks/names", "/settings", "/settings/help", "/updates", "/decisions", "/sessions", "/sessions/{name}/screen", "/push/items/{id}", "/away", "/openapi.json", "/meta"];
+    const open = ["/now", "/now/waiting", "/now/summary", "/shipped", "/shipped/details", "/tracks/names", "/settings", "/settings/help", "/updates", "/decisions", "/sessions", "/sessions/{name}/screen", "/push/items/{id}", "/away", "/openapi.json", "/meta"];
     const phone = ["/push/phone", "/push/phone/remove"];
     const answers = ["/decisions/{id}/challenge", "/decisions/{id}/answer", "/decision-batch/challenge", "/decision-batch/answer", "/decisions/{id}/withdraw"];
     expect(marked.sort()).toEqual([...open.map((path) => `get ${path} read`), ...phone.map((path) => `post ${path} read`), ...answers.map((path) => `post ${path} answer`)].sort());

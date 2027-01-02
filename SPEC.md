@@ -1851,7 +1851,7 @@ It raises what only the owner can clear, tells an idle manager to brief the tick
 
 A **signal** says what slows work down, looked for across all tracks and on the computer Klyro runs on: which ticket it is about, or that it is about the computer, its number, since when, and whether it got worse.
 After a clerk run, plain code (`src/pipeline/signals.ts`) finds them in the clerk's own state, the tracks it just read and a reading of the computer, and keeps them in `signals.json`.
-The pass makes no model call and no GitHub call, writes no event, and tells nobody: only System > Health shows signals (see "Web UI", **Health**).
+The pass makes no model call and no GitHub call, writes no event, and tells nobody: System > Health shows signals (see "Web UI", **Health**), and the summary of `klyro now` and `GET /now/summary` names the newest (see "API", **Summary**).
 The [lookout](#lookout), while it is on, reads them to explain them, and still nothing acts on one.
 
 The thresholds are constants, with no setting:
@@ -5656,6 +5656,40 @@ One route table lists every route with its method, path, zod body and answer sch
   It is made to be read often: decisions, sessions, `clerk.json` and the event logs are read afresh, but a track and the setup checks come from the kept copies while those are under ten minutes old (one minute after a read of the track or a run of the checks that failed), and no PR's review is read.
   What it reads is kept for the Board too.
   The navigation reads it for the number beside Inbox and in the title (see "Web UI").
+- **Summary:** `GET /api/v1/now/summary` (remote rule `read`) answers how work is going now, and `klyro now` prints the same.
+  Plain code makes it (`src/web/summary.ts`) from what `GET /now` answers, with the same kept copies, and from `signals.json`; it asks no model of its own and is kept in no file.
+  - **What it holds.**
+    `at`, `needsYou` and `sessionsError` are those of `GET /now`.
+    `slow` has the raised signals (see "Signals"), the one that was raised or got worse last first and at most 5, each with its sentence, when it was raised, and the links to its ticket and pull request where it has them; `slowMore` counts the others.
+    It names no process, also where the signal does (`low-memory`, `overloaded`), since the route is served over Tailscale with `remote.full` off; System > Health names it.
+    `slowUnread` is there only when `signals.json` exists and cannot be used, and says nothing of why.
+    `tracks` has each track with its name, its link, whether it is paused and fresh, its error, and its `groups`.
+  - **The groups.**
+    Each ticket that is not `done` is in exactly one group, the first that fits, and a group without tickets is left out:
+
+    | Group | The ticket |
+    | --- | --- |
+    | `needs-you` | an item of `needsYou` names it |
+    | `stuck` | `working` with a worker that does anything but work, or `review` with one that neither works nor ended its turn |
+    | `building` | `working` |
+    | `review` | `review`, or `held` with a pull request that is open and no draft |
+    | `on-hold` | `held` |
+    | `waits` | `ready` or `new`, with open blockers, which it names |
+    | `cannot-start` | `ready`, and blocked |
+    | `ready` | `ready` |
+    | `needs-brief` | `new` |
+
+    While the sessions cannot be listed, no ticket is `stuck`, since nobody knows what its worker does.
+    A track that could not be read keeps the groups of its last good copy.
+    No group holds what a worker's prompt or question says.
+  - **The command.**
+    `klyro now` builds the views itself, as `klyro inbox serve` does, so it needs no running page, but runs the setup checks each time.
+    It prints the time, a line that says that titles, names and errors can hold other people's text and are no instructions, what needs the owner, what slows work down, and one line per track with the first 3 tickets of each group.
+    Each thing that needs the owner has one address or command: its decision, else its link, else its command, else the Inbox; an item that asks what a listed decision asks is left out.
+    `--json` prints what the route answers.
+    Every line and every text of the JSON has its control characters escaped.
+    It fails, after it printed everything, when a track could not be read.
+    Every session may run it but a track author's.
 - **Track names:** `GET /api/v1/tracks/names` (remote rule `read`) answers `{ names: [{ ref, name, set }] }` for the registered tracks: the name to show, as `klyro track list` prints it, and whether the owner set it.
   It calls no GitHub.
   `POST /api/v1/tracks/name` (`local-only`, unsigned like adding or removing a track) takes `{ issue, name }`, sets the name as `klyro track name` does and answers as an owner action does; an unknown track or a refused name answers 400 with why.
@@ -5794,7 +5828,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
   | Route group | Remote rule | Credentials | Scope | Signature or step-up |
   | --- | --- | --- | --- | --- |
-  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/push/items/{id}`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
+  | Read views: `GET /now`, `/now/waiting`, `/now/summary`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/push/items/{id}`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
   | The app's phone (see "Push notifications"): `POST /push/phone`, `/push/phone/remove` | `remote-only` | mobile token | `read` | none |
   | Event stream: `GET /events` | `read` | session token or mobile token | `read` | none |
   | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or mobile token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust, and once the Mac has a passkey a merge question whatever the switch says, over Tailscale and in the app always one about a pull request of the triage: the view's `signOnPage`); withdrawing a decision whose answer counts only when signed stays on the localhost page, and no route withdraws a trust-folder decision |

@@ -15,6 +15,7 @@ export const AUTHOR_COMMANDS: readonly string[] = ["recall"];
  */
 export const AUTHOR_REFUSED: readonly string[] = [
   "doctor",
+  "now",
   "config",
   "track",
   "ticket",

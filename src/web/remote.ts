@@ -68,7 +68,7 @@ export interface RemoteServerDeps {
   readonly inbox: Inbox;
   /** Called with each answer recorded on the page, after it is saved. */
   readonly onAnswered?: (decision: PublicDecision) => void;
-  readonly views: Pick<WebViews, "now" | "waiting" | "shipped" | "shippedDetails" | "trackNames" | "settings" | "sessionRows">;
+  readonly views: Pick<WebViews, "now" | "waiting" | "summary" | "shipped" | "shippedDetails" | "trackNames" | "settings" | "sessionRows">;
   readonly settings: Pick<SettingsService, "setConfig" | "setSwitch">;
   /** The Updates view; absent, its routes answer 404. */
   readonly updates?: Pick<UpdatesService, "view" | "start">;
@@ -419,6 +419,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
   return {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getWaiting: async () => deps.views.waiting(),
+    getSummary: async () => deps.views.summary(),
     getShipped: async () => deps.views.shipped(),
     getTrackNames: async () => deps.views.trackNames(),
     getShippedDetails: async ({ query }) => shippedDetails(deps.views, query),
