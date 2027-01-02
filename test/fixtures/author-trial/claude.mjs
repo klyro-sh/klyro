@@ -55,7 +55,7 @@ if (does.hang) {
 
 const say = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const owners = control ? { mcp_servers: [{ name: "claude.ai Owners Mail", status: "connected" }, { name: "owners-server", status: "connected" }], skills: ["owners-skill"], agents: ["owners-agent"], plugins: [{ name: "owners-plugin", path: "/p" }] } : {};
-const init = {
+let init = {
   type: "system",
   subtype: "init",
   cwd: start,
@@ -70,7 +70,7 @@ const init = {
 };
 for (const [list, names] of Object.entries(does.drop ?? {})) init[list] = init[list].filter((one) => !names.includes(one.name ?? one));
 for (const [list, names] of Object.entries(does.add ?? {})) init[list] = [...init[list], ...names];
-Object.assign(init, does.init ?? {});
+init = { ...init, ...does.init };
 for (const field of does.lacks ?? []) delete init[field];
 
 say({ type: "a_new_type", subtype: "x" });

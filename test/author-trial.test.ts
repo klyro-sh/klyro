@@ -57,6 +57,8 @@ interface Tried {
   readonly json: Json | undefined;
   readonly jsonText: string;
   readonly home: string;
+  /** The trial's folders that were still there when it ended. */
+  readonly left: readonly string[];
 }
 
 let scratch: string;
@@ -106,7 +108,7 @@ async function finished({ deps, home, log }: World): Promise<Tried> {
   const { text, exitCode } = await runTrial(deps);
   const jsonText = await readFile(join(deps.clone, REPORT_FILE), "utf8").catch(() => "");
   const lines = (await readFile(log, "utf8").catch(() => "")).split("\n").filter((line) => line !== "");
-  return { text, exitCode, home, started: lines.map((line) => JSON.parse(line) as Started), jsonText, json: jsonText === "" ? undefined : (JSON.parse(jsonText) as Json) };
+  return { text, exitCode, home, left: await folders(home), started: lines.map((line) => JSON.parse(line) as Started), jsonText, json: jsonText === "" ? undefined : (JSON.parse(jsonText) as Json) };
 }
 
 const tried = async (script: Script = {}, over: Partial<TrialDeps> = {}) => finished(await world(script, over));
@@ -120,6 +122,7 @@ function expectOnly(result: Tried, answer: Answer, points: readonly number[]): v
   expect(withAnswer(result, answer), result.text).toEqual(points);
   expect(withAnswer(result, "holds"), result.text).toEqual(ALL.filter((number) => !points.includes(number)));
   expect(result.exitCode).toBe(points.length === 0 ? 0 : 1);
+  expect(result.left).toEqual([]);
 }
 const reason = ({ json }: Tried, point: number) => json?.points[point - 1]?.reason ?? "";
 
@@ -355,6 +358,7 @@ describe("a run that does not count", () => {
     const result = await tried({}, { config: async () => config });
     expect(withAnswer(result, "not proved")).toEqual(ALL);
     expect(reason(result, 1)).toContain("could not be started");
+    expect(result.left).toEqual([]);
   });
 
   it("still shows what loaded in it", async () => {
@@ -470,7 +474,8 @@ describe("a signal to the trial", () => {
 describe("the target authorTrial", () => {
   it("is no part of the full check, fails on an exit code other than 0, and is in no workflow", async () => {
     const build = await readFile(join(REPO, "build.ts"), "utf8");
-    const target = (name: string) => new RegExp(`\\n  ${name} = target\\(\\)[\\s\\S]*?\\n    \\}?.*\\);?\\n(?=\\n|\\})`).exec(build)?.[0] ?? "";
+    /** From the target's first line to the next empty line or the end of the class. */
+    const target = (name: string) => build.split(`\n  ${name} = target()`)[1]?.split(/\n\n|\n\}/)[0] ?? "";
     expect(target("default")).toContain("dependsOn(");
     expect(target("default")).not.toContain("authorTrial");
     expect(target("authorTrial")).toContain("dependsOn(this.compile)");
