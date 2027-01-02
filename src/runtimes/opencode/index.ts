@@ -239,6 +239,7 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     const stateDir = ownStateDir();
     await requireVersion(run, file, stateDir, remaining, signal);
     const path = await pathFor(input.env.PATH, stateDir, cwd);
+    // Without a config folder, the sandbox's policy takes Klyro's own, which `klyro helper` requires to be the default one.
     const held = await confinement({ stateDir, path });
     remaining();
     if (held.status !== "ok") throw new NotStarted(held.detail);
