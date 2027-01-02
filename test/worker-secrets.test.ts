@@ -254,7 +254,11 @@ describe("klyro worker secrets", () => {
 
 describe("the broker commands", () => {
   it("are listed after the secrets, with the places in words and the program as signed", async () => {
-    expect(await (await world(BROKER)).run()).toBe(OPENAI_LINES + ORDERS_LINES);
+    const w = await world(BROKER);
+    const asked = vi.spyOn(EnvironmentStore.prototype, "forTicket");
+    expect(await w.run()).toBe(OPENAI_LINES + ORDERS_LINES);
+    // Both lists come from one read.
+    expect(asked).toHaveBeenCalledOnce();
     expect(await (await world(ALONE)).run()).toBe(ORDERS_LINES);
   });
 

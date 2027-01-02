@@ -2,9 +2,11 @@ import { type BrokerLookupDeps, sessionCommands } from "../broker.js";
 import { parseAllowlist } from "../egress/allowlist.js";
 import { placeholderOf } from "../egress/injection.js";
 import { countingSecrets } from "../egress/serve-secrets.js";
-import { readEgressFile } from "../egress/session-file.js";
-import type { EnvironmentCommand } from "../environments/store.js";
+import { type EgressFileRead, readEgressFile } from "../egress/session-file.js";
+import { isPlaceKind } from "../environments/model.js";
+import type { EnvironmentCommand, EnvironmentStore, TicketEnvironment } from "../environments/store.js";
 import { Refusal } from "../refusal.js";
+import { ticketIdentity } from "../refs.js";
 import { commandText } from "../text.js";
 import { PLACE_WORDS, type PlaceKind } from "../web/shared-environments.js";
 import { reaches } from "./session-secrets.js";
@@ -36,7 +38,7 @@ export interface WorkerCommand {
   /** As signed: a text, or a place with the fixed text before it. */
   readonly args: EnvironmentCommand["args"];
   /** The kinds of the places, in order. */
-  readonly places: readonly string[];
+  readonly places: readonly PlaceKind[];
   /** The names of the secrets the program gets, sorted, each once. */
   readonly secrets: readonly string[];
 }
@@ -53,13 +55,27 @@ export interface WorkerSecrets {
 
 /** The secrets and broker commands of `self`'s session. Throws when its file is bad or the environments cannot be read, so that neither looks like a session without them. */
 export async function workerSecrets(deps: BrokerLookupDeps, self: Pick<WorkerSelf, "session" | "ref" | "track">): Promise<WorkerSecrets> {
-  const secrets = await secretsOf(deps, self.session);
-  const { commands, refusedCommands } = await sessionCommands(deps, self);
-  return { ...secrets, commands: commands.map(commandOf).sort((a, b) => (a.name < b.name ? -1 : 1)), commandsNotUsable: refusedCommands.map(({ command }) => command).sort() };
+  const file = await readEgressFile(deps.stateDir, self.session);
+  const environments = readOnce(deps.environments);
+  const secrets = await secretsOf(file, environments);
+  const { commands, refusedCommands } = await sessionCommands({ ...deps, environments }, self, file);
+  return { ...secrets, commands: commands.map(commandOf).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)), commandsNotUsable: refusedCommands.map(({ command }) => command).sort() };
 }
 
-async function secretsOf({ stateDir, environments }: BrokerLookupDeps, session: string): Promise<Pick<WorkerSecrets, "secrets" | "notUsable">> {
-  const file = await readEgressFile(stateDir, session);
+/** The same environments, read once for each track and repo, so that the secrets and the commands of one listing come from one state of the file. */
+function readOnce(environments: Pick<EnvironmentStore, "forTicket">): Pick<EnvironmentStore, "forTicket"> {
+  const reads = new Map<string, Promise<TicketEnvironment>>();
+  return {
+    forTicket: (track, repo) => {
+      const key = `${ticketIdentity(track)} ${repo}`;
+      const read = reads.get(key) ?? environments.forTicket(track, repo);
+      reads.set(key, read);
+      return read;
+    },
+  };
+}
+
+async function secretsOf(file: EgressFileRead, environments: Pick<EnvironmentStore, "forTicket">): Promise<Pick<WorkerSecrets, "secrets" | "notUsable">> {
   if (file.kind === "bad") throw new Refusal(`this session's egress file is bad (${file.reason}), so Klyro cannot tell which secrets it has; ask your manager with \`klyro worker ask\``);
   if (file.kind === "missing" || file.secrets === undefined) return { secrets: [], notUsable: [] };
   const counting = await countingSecrets(file.secrets, environments);
@@ -82,7 +98,8 @@ const commandOf = ({ command, program, args, variables }: EnvironmentCommand): W
   name: command,
   program,
   args,
-  places: args.flatMap((arg) => (typeof arg === "string" ? [] : [arg.kind])),
+  // A command counts only while each of its kinds is one of these, so none is left out.
+  places: args.flatMap((arg) => (typeof arg !== "string" && isPlaceKind(arg.kind) ? [arg.kind] : [])),
   secrets: [...new Set(variables.map(({ secret }) => secret))].sort(),
 });
 
@@ -94,8 +111,7 @@ function secretLines({ name, variable, placeholder, header, prefix, hosts, close
 function commandLines({ name, program, args, places }: WorkerCommand): string[] {
   return [
     [`${name}: klyro worker run ${name}`, ...places.map((kind) => `<${kind}>`)].join(" "),
-    // A command counts only while each of its kinds is one of these.
-    ...places.map((kind, i) => `  ${i + 1}. <${kind}>: ${PLACE_WORDS[kind as PlaceKind]}`),
+    ...places.map((kind, i) => `  ${i + 1}. <${kind}>: ${PLACE_WORDS[kind]}`),
     `  runs ${commandText([program, ...args.map((arg) => (typeof arg === "string" ? arg : `${arg.prefix}<${arg.kind}>`))])}`,
   ];
 }

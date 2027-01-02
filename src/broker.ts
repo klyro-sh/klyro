@@ -2,7 +2,7 @@ import { lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { type After, type Clock, realAfter } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
-import { readEgressFile } from "./egress/session-file.js";
+import { type EgressFileRead, readEgressFile } from "./egress/session-file.js";
 import { placeProblem, refusedProgram } from "./environments/model.js";
 import type { EnvironmentCommand, EnvironmentStore } from "./environments/store.js";
 import { parseRepoName } from "./github/refs.js";
@@ -162,32 +162,37 @@ type Environment = Extract<Awaited<ReturnType<EnvironmentStore["forTicket"]>>, {
 /** What the lookup needs of a session: what its record says. */
 type Caller = Pick<WorkerSelf, "session" | "ref" | "track">;
 
+/** The session has no broker commands; `why` is what a run is refused with. */
+interface NoCommands {
+  readonly kind: "none";
+  readonly why: string;
+}
+
 /**
  * The environment whose broker commands the session may use now: only behind
  * Klyro's proxy, and only the one it started with, when it started with one.
- * A `Refusal` that is given and not thrown means that the session has no
- * broker commands. What is thrown is an error, which must not pass for that.
+ * `none` means that the session has no broker commands. What is thrown is an
+ * error, which must not pass for that. `file` is the session's egress file.
  */
-async function lookUp(deps: BrokerLookupDeps, self: Caller): Promise<Environment | Refusal> {
-  const file = await readEgressFile(deps.stateDir, self.session);
+async function lookUp(deps: BrokerLookupDeps, self: Caller, file: EgressFileRead): Promise<Environment | NoCommands> {
   if (file.kind === "bad") throw new Refusal(`this session's egress file is bad (${file.reason}), so it can run no broker command; ${ASK}`);
-  if (file.kind === "missing") return new Refusal(`this session's network does not go through Klyro's proxy, so it can run no broker command; ${ASK}`);
-  const none = new Refusal(`this session has no environment, so it has no broker command; ${ASK}`);
+  if (file.kind === "missing") return { kind: "none", why: `this session's network does not go through Klyro's proxy, so it can run no broker command; ${ASK}` };
+  const none: NoCommands = { kind: "none", why: `this session has no environment, so it has no broker command; ${ASK}` };
   if (self.track === undefined) return none;
   const track = trackOf(self.track);
   const found = await deps.environments.forTicket(track, parseRepoName(ticketRepo(self.ref)));
   if (found.kind === "none") return none;
-  if (found.kind === "refused") return new Refusal(`this session can run no broker command: ${found.why}; ${ASK}`);
+  if (found.kind === "refused") return { kind: "none", why: `this session can run no broker command: ${found.why}; ${ASK}` };
   if (file.secrets !== undefined && file.secrets.environment !== found.name) {
-    return new Refusal(`this session started with another environment than its track or repo has now, so it can run no broker command until it starts again; ${ASK}`);
+    return { kind: "none", why: `this session started with another environment than its track or repo has now, so it can run no broker command until it starts again; ${ASK}` };
   }
   return found;
 }
 
 /** The same for a run, which every reason refuses. */
 async function environmentOf(deps: BrokerLookupDeps, self: Caller): Promise<Environment> {
-  const found = await lookUp(deps, self);
-  if (found instanceof Refusal) throw found;
+  const found = await lookUp(deps, self, await readEgressFile(deps.stateDir, self.session));
+  if (found.kind === "none") throw new Refusal(found.why);
   return found;
 }
 
@@ -199,8 +204,9 @@ export type SessionCommands = Pick<Environment, "commands" | "refusedCommands">;
  * the same lookup. None where a run refuses for the folders, before anything
  * is read, or because the session has no environment. Throws for a bad egress
  * file, a track that cannot be read and environments that cannot be read.
+ * `file` is the session's egress file when the caller has read it already.
  */
-export async function sessionCommands(deps: BrokerLookupDeps, self: Caller): Promise<SessionCommands> {
+export async function sessionCommands(deps: BrokerLookupDeps, self: Caller, file?: EgressFileRead): Promise<SessionCommands> {
   const none: SessionCommands = { commands: [], refusedCommands: [] };
   try {
     requireDefaultFolders(deps, CALLER);
@@ -208,8 +214,8 @@ export async function sessionCommands(deps: BrokerLookupDeps, self: Caller): Pro
     if (error instanceof Refusal) return none;
     throw error;
   }
-  const found = await lookUp(deps, self);
-  return found instanceof Refusal ? none : found;
+  const found = await lookUp(deps, self, file ?? (await readEgressFile(deps.stateDir, self.session)));
+  return found.kind === "none" ? none : found;
 }
 
 /**
