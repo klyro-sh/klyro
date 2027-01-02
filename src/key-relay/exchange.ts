@@ -28,22 +28,29 @@ const STALL_MS = 30_000;
 const PIECE_BYTES = 16 * 1024;
 
 /**
+ * The provider's side of a request. It moves one way and can skip steps:
+ * - `idle`: the provider is not asked yet.
+ * - `asked`: the request is sent, and no connection is known to stand.
+ * - `reached`: in a session the connection stood, or a 2xx answer came. The provider can have
+ *   got the request, so in a session its tokens count.
+ * - `failed`: it answered with a status outside 2xx, which costs nothing.
+ * - `ended`: nothing is open there. Only `settle` makes this step, and nothing leaves it.
+ */
+type Upstream = "idle" | "asked" | "reached" | "failed" | "ended";
+
+/**
  * One request with the right token and its answer. The program's side moves one
  * way: from `checking`, over `sent` once the provider is asked, to `over`. Only
  * `finish` makes the last step, and only once, so a request is counted at most
- * once. The provider's side ends once, in `settle`: together with the program's,
- * but in a session only when the provider's answer has ended.
+ * once. The provider's side (`Upstream`) ends once, in `settle`: together with the
+ * program's, but in a session only when the provider's answer has ended.
+ * `free` is called once: by `leave` or by `settle`, whichever comes last.
  */
 export class Exchange {
   private state: "checking" | "sent" | "over" = "checking";
   private upstream: ClientRequest | undefined;
   private metering: Metering | undefined;
-  /** Nothing is open at the provider: it was not asked yet, or its side has ended. */
-  private settled = true;
-  /** The connection to the provider stood, so it can have got the request. */
-  private stood = false;
-  /** The provider answered with a status outside 2xx, which costs nothing. */
-  private failed = false;
+  private side: Upstream = "idle";
   /** The program's connection has closed. */
   private gone = false;
   private cancel = (): void => {};
@@ -64,18 +71,17 @@ export class Exchange {
   /** Asks the provider, and gives its answer once the head of it is there. */
   send(start: () => ClientRequest, body: Buffer, metering?: Metering): Promise<IncomingMessage> {
     this.state = "sent";
-    this.settled = false;
+    this.side = "asked";
     this.metering = metering;
     return new Promise((resolve, reject) => {
       const upstream = start();
       this.upstream = upstream;
       if (metering !== undefined) {
         this.cancel = this.after(ANSWER_MS, () => this.settle());
-        upstream.on("socket", (socket: Socket) => socket.once("encrypted" in socket ? "secureConnect" : "connect", () => (this.stood = true)));
+        upstream.on("socket", (socket: Socket) => socket.once("encrypted" in socket ? "secureConnect" : "connect", () => this.reach("reached")));
       }
       upstream.on("response", (reply) => {
-        this.stood = true;
-        this.failed = reply.statusCode! < 200 || reply.statusCode! >= 300;
+        this.reach(reply.statusCode! >= 200 && reply.statusCode! < 300 ? "reached" : "failed");
         if (this.over && !this.readsOn) this.settle();
         resolve(reply);
       });
@@ -149,15 +155,15 @@ export class Exchange {
   leave(): void {
     this.closed();
     this.gone = true;
-    if (this.settled) this.free();
+    if (!this.open) this.free();
   }
 
   /** Ends the provider's side: closes what is still open there and, in a session, adds the tokens. */
   settle(): void {
-    if (this.settled) return;
+    if (!this.open) return;
     const { metering } = this;
-    if (metering !== undefined && this.stood && !this.failed) metering.add(metering.usage.tokens(metering.estimate));
-    this.settled = true;
+    if (metering !== undefined && this.readsOn) metering.add(metering.usage.tokens(metering.estimate));
+    this.side = "ended";
     this.cancel();
     this.upstream?.destroy();
     if (this.gone) this.free();
@@ -169,9 +175,19 @@ export class Exchange {
     this.closed();
   }
 
+  /** Whether the provider was asked and its side has not ended. */
+  private get open(): boolean {
+    return this.side !== "idle" && this.side !== "ended";
+  }
+
+  /** What is known of the provider now. An event that comes after the end changes nothing. */
+  private reach(side: "reached" | "failed"): void {
+    if (this.open) this.side = side;
+  }
+
   /** Whether the provider's answer is read to its end without the program, because it costs tokens. */
   private get readsOn(): boolean {
-    return this.metering !== undefined && this.stood && !this.failed;
+    return this.metering !== undefined && this.side === "reached";
   }
 
   /** The answer has ended or is cut: one that was sent on and did not end whole has failed. */
