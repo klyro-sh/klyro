@@ -39,7 +39,7 @@ export const HOUSEKEEPING_GROUPS = [
   { title: "Memory digest", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
   { title: "Snapshots", keys: ["snapshots.dir", "snapshots.keepDays"] },
   { title: "Updates", keys: ["updates.channel", "updates.auto", "updates.intervalMinutes"] },
-  { title: "Release reminder", keys: ["releaseReminder.repo", "releaseReminder.afterDays"] },
+  { title: "Release reminder", keys: ["releaseReminder.repo", "releaseReminder.afterDays", "releaseReminder.versionPullRequest"] },
   { title: "Lookout", keys: ["lookout.enabled"] },
   { title: "Stalled sessions", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
   { title: "GitHub reads", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },

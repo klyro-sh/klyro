@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, pushNotifier, pushQueue, releaseNotNowAction, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, pushNotifier, pushQueue, releaseNotNowAction, rolesSource, runtimeSignIns, sbomPages, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -321,7 +321,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       // One for both listeners.
       const activity = activityLog(deps);
       const pushes = pushQueue(deps);
-      const running = await startInboxServer({ activity, pushes, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const running = await startInboxServer({ activity, sboms: sbomPages(deps, print), pushes, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       const notifier = pushNotifier(deps, print);
       notifier.start();

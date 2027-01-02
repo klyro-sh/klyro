@@ -8,7 +8,7 @@ import { MAIN_FAILURE, mainFailureKey } from "../pipeline/main-failure.js";
 import { OWNER_APPROVAL } from "../pipeline/owner-merge.js";
 import type { Escalation } from "../pipeline/state.js";
 import type { DueRelease } from "../release-reminder.js";
-import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, ticketRepo, type TicketRef, ticketUrl } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type TicketRef, ticketUrl } from "../refs.js";
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
@@ -228,7 +228,8 @@ export function noticeNeed({ id, about, page, since }: Notice): NeedDraft {
 }
 
 /** The item that a release is due. Its text holds fixed words, numbers and short commit ids only; the texts of changelog entries are in `release` alone. */
-export function releaseNeed({ repo, commit, since, text, release }: DueRelease): NeedDraft {
+export function releaseNeed({ repo, commit, since, text, release, pull }: DueRelease): NeedDraft {
+  const change = pull === undefined ? undefined : parseChangeRef(`${repo}#${pull}`);
   return {
     kind: "release",
     id: `release:${repo.toLowerCase()}`,
@@ -238,7 +239,7 @@ export function releaseNeed({ repo, commit, since, text, release }: DueRelease):
     since,
     link: "/system?tab=updates",
     actions: [{ id: "release-not-now", label: "Not now", commit }],
-    related: [],
+    related: change !== undefined ? [{ kind: "change", label: formatChangeRef(change), href: changeUrl(change) }] : [],
     ...(release !== undefined ? { release } : {}),
   };
 }

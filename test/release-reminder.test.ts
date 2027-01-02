@@ -493,6 +493,11 @@ describe("klyro daily and GET /now", () => {
       },
     ]);
     expect(shown.waiting).toBe(shown.all);
+    // With the pull request that sets the version, the item links to it: `now` has no sign-in, and its programs all fail.
+    const record = JSON.parse((await w.r.file()) ?? "");
+    record.due.details.versionPull = { state: "open", number: 7, version: "0.1.0", draft: false };
+    await writeFile(w.record, JSON.stringify(record));
+    expect((await w.now()).items).toMatchObject([{ related: [{ kind: "change", label: "klyro-sh/klyro#7", href: "https://github.com/klyro-sh/klyro/pull/7" }] }]);
     for (const repo of [null, "o/other"]) {
       await w.configure(repo);
       expect((await w.now()).items).toEqual([]);

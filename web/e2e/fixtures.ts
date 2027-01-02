@@ -29,7 +29,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, SignalRow, StallFixRow } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SbomsView, SettingsHistoryView, SignalRow, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 import type { ChallengeAnswer, CommandRow, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
 import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
@@ -864,6 +864,31 @@ export const activity = {
   devices: [{ id: PHONE_DEVICE, label: "Phone" }, { id: LONG_DEVICE, label: "b".repeat(80) }, { id: "c41e55aa-1111-4222-8333-444455556666" }],
 } satisfies ActivityView;
 
+/** The stored document a press on a download button gets. */
+export const SBOM_DOCUMENT = { bomFormat: "CycloneDX", specVersion: "1.6", components: [{ name: "left-pad", version: "1.3.0", purl: "pkg:npm/left-pad@1.3.0" }] };
+
+/** A repo with each kind of lockfile, long names and left-out ones, and one without an SBOM. */
+export const sboms = {
+  repos: [
+    {
+      repo: "klyro-sh/klyro",
+      state: "made",
+      branch: LONG_BRANCH,
+      commit: `1a2b3c4${"0".repeat(33)}`,
+      at: AT,
+      lockfiles: [
+        { file: "web/package-lock.json", packages: 412 },
+        { file: `packages/${TOKEN}/pnpm-lock.yaml`, packages: 1, incomplete: [`${TOKEN} has no version`, "a workspace could not be read", "an alias could not be resolved", "a fourth reason"] },
+        { file: "docs/yarn.lock", packages: 38, incomplete: [] },
+        { file: "tools/requirements.txt", problem: "not read: no scan of a pull request read this version of it, and reading it would send its package names out" },
+      ],
+      leftOut: ["go.sum", `${TOKEN}/Cargo.lock`, ...Array.from({ length: 10 }, (_, i) => `services/part-${i + 1}/go.sum`)],
+      leftOutMore: 3,
+    },
+    { repo: LONG_REPO, state: "none" },
+  ],
+} satisfies SbomsView;
+
 /** Each kind of row of Settings > History, with a long value and an unbroken one, and a fold of three. */
 export const settingsHistory = {
   entries: [
@@ -1039,6 +1064,7 @@ export const config = {
     { key: "lookout.enabled", group: "lookout", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: false },
     { key: "releaseReminder.repo", group: "releaseReminder", type: "string", nullable: true, value: JSON.stringify(LONG_REPO), default: "null", set: true, signed: false },
     { key: "releaseReminder.afterDays", group: "releaseReminder", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
+    { key: "releaseReminder.versionPullRequest", group: "releaseReminder", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     { key: "watchdog.autoFix", group: "watchdog", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
     { key: "watchdog.thresholdMinutes", group: "watchdog", type: "integer", nullable: false, min: 5, max: 240, value: "15", default: "15", set: false, signed: false },
     { key: "watchdog.capPerHour", group: "watchdog", type: "integer", nullable: false, min: 1, max: 6, value: "1", default: "1", set: false, signed: false },
@@ -1256,6 +1282,8 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/memory": memory,
   "/api/environments": environments,
   "/api/admin/activity": activity,
+  "/api/admin/sboms": sboms,
+  "/api/admin/sboms/document": SBOM_DOCUMENT,
   "/api/admin/settings-history": settingsHistory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,

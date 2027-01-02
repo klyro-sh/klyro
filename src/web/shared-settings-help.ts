@@ -1260,7 +1260,7 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "low",
     takesEffect: "now",
     source: "src/release-reminder.ts",
-    related: ["releaseReminder.afterDays"],
+    related: ["releaseReminder.afterDays", "releaseReminder.versionPullRequest"],
   },
   "releaseReminder.afterDays": {
     title: "Release due after",
@@ -1273,6 +1273,18 @@ const CONFIG_HELP: SettingsHelp = {
     takesEffect: "now",
     source: "src/release-reminder.ts",
     related: ["releaseReminder.repo"],
+  },
+  "releaseReminder.versionPullRequest": {
+    title: "Version pull request",
+    what: "While a release is due and main does not have its version yet, the daily job opens one pull request on GitHub with your sign-in, from a new branch, that sets the version in package.json and package-lock.json and adds a changelog entry. Klyro never merges it, and never writes to a branch that exists. It does nothing while releaseReminder.repo is not set or its clone tracks another branch than main.",
+    when: "Turn it on when you want only to merge that pull request and sign the tag.",
+    default: "false: you set the version yourself.",
+    options: onOff("Klyro opens the pull request that sets the version.", "The Inbox item says that the version has to be set, and Klyro writes nothing to GitHub for it."),
+    risk: "high",
+    confirm: { value: true, text: "Klyro will make a branch and open a pull request in releaseReminder.repo by itself, in your name, whenever a release is due whose version is not on main. You still merge it and sign the tag. Turn it on?" },
+    takesEffect: "now",
+    source: "src/release-pull.ts",
+    related: ["releaseReminder.repo", "releaseReminder.afterDays"],
   },
 
 };

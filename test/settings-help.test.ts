@@ -248,7 +248,7 @@ describe("settings help catalogue", () => {
 
   it("asks about the guard only when it is turned off, and about remote access, the full portal and auto update only when turned on", () => {
     expect(entry("runtimes.claude-code.plugin").confirm?.value).toBe(false);
-    for (const key of ["remote.enabled", "remote.full", "updates.auto", "selfImprovement.autoMerge"]) expect(entry(key).confirm?.value, key).toBe(true);
+    for (const key of ["remote.enabled", "remote.full", "updates.auto", "selfImprovement.autoMerge", "releaseReminder.versionPullRequest"]) expect(entry(key).confirm?.value, key).toBe(true);
     for (const key of ["runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "selfImprovement.fixes"]) expect(entry(key).confirm?.value, key).toBeUndefined();
   });
 

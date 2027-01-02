@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { type Clock, DAY } from "../clock.js";
@@ -10,15 +10,18 @@ import { LEFT_OUT } from "../secret-store/forms.js";
 import type { SecretStore } from "../secret-store/store.js";
 import { remoteDefaultBranch } from "../sessions/git.js";
 import type { WorktreeGit } from "../sessions/safe-git.js";
+import { withoutPaths } from "../text.js";
 import { type CheckedRepo, openChecked } from "./checked.js";
 import { ScanError } from "./diff.js";
 import { changedLockfiles, codeOf, loadSbom, makeSbom, NOT_READ, OUT_OF_TIME, prepareSbomTool, readSbom, SBOM_TIME_MS, type SbomLockfile, type SbomRecord, type SbomTool, shownCause } from "./sbom.js";
-import { cveLitePlace, repoFolder } from "./scan.js";
+import type { SbomRepoRow } from "./sbom-rows.js";
+import { commitFile, cveLitePlace, repoFolder } from "./scan.js";
 
 /**
  * The SBOM of each repo's default branch, for every repo a scan made one for,
- * and the removal of old SBOMs: a step of `klyro daily`. Plain code: no
- * model runs, no merge waits for it, and it sends no package name anywhere.
+ * and the removal of old SBOMs: a step of `klyro daily`. Also the readers
+ * behind the SBOMs tab of the web app, which make none. Plain code: no model
+ * runs, no merge waits for it, and it sends no package name anywhere.
  */
 
 /** No further repo is started once this has passed. */
@@ -67,17 +70,135 @@ async function loadState(dir: string): Promise<DefaultState | undefined> {
   }
 }
 
+/** The current SBOM of a repo's default branch. */
+export interface DefaultSbom {
+  readonly branch: string;
+  readonly record: SbomRecord;
+}
+
 /**
- * The SBOM of a repo's default branch, or undefined when there is none. What
- * `loadSbom` says of the record's texts holds here too. An error names the
- * damaged file by its full path. Nothing calls it yet: it is for the download
- * in the web app (klyro-sh/klyro#1225).
+ * The SBOM of a repo's default branch, or undefined when there is none, also
+ * when the files in its folder are those of another repo, since two names can
+ * share one. `repo` goes into a path: the caller checks it with `parseRepo`
+ * first. What `loadSbom` says of the record's texts holds here too. An error
+ * names the damaged file by its full path. The download in the web app calls it.
  */
-export async function loadDefaultSbom(stateDir: string, repo: string): Promise<{ readonly branch: string; readonly record: SbomRecord } | undefined> {
+export async function loadDefaultSbom(stateDir: string, repo: string): Promise<DefaultSbom | undefined> {
   const state = await loadState(repoFolder(stateDir, "sboms", repo));
-  if (state?.commit === undefined || state.branch === undefined) return undefined;
+  if (state?.commit === undefined || state.branch === undefined || !isSameRepo(state.repo, repo)) return undefined;
   const record = await loadSbom(stateDir, repo, state.commit);
-  return record === undefined ? undefined : { branch: state.branch, record };
+  return record === undefined || !isSameRepo(record.repo, repo) ? undefined : { branch: state.branch, record };
+}
+
+/** GitHub's names ignore case. */
+const isSameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** What the list keeps of a record: no package and no document. */
+type RecordSummary = Omit<Extract<SbomRepoRow, { state: "made" }>, "state" | "branch">;
+
+/** What was read from a record's file, or why it does not parse, while the file has this time and size. */
+interface KeptSummary {
+  readonly mtimeMs: number;
+  readonly size: number;
+  readonly read: RecordSummary | ScanError;
+}
+
+/**
+ * The function that lists the current SBOM of each repo, by the repo's name.
+ * A record can be 64 MB, so its summary is kept in memory while its file stays
+ * the same, records are read one after the other, and calls that come together
+ * share one reading. `report` gets why something could not be read, which can
+ * name a path of this machine, and gets it again only once a listing was without it.
+ */
+export function defaultSbomList(stateDir: string, report: (line: string) => void): () => Promise<SbomRepoRow[]> {
+  let kept = new Map<string, KeptSummary>();
+  let reported = new Set<string>();
+  let running: Promise<SbomRepoRow[]> | undefined;
+
+  const listAll = async (): Promise<SbomRepoRow[]> => {
+    // Only what this reading used is kept for the next one.
+    const used = new Map<string, KeptSummary>();
+    const told = new Set<string>();
+    const reportNew = (line: string) => {
+      if (!reported.has(line)) report(line);
+      told.add(line);
+    };
+    const summaryOf = async (file: string): Promise<RecordSummary | undefined> => {
+      const at = await stat(file).catch((error: unknown) => {
+        if (isNotFound(error)) return undefined;
+        throw error;
+      });
+      if (at === undefined) return undefined;
+      const before = used.get(file) ?? kept.get(file);
+      let read = before?.mtimeMs === at.mtimeMs && before.size === at.size ? before.read : undefined;
+      if (read === undefined) {
+        try {
+          const record = await readSbom(file);
+          if (record === undefined) return undefined;
+          read = summarized(record);
+        } catch (error) {
+          if (!(error instanceof ScanError)) throw error;
+          read = error;
+        }
+      }
+      used.set(file, { mtimeMs: at.mtimeMs, size: at.size, read });
+      if (read instanceof ScanError) throw read;
+      return read;
+    };
+    const rows: SbomRepoRow[] = [];
+    for (const name of await folderNames(stateDir)) {
+      const row = await rowOf(stateDir, name, summaryOf, reportNew);
+      if (row !== undefined) rows.push(row);
+    }
+    kept = used;
+    reported = told;
+    return rows.sort((a, b) => a.repo.localeCompare(b.repo, "en"));
+  };
+
+  return () => {
+    running ??= listAll().finally(() => {
+      running = undefined;
+    });
+    return running;
+  };
+}
+
+function summarized({ repo, commit, at, lockfiles, leftOut, leftOutMore }: SbomRecord): RecordSummary {
+  return {
+    repo,
+    commit,
+    at,
+    // The tool wrote the reasons, and they leave the machine.
+    lockfiles: lockfiles.map((entry) =>
+      "packages" in entry
+        ? { file: entry.file, packages: entry.packages.length, ...(entry.incomplete !== undefined ? { incomplete: entry.incomplete.map(withoutPaths) } : {}) }
+        : { file: entry.file, problem: withoutPaths(entry.problem) },
+    ),
+    leftOut,
+    ...(leftOutMore !== undefined ? { leftOutMore } : {}),
+  };
+}
+
+/** One folder's row, or undefined for a folder whose repo is not known, which `report` names. */
+async function rowOf(stateDir: string, name: string, summaryOf: (file: string) => Promise<RecordSummary | undefined>, report: (line: string) => void): Promise<SbomRepoRow | undefined> {
+  const dir = join(stateDir, "sboms", name);
+  const opened = await openFolder(stateDir, dir, summaryOf);
+  if ("problem" in opened) {
+    const repo = opened.unread === true ? await newestRecord(dir, summaryOf).then((newest) => newest?.record.repo, () => undefined) : undefined;
+    const known = repo !== undefined && isFolderOf(stateDir, repo, dir);
+    report(`${known ? `The SBOM of ${repo} could not be read` : "The list of SBOMs leaves a folder out"}: sboms/${shownCause(name, undefined)}: ${opened.problem}`);
+    return known ? { repo, state: "unread" } : undefined;
+  }
+  const { repo, state } = opened;
+  if (state?.commit === undefined || state.branch === undefined) return { repo, state: "none" };
+  try {
+    const summary = await summaryOf(commitFile(stateDir, "sboms", repo, state.commit));
+    if (summary === undefined || !isSameRepo(summary.repo, repo)) return { repo, state: "none" };
+    return { ...summary, repo, state: "made", branch: state.branch };
+  } catch (error) {
+    report(`The SBOM of ${repo} could not be read: ${(error as Error).message}`);
+    return { repo, state: "unread" };
+  }
 }
 
 export interface DefaultSbomOptions {
@@ -134,29 +255,42 @@ async function keep(options: DefaultSbomOptions): Promise<string> {
 
 /** The folders whose repo is known. Any other is named and left alone. */
 async function openFolders(stateDir: string, { trouble }: Done): Promise<Folder[]> {
-  const root = join(stateDir, "sboms");
-  const isFolder = await lstat(root).then((stat) => stat.isDirectory(), () => false);
-  if (!isFolder) return [];
   const folders: Folder[] = [];
-  for (const entry of (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory())) {
-    const opened = await openFolder(stateDir, join(root, entry.name));
-    if ("problem" in opened) trouble.push(`left sboms/${shownCause(entry.name, undefined)} alone (${opened.problem})`);
+  for (const name of await folderNames(stateDir)) {
+    const opened = await openFolder(stateDir, join(stateDir, "sboms", name), readSbom);
+    if ("problem" in opened) trouble.push(`left sboms/${shownCause(name, undefined)} alone (${opened.problem})`);
     else folders.push(opened);
   }
   return folders;
 }
 
-async function openFolder(stateDir: string, dir: string): Promise<Folder | { readonly problem: string }> {
+/** The names of the folders below `sboms`; no link is followed. */
+async function folderNames(stateDir: string): Promise<string[]> {
+  const root = join(stateDir, "sboms");
+  const isFolder = await lstat(root).then((stat) => stat.isDirectory(), () => false);
+  if (!isFolder) return [];
+  return (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+}
+
+/** Why a folder is not opened; `unread` when a file could not be read, and not when its files name another repo or none. */
+interface Closed {
+  readonly problem: string;
+  readonly unread?: true;
+}
+
+async function openFolder(stateDir: string, dir: string, read: ReadRecord<{ readonly repo: string }>): Promise<Folder | Closed> {
   try {
     const state = await loadState(dir);
-    const repo = state?.repo ?? (await newestRecord(dir))?.record.repo;
+    const repo = state?.repo ?? (await newestRecord(dir, read))?.record.repo;
     if (repo === undefined) return { problem: "no SBOM in it says which repo it is for" };
-    if (!isRepoName(repo) || repoFolder(stateDir, "sboms", repo) !== dir) return { problem: "its files name another repo" };
+    if (!isFolderOf(stateDir, repo, dir)) return { problem: "its files name another repo" };
     return { dir, repo, state };
   } catch (error) {
-    return { problem: error instanceof ScanError ? `its ${DEFAULT_FILE} does not parse; remove that file` : `it could not be read (${codeOf(error)})` };
+    return { problem: error instanceof ScanError ? `its ${DEFAULT_FILE} does not parse; remove that file` : `it could not be read (${codeOf(error)})`, unread: true };
   }
 }
+
+const isFolderOf = (stateDir: string, repo: string, dir: string) => isRepoName(repo) && repoFolder(stateDir, "sboms", repo) === dir;
 
 /** Whether GitHub could have a repo of this name: the folder's name alone does not say it, and the name is printed. */
 function isRepoName(repo: string): boolean {
@@ -181,10 +315,13 @@ async function filesIn(dir: string, wanted: (name: string) => boolean): Promise<
 
 const recordsIn = (dir: string) => filesIn(dir, (name) => RECORD.test(name));
 
+/** Reads a record's file, or gives undefined when there is none. */
+type ReadRecord<T> = (file: string) => Promise<T | undefined>;
+
 /** The newest record that parses. */
-async function newestRecord(dir: string): Promise<{ readonly name: string; readonly record: SbomRecord } | undefined> {
+async function newestRecord<T>(dir: string, read: ReadRecord<T>): Promise<{ readonly name: string; readonly record: T } | undefined> {
   for (const { name } of await recordsIn(dir)) {
-    const record = await readSbom(join(dir, name)).catch(() => undefined);
+    const record = await read(join(dir, name)).catch(() => undefined);
     if (record !== undefined) return { name, record };
   }
   return undefined;
@@ -197,7 +334,7 @@ async function removeOld({ clock }: DefaultSbomOptions, dir: string): Promise<nu
   if (old.length === 0) return 0;
   // Read again: this run may have changed it. One that no longer parses throws, and nothing is removed.
   const commit = (await loadState(dir))?.commit;
-  const kept = commit !== undefined ? `${commit}.json` : (await newestRecord(dir))?.name;
+  const kept = commit !== undefined ? `${commit}.json` : (await newestRecord(dir, readSbom))?.name;
   let removed = 0;
   for (const { name } of old) {
     if (name === kept) continue;
