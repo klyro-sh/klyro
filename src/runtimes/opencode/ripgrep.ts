@@ -11,7 +11,6 @@ import { saysSandboxMissing } from "./sandbox-missing.js";
  * The search for an `rg` that starts in the sandbox Klyro supplies, for an
  * OpenCode run with a folder to read (SPEC.md "OpenCode"). OpenCode's own copy
  * lies in a folder the run can write, and macOS starts nothing from there.
- * Nothing uses the search yet.
  */
 
 export interface RipgrepSearch {

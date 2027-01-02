@@ -1227,8 +1227,11 @@ describe("doctor: the AI runtime check", () => {
       readonly names?: readonly string[];
       readonly managed?: boolean;
       readonly holds?: boolean;
+      readonly ripgrep?: boolean;
     }
-    const ocChecks = async ({ config = USED, version = { stdout: "opencode v2.6.7\n" }, program = true, names = ["opencode-key"], managed = false, holds = true }: Scene = {}) => {
+    const findRipgrep = vi.fn<NonNullable<NonNullable<DoctorDeps["openCode"]>["findRipgrep"]>>();
+    const ocChecks = async ({ config = USED, version = { stdout: "opencode v2.6.7\n" }, program = true, names = ["opencode-key"], managed = false, holds = true, ripgrep = true }: Scene = {}) => {
+      findRipgrep.mockReset().mockResolvedValue(ripgrep ? { file: "/opt/rg", libraries: [] } : { reason: "rg (ripgrep) was not found; install ripgrep" });
       const { run } = fakeRunner((name, args) => (name === "/opt/oc/opencode" ? version : allToolsWork(name, args)));
       const secrets = new FakeSecretStore();
       for (const name of names) secrets.data.values.set(name, "a made-up value for this test");
@@ -1241,6 +1244,7 @@ describe("doctor: the AI runtime check", () => {
             if (managed) throw new Error("/etc/opencode holds a managed configuration of OpenCode, which Klyro cannot turn off");
           },
           sandboxHolds: async () => ({ ok: holds, detail: holds ? "the sandbox holds" : "the sandbox does not hold" }),
+          findRipgrep,
         },
       });
       await withConfig(d, config);
@@ -1254,6 +1258,17 @@ describe("doctor: the AI runtime check", () => {
 
     it("is ok in one check with a version, a stored key and a sandbox that holds", async () => {
       expect(await ocChecks()).toEqual([{ name: "runtime oc", status: "ok", detail: expect.stringContaining("OpenCode 2.6.7") }]);
+      // The blind pick reads no folder.
+      expect(findRipgrep).not.toHaveBeenCalled();
+    });
+
+    it("looks for rg while a helper is bound to it, and fails with what to install", async () => {
+      const config = { ...OC, sessions: { agentRuntimes: { "klyro-code-reviewer": "oc" } } };
+      expect(await ocChecks({ config })).toEqual([{ name: "runtime oc", status: "ok", detail: expect.stringContaining("rg starts in it") }]);
+      expect(findRipgrep).toHaveBeenCalledOnce();
+      expect(await ocChecks({ config, ripgrep: false })).toEqual([expect.objectContaining({ status: "fail", detail: expect.stringContaining("install ripgrep") })]);
+      expect(await ocChecks({ config, holds: false })).toEqual([expect.objectContaining({ status: "fail", detail: expect.stringContaining("does not hold") })]);
+      expect(findRipgrep).not.toHaveBeenCalled();
     });
 
     it.each<[string, Scene, string]>([

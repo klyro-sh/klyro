@@ -16,8 +16,8 @@ import { saysSandboxMissing } from "./sandbox-missing.js";
 /**
  * One OpenCode run, from the prompt to the answer (SPEC.md "OpenCode"): the
  * key relay outside the sandbox, OpenCode's server and the run that asks it
- * inside. An ask of the `opencode` runtime (./index.ts) starts it. No real
- * OpenCode has run it.
+ * inside. An ask and a helper's run of the `opencode` runtime (./index.ts)
+ * start it. No real OpenCode has run it.
  *
  * What differs between macOS and Linux here (the managed paths, the relay's
  * address, the ports) is about OpenCode, so it stays in this file and not in

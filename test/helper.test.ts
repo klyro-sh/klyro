@@ -14,12 +14,15 @@ import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { type KnownRuntime, resolveRuntime, type RuntimeCapability } from "../src/runtimes/index.js";
+import type { OpenCodeParts } from "../src/runtimes/opencode/index.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { failuresFile } from "../src/sessions/failures.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { waitFile } from "../src/sessions/wait.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 // The Codex helper check's temp folder: a worker's sandbox refuses the real one, /tmp.
 const codexTemp = vi.hoisted(() => ({ root: "" }));
@@ -112,6 +115,7 @@ async function helper(args: readonly string[], setup: Setup = {}) {
     clock,
     env,
     home,
+    secrets: new FakeSecretStore(),
     stateDir,
     configDir,
     tempRoots: [join(home, "tmp")],
@@ -195,11 +199,12 @@ describe("klyro helper", () => {
     expect(flag((await helper([HELPER, ...FILE])).calls, "--model")).toBe("opus");
   });
 
-  it("gives the runtime Klyro's own state folder, clock and local fetch", async () => {
+  it("gives the runtime Klyro's own state folder, clock, local fetch and secret store, and the account's home", async () => {
     const resolve = vi.fn((config: ReturnType<typeof parseConfig>, id: string) => resolveRuntime(config, id));
     const localFetch = vi.fn<typeof fetch>();
-    await helper([HELPER, ...FILE], { over: { resolve, localFetch } });
-    expect(resolve).toHaveBeenCalledWith(expect.anything(), "claude-code", { clock, request: localFetch, stateDir });
+    const secrets = new FakeSecretStore();
+    await helper([HELPER, ...FILE], { over: { resolve, localFetch, secrets } });
+    expect(resolve).toHaveBeenCalledWith(expect.anything(), "claude-code", { clock, request: localFetch, stateDir, home, secrets });
   });
 
   it("passes no model where the runtime does not list the shipped one, and always the owner's", async () => {
@@ -296,7 +301,7 @@ describe("klyro helper", () => {
     const stop = new AbortController();
     const { run, calls } = fakeRunner(() => undefined);
     const deps = {
-      run, clock, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, tempRoots: [], home, stateDir, configDir, pluginDir: plugin,
+      run, clock, secrets: new FakeSecretStore(), config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, tempRoots: [], home, stateDir, configDir, pluginDir: plugin,
       bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
       cwd: () => records.s1.cwd,
       sessions: { get: async () => records.s1 },
@@ -407,7 +412,7 @@ describe("the program klyro helper starts", () => {
     // The test's own folder is under the system's temp folder, so without its tempRoots the same program is refused.
     const { run, calls } = fakeRunner(() => undefined);
     const deps = {
-      run, clock, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, home, stateDir, configDir, pluginDir: plugin,
+      run, clock, secrets: new FakeSecretStore(), config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, home, stateDir, configDir, pluginDir: plugin,
       bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
       cwd: () => records.s1.cwd,
       sessions: { get: async () => records.s1 },
@@ -708,6 +713,39 @@ describe("klyro helper on a codex runtime", () => {
     }
     // Its unbound helpers still run on the manager's own runtime.
     expect((await codexHelper(["klyro-premise-checker", "--runtime", "cx", ...FILE], { from: "s1", config })).codes).toEqual([0]);
+  });
+});
+
+describe("klyro helper on an opencode runtime", () => {
+  const REVIEWER = "klyro-code-reviewer";
+  const OC = { runtimes: { oc: MINIMAL_ENTRIES.opencode }, sessions: { agentRuntimes: { [REVIEWER]: "oc" } } };
+
+  /** The store `klyro helper` gets from the CLI itself, over a fake one that counts its reads. */
+  async function wired(args: readonly string[], config: Record<string, unknown>) {
+    const store = new FakeSecretStore();
+    store.data.values.set("opencode-key", "a made-up value");
+    const { secrets } = helperCommandDeps({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, secretStore: store }, { bin: "/b", node: "/n" });
+    const runOpenCode = vi.fn<NonNullable<OpenCodeParts["runOpenCode"]>>(async () => ({ ok: true, reply: "no findings" }));
+    const findRipgrep = vi.fn<NonNullable<OpenCodeParts["findRipgrep"]>>(async () => ({ file: "/opt/rg", libraries: [] }));
+    const openCode: OpenCodeParts = { runOpenCode, findRipgrep, refuseManaged: async () => undefined, sandboxHolds: async () => ({ ok: true, detail: "it holds" }) };
+    await plant(bin, "opencode");
+    const ran = await helper(args, { from: "w1", config, result: { stdout: "opencode v2.6.7\n" }, over: { secrets, resolve: (loaded, id, deps) => resolveRuntime(loaded, id, { ...deps, openCode }) } });
+    return { ...ran, runOpenCode, findRipgrep, reads: store.data.reads };
+  }
+
+  it("runs a bound helper with the stored key, the session's folder and the account's home folder", async () => {
+    const ran = await wired([REVIEWER, ...FILE], OC);
+    expect(ran).toMatchObject({ codes: [0], out: "no findings", err: "", reads: 1 });
+    expect(ran.findRipgrep).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ home, stateDir, cwd: records.w1.cwd, path: bin }));
+    expect(ran.runOpenCode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: join(bin, "opencode"), key: "a made-up value", prompt: PROMPT, read: { folder: records.w1.cwd, ripgrep: "/opt/rg", libraries: [] } }));
+    expect(JSON.stringify(ran.calls)).not.toContain("a made-up value");
+  });
+
+  it("runs no helper there that is not bound to it, and reads no secret for one on another runtime", async () => {
+    const unbound = await wired(["klyro-premise-checker", "--runtime", "oc", ...FILE], OC);
+    expect(unbound).toMatchObject({ codes: [1], calls: [], reads: 0 });
+    expect(await wired([HELPER, ...FILE], OC)).toMatchObject({ codes: [0], reads: 0 });
+    expect(unbound.runOpenCode).not.toHaveBeenCalled();
   });
 });
 
