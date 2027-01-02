@@ -13,6 +13,7 @@ import { AUTHOR_COMMANDS, AUTHOR_REFUSED } from "../src/sessions/author-commands
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "../src/sessions/protected-paths.js";
 import { AUTHOR_CLOSED_HOME, AUTHOR_CLOSED_STATE, AUTHOR_DENY, AUTHOR_OPEN_STATE, buildSecurityPolicy, ownMcpAddresses, type SessionSettingsInput } from "../src/sessions/sandbox.js";
 import { sessionSecurityPolicy, type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
+import { matches } from "./deny-pattern.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** What a `track-author` session may reach (SPEC.md "The author role"). Nothing starts one yet. */
@@ -56,18 +57,6 @@ interface Rendered {
 }
 const rendered = async (raw: Raw = {}) => (await sessionSettingsJson(deps(raw), "a", "track-author")) as unknown as Rendered;
 
-/**
- * Whether a deny pattern matches a command, as Claude Code's documentation has
- * it: `*` is any text, spaces included, and ` *` at the end matches the bare
- * command too when it is the pattern's only wildcard.
- *   https://code.claude.com/docs/en/permissions#wildcard-patterns
- * It is this file's own reading: no real Claude Code matched these patterns.
- */
-function matches(pattern: string, command: string): boolean {
-  const bare = pattern.endsWith(" *") && pattern.indexOf("*") === pattern.length - 1 ? pattern.slice(0, -2) : pattern;
-  const text = bare.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
-  return new RegExp(`^${text}${bare === pattern ? "" : "(?: .*)?"}$`).test(command);
-}
 const denied = (command: string) => AUTHOR_DENY.some((pattern) => matches(pattern, command));
 
 describe("a track author without a sandbox", () => {

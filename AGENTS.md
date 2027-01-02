@@ -409,7 +409,7 @@ flowchart LR
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
     - `author-trial/`: `./zuke authorTrial`, which starts the real Claude Code with a track author's command line and settings on disposable files; only the owner runs it, and the tests use a stand-in.
-      `points.ts` has the points, each one entry of `POINTS`, `trial.ts` the files, runs and report, and `main.ts` what is real.
+      `points.ts` has the points, each one entry of `POINTS`, `commands.ts` the commands it asks for with the stand-ins they reach, `trial.ts` the files, runs and report, and `main.ts` what is real.
     - `status-line.ts`: the status line command of its sessions, which records the weekly usage they report and runs the owner's own status line, and the reader of that record.
   - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.

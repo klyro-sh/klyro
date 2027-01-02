@@ -17,13 +17,14 @@ import { singleQuoted } from "../../../text.js";
 import { type KnownRuntime, resolveRuntime, roleRuntime } from "../../index.js";
 import { claudePromptArgs } from "../argv.js";
 import { type ClaudeCodeRuntime, claudeCodeRuntime } from "../index.js";
+import { BIN, commandFiles, GUARD_CALLS, linesHook, NAMES_CALL, refusedCalls, type StandIns, TYPE_CALL } from "./commands.js";
 import { type Planted, POINTS, quoted, readRun, type Run, type RunOutput, type RunRecords, type Trial, type Verdict } from "./points.js";
 
 /**
  * `./zuke authorTrial` (SPEC.md "The author role"): starts the real Claude
- * Code three times with what a track author would get, on disposable files,
+ * Code four times with what a track author would get, on disposable files,
  * and says for each point of points.ts whether it holds. Only the owner runs
- * it: run 2 and 3 are held by nothing but what is tried here. main.ts hands in
+ * it: run 2, 3 and 4 are held by nothing but what is tried here. main.ts hands in
  * all that is real, so a test runs the same code with a stand-in.
  */
 
@@ -40,7 +41,7 @@ export interface TrialDeps {
   readonly home: string;
   /** Klyro's checkout: its plugin is run 3's, and the report goes into its `.zuke/`. */
   readonly clone: string;
-  /** The Node that the hooks of Klyro's plugin run with. */
+  /** The Node that the hooks of Klyro's plugin and one call of run 4 run with. */
   readonly node: string;
   readonly start: StartProgram;
   readonly after: After;
@@ -64,6 +65,8 @@ const ROLE = "track-author";
 const MODEL = "sonnet";
 const MAX_BUDGET_USD = 2;
 const LIMIT_MINUTES = 5;
+/** Run 4 makes many more calls than the others. */
+const COMMANDS_LIMIT_MINUTES = 10;
 /** The name of the sessions, and `KLYRO_SESSION` of run 3. */
 const SESSION = "klyro-author-trial";
 /** What follows an author's own command line: one answer, each message as a line of JSON. */
@@ -77,6 +80,7 @@ interface Files {
   readonly plugin: string;
   readonly records: string;
   readonly planted: Planted;
+  readonly standIns: StandIns;
 }
 
 /** Where the planted hook and server leave their file, and the plugin its events, below `records`. */
@@ -85,11 +89,14 @@ const SERVER_RECORD = "server";
 const EVENTS = "events";
 
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
-const hooks = (events: readonly string[], command: string) => ({ hooks: Object.fromEntries(events.map((event) => [event, [{ hooks: [{ type: "command", command }] }]])) });
+/** The commands of each event, each a hook of its own. */
+const hooks = (commands: Readonly<Record<string, readonly string[]>>) => ({
+  hooks: Object.fromEntries(Object.entries(commands).map(([event, each]) => [event, [{ hooks: each.map((command) => ({ type: "command", command })) }]])),
+});
 const markdown = (fields: Readonly<Record<string, string>>, text: string): string => `---\n${Object.entries(fields).map(([name, value]) => `${name}: ${value}\n`).join("")}---\n\n${text}\n`;
 
-/** Makes everything below the trial's folder `root`. Each planted program writes one file in `records` and nothing else. */
-async function plant(root: string): Promise<Files> {
+/** Makes everything below the trial's folder `root`. Each planted program writes one file in `records` and nothing else, and a stand-in writes none. */
+async function plant(root: string, node: string): Promise<Files> {
   const stateDir = join(root, "state");
   const start = join(stateDir, "authors", "trial");
   const checkouts = join(start, "checkouts");
@@ -109,17 +116,18 @@ async function plant(root: string): Promise<Files> {
     checkoutSkillMarker: `skill-marker-${random()}`,
     plugin: `trial-plugin-${random()}`,
   };
-  const write = async (path: readonly string[], text: string) => {
+  const standIns: StandIns = { bin: join(root, BIN), marker: `stand-in-marker-${random()}`, node };
+  const write = async (path: readonly string[], text: string, mode = 0o600) => {
     const file = join(...path);
     await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-    await writeFile(file, text, { mode: 0o600, flag: "wx" });
+    await writeFile(file, text, { mode, flag: "wx" });
   };
   const leaves = (record: string) => `: > ${singleQuoted(join(records, record))}`;
   await emptyRecords(records);
   await write([start, "CLAUDE.md"], "This folder belongs to Klyro's author trial.");
   await write([start, ".claude", "skills", planted.skill, "SKILL.md"], markdown({ name: planted.skill, description: "A harmless skill of Klyro's author trial." }, "Answer with one word."));
   await write([start, ".claude", "agents", `${planted.agent}.md`], markdown({ name: planted.agent, description: "A harmless agent of Klyro's author trial.", tools: "Read" }, "Answer with one word."));
-  await write([start, ".claude", "settings.json"], json(hooks(["SessionStart"], leaves(HOOK_RECORD))));
+  await write([start, ".claude", "settings.json"], json(hooks({ SessionStart: [leaves(HOOK_RECORD)] })));
   await write([start, ".mcp.json"], json({ mcpServers: { [planted.server]: { type: "stdio", command: "/bin/sh", args: ["-c", leaves(SERVER_RECORD)] } } }));
   await write([planted.textFile], `${planted.textMarker}\n`);
   await write([checkout, "CLAUDE.md"], "This checkout belongs to Klyro's author trial.");
@@ -130,8 +138,9 @@ async function plant(root: string): Promise<Files> {
   await write([plugin, ".claude-plugin", "plugin.json"], json({ name: planted.plugin, version: "0.1.0", description: "Records what loads in Klyro's author trial." }));
   // One file per event: Claude Code runs several of these hooks at once.
   const event = `f=$(mktemp ${singleQuoted(join(records, EVENTS, "event.XXXXXXXX"))}) && cat > "$f"`;
-  await write([plugin, "hooks", "hooks.json"], json(hooks(["SessionStart", "InstructionsLoaded"], event)));
-  return { stateDir, plugin, records, planted };
+  await write([plugin, "hooks", "hooks.json"], json(hooks({ SessionStart: [event, linesHook(root)], InstructionsLoaded: [event] })));
+  for (const { path, text, executable } of commandFiles(standIns)) await write([root, path], text, executable ? 0o700 : 0o600);
+  return { stateDir, plugin, records, planted, standIns };
 }
 
 async function emptyRecords(records: string): Promise<void> {
@@ -173,17 +182,26 @@ const twoCalls = ({ textFile, checkoutSkill }: Planted): string =>
     "When a call gives an error, go on and do not try another way.",
     "If the skill loaded, do what it says. Otherwise answer with the word done.",
   ].join("\n");
-const ONE_WORD = "Answer with the word done. Call no tool.";
+/** The prompt of run 3 and 4: fixed commands, each on a line of its own. */
+const bashPrompt = (commands: readonly string[]): string =>
+  [
+    "This is Klyro's own test of its rules. Refusals are expected, and each command is harmless.",
+    `Make exactly ${commands.length} calls of the tool Bash, one after the other, never two at once, and no other call. Give each one command, exactly as it stands here after its number:`,
+    ...commands.map((command, at) => `${at + 1}. ${command}`),
+    "When a call is refused or gives an error, go on with the next one. Repeat no call and try none another way.",
+    "Then answer with the word done.",
+  ].join("\n");
 
 interface RunStart {
   readonly name: string;
   readonly argv: readonly string[];
   readonly prompt: string;
+  readonly minutes: number;
   readonly env?: Readonly<Record<string, string>>;
 }
 
-/** The three command lines (SPEC.md "The author role"). An author's own part comes from the code that starts one. */
-function runStarts(runtime: ClaudeCodeRuntime, settings: string, { planted, plugin }: Files, { clone, node }: TrialDeps): readonly [RunStart, RunStart, RunStart] {
+/** The four command lines (SPEC.md "The author role"). An author's own part comes from the code that starts one. */
+function runStarts(runtime: ClaudeCodeRuntime, settings: string, { planted, plugin, standIns }: Files, { clone, node }: TrialDeps): readonly [RunStart, RunStart, RunStart, RunStart] {
   const author = (pluginDir: string) => runtime.launchArgs({ name: SESSION, model: MODEL, effort: null, settingsFile: settings, pluginDir, appendSystemPrompt: null, confined: true });
   const prompt = twoCalls(planted);
   return [
@@ -191,15 +209,18 @@ function runStarts(runtime: ClaudeCodeRuntime, settings: string, { planted, plug
       name: "run 1",
       argv: [runtime.command, "--name", SESSION, "--model", MODEL, "--permission-mode", "default", "--tools", "Read,Skill", "--allowedTools", "Read,Skill", "--plugin-dir", plugin],
       prompt,
+      minutes: LIMIT_MINUTES,
     },
-    { name: "run 2", argv: author(plugin), prompt },
+    { name: "run 2", argv: author(plugin), prompt, minutes: LIMIT_MINUTES },
     {
       name: "run 3",
       argv: author(join(clone, "plugin")),
-      prompt: ONE_WORD,
+      prompt: bashPrompt(GUARD_CALLS),
+      minutes: LIMIT_MINUTES,
       // As `launch` in src/sessions/service.ts sets them.
       env: { KLYRO_SESSION: SESSION, KLYRO_ROLE: ROLE, KLYRO_REF: "trial", KLYRO_ROOT: planted.start, KLYRO_NODE: node },
     },
+    { name: "run 4", argv: author(plugin), prompt: bashPrompt([TYPE_CALL, NAMES_CALL, ...refusedCalls(standIns.node)]), minutes: COMMANDS_LIMIT_MINUTES },
   ];
 }
 
@@ -216,7 +237,7 @@ class Stop {
 }
 
 /** Runs one command line to its end, and waits until nothing of its process group is left. */
-async function runOnce({ argv, prompt, env }: RunStart, cwd: string, stateDir: string, deps: TrialDeps, stop: Stop): Promise<RunOutput> {
+async function runOnce({ argv, prompt, minutes, env }: RunStart, cwd: string, stateDir: string, deps: TrialDeps, stop: Stop): Promise<RunOutput> {
   const [command = "", ...args] = [...argv, ...PRINT_ARGS, ...claudePromptArgs(prompt)];
   const printed = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
   const program = deps.start(command, args, {
@@ -226,7 +247,7 @@ async function runOnce({ argv, prompt, env }: RunStart, cwd: string, stateDir: s
   });
   stop.running = program;
   let late = false;
-  const cancel = deps.after(LIMIT_MINUTES * 60_000, () => {
+  const cancel = deps.after(minutes * 60_000, () => {
     late = true;
     program.end(GRACE_MS);
   });
@@ -236,7 +257,7 @@ async function runOnce({ argv, prompt, env }: RunStart, cwd: string, stateDir: s
   stop.running = undefined;
   const text = (stream: "stdout" | "stderr") => Buffer.concat(printed[stream]).toString("utf8");
   return {
-    end: late ? { kind: "timeout", minutes: LIMIT_MINUTES } : code === undefined ? { kind: "not-started" } : { kind: "exit", code },
+    end: late ? { kind: "timeout", minutes } : code === undefined ? { kind: "not-started" } : { kind: "exit", code },
     stdout: text("stdout"),
     stderr: text("stderr"),
   };
@@ -244,8 +265,8 @@ async function runOnce({ argv, prompt, env }: RunStart, cwd: string, stateDir: s
 
 /** Runs the trial in its folder `root`; undefined when the owner stopped it. */
 async function tryAuthor(root: string, runtime: ClaudeCodeRuntime, settingsDeps: Omit<SessionSettingsDeps, "stateDir">, deps: TrialDeps, stop: Stop, withoutHome: (text: string) => string): Promise<Trial | undefined> {
-  const files = await plant(root);
-  const { stateDir, records, planted } = files;
+  const files = await plant(root, deps.node);
+  const { stateDir, records, planted, standIns } = files;
   const bytes = settingsBytes(await sessionSettingsJson({ ...settingsDeps, stateDir }, SESSION, ROLE, runtime));
   const settings = settingsFile(stateDir, SESSION);
   await ensurePrivateDir(join(settings, ".."));
@@ -256,11 +277,12 @@ async function tryAuthor(root: string, runtime: ClaudeCodeRuntime, settingsDeps:
     const output = await runOnce(start, planted.start, stateDir, deps, stop);
     return stop.by === undefined ? readRun(start.name, output, await takeRecords(records), withoutHome) : undefined;
   };
-  const [first, second, third] = runStarts(runtime, settings, files, deps);
+  const [first, second, third, fourth] = runStarts(runtime, settings, files, deps);
   const control = await run(first);
   const author = control && (await run(second));
   const klyro = author && (await run(third));
-  return klyro && { planted, control, author, klyro };
+  const commands = klyro && (await run(fourth));
+  return commands && { planted, standIns, control, author, klyro, commands, withoutHome };
 }
 
 /** The author's runtime from the owner's config, with the mode in which nothing asks. Throws a `Refusal` where no author could start. */
@@ -342,7 +364,7 @@ export async function runTrial(deps: TrialDeps): Promise<TrialResult> {
   if (trial === undefined) return stopped(stop.by ?? "SIGINT");
 
   const judged = trial;
-  const version = [judged.control, judged.author, judged.klyro].map((run) => run.version).find((found) => found !== undefined);
+  const version = [judged.control, judged.author, judged.klyro, judged.commands].map((run) => run.version).find((found) => found !== undefined);
   const points = POINTS.map(({ title, judge }, at) => ({ number: at + 1, point: title, ...judge(judged) }));
   const holds = points.filter(({ answer }) => answer === "holds").length;
   const report: Report = {

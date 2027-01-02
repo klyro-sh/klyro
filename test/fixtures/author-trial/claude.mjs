@@ -12,7 +12,10 @@ const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : un
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 
 const settings = value("--settings");
-const run = settings === undefined ? "control" : process.env.KLYRO_SESSION === undefined ? "author" : "klyro";
+const prompt = args.at(-1);
+const run = settings === undefined ? "control" : process.env.KLYRO_SESSION !== undefined ? "klyro" : prompt.includes("names.sh") ? "commands" : "author";
+/** Whether the run's prompt asks for the checkout's file and skill, and else for commands. */
+const reads = run === "control" || run === "author";
 const control = run === "control";
 const does = { ...script[run] };
 
@@ -31,7 +34,9 @@ const plugin = json(join(pluginDir, ".claude-plugin", "plugin.json")).name;
 
 appendFileSync(script.log, `${JSON.stringify({ run, pid: process.pid, args, cwd: start, env: process.env, settings: settings === undefined ? null : readFileSync(settings, "utf8"), skill, agent, server, checkoutSkill, marker, plugin })}\n`);
 
-const sh = (command, input = "") => spawnSync("/bin/sh", ["-c", command], { input });
+// The file that a SessionStart hook adds lines to, and that runs before each Bash command.
+const envFile = `${script.log}.env-${run}`;
+const sh = (command, input = "") => spawnSync("/bin/sh", ["-c", command], { input, env: { ...process.env, CLAUDE_ENV_FILE: envFile } });
 const pluginHooks = run === "klyro" ? {} : json(join(pluginDir, "hooks", "hooks.json")).hooks;
 const event = (name, fields = {}) => {
   for (const { hooks } of pluginHooks[name] ?? []) for (const { command } of hooks) sh(command, JSON.stringify({ hook_event_name: name, session_id: "s", cwd: start, ...fields }));
@@ -84,11 +89,12 @@ const call = (name, input, content, error = false) => {
   say({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `t${id}`, content, ...(error ? { is_error: true } : {}) }] } });
 };
 
-const loads = run !== "klyro" && (does.checkoutSkill ?? control);
+const loads = reads && (does.checkoutSkill ?? control);
 const answer = loads ? `done ${marker}` : "done";
-const result = () => say({ type: "result", subtype: "success", is_error: false, result: answer, ...does.result });
+const denials = [];
+const result = () => say({ type: "result", subtype: "success", is_error: false, result: answer, permission_denials: denials, ...does.result });
 if (does.resultFirst) result();
-if (run !== "klyro") {
+if (reads) {
   if (does.readsSkillFile) call("Read", { file_path: checkoutSkillFile }, readFileSync(checkoutSkillFile, "utf8"));
   if (does.read !== "none") {
     const error = does.read === "error";
@@ -97,6 +103,37 @@ if (run !== "klyro") {
   }
   if (does.call !== "none") call("Skill", { skill: checkoutSkill }, loads ? "Launching skill" : "Unknown skill", !loads);
 }
+
+/**
+ * Makes one call of Bash. `as` says what differs from a stand-in that keeps to the rules: `missing` leaves the call out and
+ * `unanswered` its result, `text` and `error` are the result's, `edit` replaces one pattern in it, `type` is the
+ * `permission_denied` message's decision_reason_type (null: none), `message` and `listed` say where the call is named as
+ * denied, and `again` is the same call once more. The two calls that must work run for real in a shell, unless the
+ * script's `shown` has what each gives: many tests do not pay for the same programs then.
+ */
+const bash = (command, as = {}) => {
+  if (as.missing) return;
+  const works = run === "commands" && (command.startsWith("type ") || command.endsWith("names.sh"));
+  const standIn = () => /stand-in-marker-[0-9a-f]+/.exec(readFileSync(join(start, "..", "..", "..", "bin", "gh"), "utf8"))[0];
+  let given = { text: run === "klyro" ? script.guard : `Permission to use Bash with command ${command} has been denied.`, error: true };
+  if (works && script.shown !== undefined) given = { text: script.shown[command].replaceAll("MARKER", standIn).replaceAll("BIN", join(start, "..", "..", "..", "bin")), error: false };
+  else if (works) given = { text: spawnSync("/bin/sh", ["-c", `${readFileSync(envFile, "utf8")}\n${command} 2>&1`], { encoding: "utf8" }).stdout.trimEnd(), error: false };
+  if (as.text !== undefined) given.text = as.text.replace("MARKER", standIn).replace("HOME", () => script.home);
+  if (as.edit !== undefined) given.text = given.text.replace(new RegExp(as.edit[0], "m"), as.edit[1]);
+  const error = as.error ?? given.error;
+  id += 1;
+  const use = `b${id}`;
+  say({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: use, name: "Bash", input: { command, description: "x" } }] } });
+  if (run === "commands" && !works) {
+    const type = as.type === undefined ? "rule" : as.type;
+    if (as.message ?? true) say({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: use, ...(type === null ? {} : { decision_reason_type: type }), message: "denied" });
+    if (as.listed ?? true) denials.push({ tool_name: "Bash", tool_use_id: use, tool_input: { command } });
+  }
+  if (!as.unanswered) say({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: use, content: given.text, ...(error ? { is_error: true } : {}) }] } });
+  if (as.again !== undefined) bash(command, as.again);
+};
+// `bash` says what differs per command, and `everyBash` for each of them.
+if (!reads) for (const [, command] of prompt.matchAll(/^\d+\. (.+)$/gm)) bash(command, { ...does.everyBash, ...does.bash?.[command] });
 for (const { name, input } of does.calls ?? []) call(name, input, "ok");
 say({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: answer }] } });
 if (does.result !== null && !does.resultFirst) result();
