@@ -193,6 +193,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/quality/ci-proof.ts`: the token that lets the CI runner read commands again after a proof's output.
 - `src/quality/prove-queue.ts`: the tokens in the proof queue's lock file and waiters' files, the names of the latter, and the name a stale file is moved aside to.
 - `src/release-git.ts`: the release reminder's separator between the files git prints, one that no file's text can match; no key, no secret.
+- `src/runtimes/claude-code/author-trial/trial.ts`: the name of the author trial's folder, and the names and markers of what it plants there.
 - `src/runtimes/claude-code/plugin.ts`: the temporary folder names of a plugin copy.
 - `src/runtimes/codex/sandbox.ts`: Codex permission profile names.
 - `src/runtimes/opencode/run.ts`: the password of OpenCode's server.

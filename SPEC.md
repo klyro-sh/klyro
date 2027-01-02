@@ -942,6 +942,7 @@ new ──brief──▶ ready ──claim──▶ working ──PR──▶ re
    The clerk never updates a branch that is behind; the worker does.
    **Cancelled runs taken over.**
    The clerk reads the head's checks as GitHub's combined state, except that a check run that completed as `cancelled` does not fail the head when another run took it over: a newer check run of the same job on the head that passed or still runs (same name, App, workflow and event; one skipped or neutral checked nothing, so it does not count), or, for a run a `pull_request_target` workflow started, a review on the head by a bot with write access, submitted after it was cancelled, or an approval of the head by such a bot, submitted since the run started (a person's review never counts; a review command cancels the review a push started, and the command's own run is on the default branch, not the head, and posts nothing when the head is already approved).
+   A failed `klyro/proof` or `klyro/scenario` on the head (a status or a check run) reads as pending while any other check still runs, and as a failure once none does: it stays until the next report, so a CI job that is run again for that report would otherwise never read as running.
    It reads the head's first 100 contexts; with more, with one GitHub left out, or with any other failed run or status, GitHub's state stands.
    **macOS re-run.**
    GitHub sometimes never gives the `Full check (macos-latest)` job a runner and cancels it.
@@ -2561,7 +2562,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#813 | What an author may read, write, run and reach, and the refusal to start without a sandbox, in [The author role](#the-author-role). Built |
 | klyro-sh/klyro#1020 | The refusals of the command line and the guard, what an author is told at its start and when it asks, and the first `track-author` skill, in [The author role](#the-author-role). Built |
 | klyro-sh/klyro#1161 | What an author's launch leaves out: the owner's and a repository's own setup, every tool but seven, and the reads of other sessions' files, in [The author role](#the-author-role). Built |
-| klyro-sh/klyro#1162 | The trial of an author's command line, settings and deny rules on a real Claude Code, the macOS Keychain included, in [The author role](#the-author-role) |
+| klyro-sh/klyro#1162 | `./zuke authorTrial`, with which the owner tries on a real Claude Code what loads in an author's session, in [The author role](#the-author-role). Built, not run yet |
+| klyro-sh/klyro#1281 | The points of that trial on what an author's calls reach, the macOS Keychain included, in [The author role](#the-author-role) |
 | klyro-sh/klyro#811 | Starting, stopping, listing and restoring an author session, and its cost per role, in [The author role](#the-author-role) |
 | klyro-sh/klyro#812 | The checkouts, the idle stop and the cost of each draft, in [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
@@ -2646,8 +2648,15 @@ Its settings (see "Roles") and its security policy are built; nothing can start 
     klyro-sh/klyro#811 decides whether an author gets a temp folder of its own.
     The rules for transcripts name `~/.claude` only: klyro-sh/klyro#811 refuses a start when `CLAUDE_CONFIG_DIR` names another folder or `~/.claude` is a link.
   - *The macOS Keychain* is held by those deny patterns only, not by the sandbox: a script that asks it gets past them.
-    An author does not start while the Keychain answers it: klyro-sh/klyro#1162 tries whether it does, and klyro-sh/klyro#811 closes it or checks it before each start.
-  - *Not tried on a real Claude Code yet:* any of this; klyro-sh/klyro#1162 does.
+    An author does not start while the Keychain answers it: klyro-sh/klyro#1281 tries whether it does, and klyro-sh/klyro#811 closes it or checks it before each start.
+  - *Not tried on a real Claude Code yet:* any of this.
+    `./zuke authorTrial` tries it, which only the owner runs, in a terminal on macOS: it refuses in a Klyro session.
+    It was not run yet.
+    It starts Claude Code three times on disposable files in the owner's home folder: once with nothing that keeps a setup out, as the control, and twice with an author's command line and settings, with a plugin of its own that records what loads and then with Klyro's.
+    It says for each point whether it holds, does not hold or is not proved, and exits with 0 only when every point holds.
+    klyro-sh/klyro#1162 built it with the points on what loads: the tools, the MCP servers, the claude.ai connectors, what a repository plants in the author's folder or in a checkout, the owner's own setup, and the skill of Klyro's plugin.
+    klyro-sh/klyro#1281 adds the points on what an author's calls reach: the Keychain, hosts, the command patterns, files, writes and credentials.
+    The owner runs it once both are merged, klyro-sh/klyro#811 records the result, and no author starts before.
 - **What it never does.**
   It never starts or claims work, and never approves or publishes.
 - **How many.**
@@ -3341,6 +3350,13 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
   A power loss at the wrong moment can still cost the new key, and with it every value, where Klyro cannot flush the keychain: on Linux, whose Secret Service keeps its own file, and on a disk that does not keep what was flushed.
 - **The programs.**
   SOPS 3.10.0 or newer, `age-keygen` and, on Linux, `secret-tool` run only from folders no session can write.
+  Klyro looks for each in its own fixed list first, the one a [broker command](#broker-commands) gets as its `PATH`: `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin` and `/usr/local/bin`, in this order.
+  Only then it looks in the other folders of the caller's `PATH`, in their order, since a session can start the process that opens the store, and its `PATH` must not choose which program gets the values.
+  The programs get the same joined list as their `PATH`, without the folders that are missing or that a session can write.
+  A program behind a link through a folder a session can write is passed over and never started, and the search goes on.
+  The folders a session can write include the default state folder and what `sessions.sandbox.writable` of the default config file names, both below the account's real home, also when the caller's environment names other folders; a default config file that is there and cannot be read is a refusal.
+  An old `sops`, or one that does not say its version, is passed over too, so an old package of the system does not hide the one the owner installed; when there are only such ones, the refusal names the path of the first.
+  A `sops` that does not say its version within 2 minutes ends the search with a refusal that names its path, so that a slow machine does not move the choice to the caller's folders.
   A value or the key reaches them on standard input, never in an argument or the environment, and their own error text is never printed.
   SOPS gets an environment Klyro builds from nothing, a new, empty folder in the config folder as its home and working folder, and `--config /dev/null`, so that no key file, `SOPS_*` variable or `.sops.yaml` of the machine changes who can decrypt, or what is encrypted.
 - **Kept from sessions.**
@@ -4721,6 +4737,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
   The list and a search result open a section with a history entry of its own, a link inside a section takes that entry's place, and so one Back, the page's or the browser's, leads to the list, with the focus on the row of the section that was open; a section opened by its address has the list put in its place.
   When the window changes its width the address decides what shows, and no entry is added.
   A draft in one section survives a look at another, at the list and a change of width.
+  Each group of a tab but History is a block with its name, one line that says what it is for and how many of its settings are changed from the default, and a track's line also says when one of its gates is looser than its default.
   A row has the setting's name and the first sentence of its help at the left, and its control at the right, a number's with its unit; under the sentence stand only the text of the choice a select shows, "Changed from the default.", that a gate is looser than its default, and a note on the saved value.
   These lines, and "paused" on a track, follow the saved value, not the draft.
   On a track's and a helper agent's row the name leaves out whose it is, since the heading above says it.

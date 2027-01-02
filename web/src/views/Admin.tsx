@@ -104,8 +104,8 @@ export function AccessSection({
     },
   };
   return (
-    <div hidden={section !== "access"}>
-      <SignOut />
+    <div className="setting-access" hidden={section !== "access"}>
+      <SignOut className="setting-block" />
       <Devices shown={section === "access"} passkey={remote?.passkey.registered} changes={passkeyChanges} />
       <PasskeySection remote={remote} reload={passkeyChanged} />
       <RemoteSection remote={remote} setRemote={setRemote} reload={reload} config={config} />
@@ -176,8 +176,9 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   };
 
   return (
-    <section aria-labelledby="passkey">
+    <section aria-labelledby="passkey" className="setting-block">
       <h2 id="passkey">Passkey</h2>
+      <p className="muted small">What proves that a risky answer or change is yours.</p>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>
@@ -297,8 +298,9 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
   const macOnly = onTailscale ? [ON_MAC_LINE] : passkey ? [] : [PASSKEY_FIRST];
   const classical = remote?.keys.some((k) => k.keyKind?.quantumSafe === false) === true;
   return (
-    <section aria-labelledby="remote">
+    <section aria-labelledby="remote" className="setting-block">
       <h2 id="remote">Remote access</h2>
+      <p className="muted small">Reach Klyro from your phone and other devices on your tailnet.</p>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>

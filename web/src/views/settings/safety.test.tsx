@@ -154,7 +154,7 @@ describe("the Safety section", () => {
     const names = [...document.querySelectorAll('[role="tab"]')].map((a) => a.textContent);
     expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Housekeeping", "Access"]);
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
-    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Runtimes", "What Klyro asks you first", "Before a merge"]);
+    expect([...safety().querySelectorAll(".setting-block-head > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Runtimes", "What Klyro asks you first", "Before a merge"]);
     for (const key of KEYS) {
       expectRow(rowOf(key), key);
       expect(resetOf(key).disabled, key).toBe(true);

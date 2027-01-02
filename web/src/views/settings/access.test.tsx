@@ -138,7 +138,7 @@ describe("the rows", () => {
     expect(part("Access settings").nextElementSibling).toBeNull();
     expect([...part("Access settings").querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Remote access", "This Mac"]);
     expect(rows("General")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", ...GENERAL]);
-    expect([...part("General").querySelectorAll(":scope > .setting-list > h3")].map((h) => h.textContent)).toEqual(["Runner", "Providers", "Push notifications"]);
+    expect([...part("General").querySelectorAll(":scope > .setting-list > .setting-block-head > h3")].map((h) => h.textContent)).toEqual(["Basics", "Runner", "Providers", "Push notifications"]);
     for (const key of KEYS) {
       expect(document.querySelectorAll(`[data-setting="${key}"]`), key).toHaveLength(1);
       expect(document.getElementById(`config-${key}`), key).toBeNull();

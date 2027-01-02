@@ -46,7 +46,7 @@ async function world(options: { passkey?: boolean } = {}) {
   const signer = new Signer({ passkeys, clock, origin: ORIGIN });
   const page = { origin: ORIGIN, onHost: () => true, peer: () => undefined, kind: "local-browser", passkey: async () => undefined, recovery: "" } as SignInPage;
   const said: string[] = [];
-  const environments = environmentsService(deps, { machine: { platform: "darwin", home: paths.stateDir, tempRoots: [] }, log: (line) => void said.push(line) });
+  const environments = environmentsService(deps, { machine: { platform: "darwin", home: paths.stateDir, tempRoots: [], programFolders: [] }, log: (line) => void said.push(line) });
   const handling = {
     signer, passkeys, clock, page, port: 6767, environments, identity: identityStore(deps),
     signInConfig: { signInOn: async () => false }, activity: activityLog(deps),

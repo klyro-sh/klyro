@@ -133,7 +133,7 @@ describe("the Housekeeping section", () => {
   it.each(["housekeeping", "feedback"])("shows its groups and a row per key at ?section=%s, with its help, default, Reset and Link", async (id) => {
     await open(`/settings?section=${id}`);
     expect(section()).toBe("Housekeeping");
-    expect([...part().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(GROUPS);
+    expect([...part().querySelectorAll(".setting-block-head > h3")].map((h) => h.textContent)).toEqual(GROUPS);
     expect([...part().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
     for (const key of KEYS) {
       expectRow(rowOf(key), key);

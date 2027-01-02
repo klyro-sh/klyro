@@ -182,6 +182,9 @@ export interface SessionServiceDeps {
   readonly warn?: (message: string) => void;
 }
 
+/** What a session's security policy and settings are built from. */
+export type SessionSettingsDeps = Pick<SessionServiceDeps, "sandbox" | "config" | "stateDir" | "env" | "home" | "resolveRuntime">;
+
 /** What a trust answer was given for: one session instance and its folder. */
 export interface TrustPromptTarget {
   readonly folder: string;
@@ -1494,7 +1497,7 @@ function runtimeSessionEnv(runtime: KnownRuntime, stateDir: string): Readonly<Re
 }
 
 /** The runtime configured under `id`: the one place this file resolves one. */
-function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
+function runtimeFrom(deps: SessionSettingsDeps, id: string): KnownRuntime {
   return (deps.resolveRuntime ?? resolveRuntime)(deps.config, id);
 }
 
@@ -1544,7 +1547,7 @@ async function authorStateEntries(folders: { readonly stateDir: string; readonly
  * @param runtime The runtime the session is launched on. One that may not run
  *   the role (`roleRefusal`) is refused before any other work.
  */
-export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: SessionRole, runtime: KnownRuntime): Promise<SecurityPolicy> {
+export async function sessionSecurityPolicy(deps: SessionSettingsDeps, role: SessionRole, runtime: KnownRuntime): Promise<SecurityPolicy> {
   const { sandbox: host, config, stateDir } = deps;
   const refusal = roleRefusal(role, runtime, config);
   if (refusal !== undefined) throw new SessionError(refusal);
@@ -1584,7 +1587,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
 
 /** The settings a session of this role gets on its runtime, without writing them. */
 export async function sessionSettingsJson(
-  deps: SessionServiceDeps,
+  deps: SessionSettingsDeps,
   _name: string,
   role: SessionRole,
   runtime: KnownRuntime = runtimeFrom(deps, roleRuntime(deps.config, role)),
