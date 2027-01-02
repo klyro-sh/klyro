@@ -450,6 +450,30 @@ describe("Codex's screen text stays behind the runtime seam", () => {
   });
 });
 
+/** OpenCode's screen text, as a case-sensitive substring of a non-comment line, which only src/runtimes/opencode/ names. */
+const OPENCODE_SCREEN_STRINGS = ["esc interrupt", "Session location unavailable", "╹"];
+const openCodeScreenHits = (path: string, text: string): string[] =>
+  path.startsWith("src/runtimes/opencode/")
+    ? []
+    : text.split("\n").flatMap((line, i) => (isComment(line) ? [] : OPENCODE_SCREEN_STRINGS.filter((s) => line.includes(s)).map((s) => `${path}:${i + 1} ${s}`)));
+
+describe("OpenCode's screen text stays behind the runtime seam", () => {
+  it("is named in src/ only under src/runtimes/opencode/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) hits.push(...openCodeScreenHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on each text outside the folder, and passes a comment and the folder itself", () => {
+    for (const text of OPENCODE_SCREEN_STRINGS) {
+      expect(openCodeScreenHits("src/sessions/service.ts", `a\nconst x = "${text}";`), text).toEqual([`src/sessions/service.ts:2 ${text}`]);
+      expect(openCodeScreenHits("src/runtimes/codex/screen.ts", `const x = "${text}";`), text).toEqual([`src/runtimes/codex/screen.ts:1 ${text}`]);
+      expect(openCodeScreenHits("src/sessions/service.ts", `// ${text}`), text).toEqual([]);
+      expect(openCodeScreenHits("src/runtimes/opencode/screen.ts", `const x = "${text}";`), text).toEqual([]);
+    }
+  });
+});
+
 /** Pi's own flags, its agent folder's variable and Rec's launch, which only src/runtimes/local-pi/ names. */
 const PI_TEXT = /--no-context-files|--no-prompt-templates|--no-extensions|PI_CODING_AGENT_DIR|(["'])rec\1,/;
 const piHits = (path: string, text: string): string[] =>

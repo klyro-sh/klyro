@@ -443,6 +443,7 @@ flowchart LR
     - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs, for a helper's run.
     - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
     - `sandbox-missing.ts`: the text of a run whose sandbox program is missing, for `run.ts` and `ripgrep.ts`; it imports nothing.
+    - `screen.ts`: reads the screen of an OpenCode session, and takes an input box for empty only when the screen shows its whole layout; no real OpenCode has drawn one for it.
     - `session-client.ts`: the calls to OpenCode's server for a worker's session, which nothing uses yet and no real OpenCode has answered.
     - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
   - `probes.ts`: the probes and their cache.

@@ -14,4 +14,6 @@ Each `<name>-2.6.7.jsonl` is the whole output of one `opencode run --format json
 - `broken`: a connection that broke in the middle of a text, then a second message with only the rest.
 - `failed`: a run that ended with an error of the provider.
 
+`screens-2.6.7.ts` holds screens of its terminal interface, each built from the source file named above it.
+
 `scripted.mjs` is a program that stands for OpenCode in `test/process-sandbox-live.test.ts`: it serves, asks the model through the key relay and prints an answer in the form of the samples. It is no copy of OpenCode's code.

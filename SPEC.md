@@ -811,6 +811,13 @@ It sends the server's password to this machine alone and follows no redirect.
 It reads at most 4 MiB of an answer, checks its form, and passes on only booleans, numbers, fixed words, a reason in Klyro's own words, and the id of an ended turn, whose form it checked.
 The server runs beside commands the agent starts, so an answer is a hint and never proof that work was done, and the client cannot answer a permission request.
 
+`src/runtimes/opencode/screen.ts` reads the screen of an OpenCode session, and no session uses it yet.
+It is written from the same source, and no real OpenCode has drawn a screen for it.
+Its main rule is to hold back when unsure: an input box is empty only when the screen shows its whole layout, with nothing typed, nothing beside it and no dialog, question or form open.
+Every other screen, an empty one included, reads as typed text, so Klyro types nothing into it.
+It names no options of a dialog, a permission question or a form, so no session answers one through Klyro.
+A terminal open at the right of the box with nothing at all on it looks like no terminal, so whatever starts a session on OpenCode has to rule that out first.
+
 ## GitHub model
 
 This section describes the GitHub Issues tracker and the GitHub code host, the defaults in "Providers".

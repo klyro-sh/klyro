@@ -10,13 +10,13 @@ import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "../../runtime-command.js";
 import type { SecretStore } from "../../secret-store/store.js";
 import { safeText } from "../../text.js";
-import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, ProbeRun, RuntimeProbe } from "../types.js";
 import { versionBelow } from "../verdict.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "./credentials.js";
 import { OPENCODE_SOURCE_VERSION } from "./preview.js";
 import { findRipgrep } from "./ripgrep.js";
 import { openCodeManagedPaths, refuseManaged, runOpenCode } from "./run.js";
+import { OPENCODE_SCREEN } from "./screen.js";
 import { OPENCODE_CAPABILITIES, OPENCODE_CATALOG, type OpenCodeProvider, type OpenCodeSettings } from "./settings.js";
 
 /** The release whose source the run is written from, and the first one that may work otherwise. */
@@ -290,7 +290,7 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     command,
     catalog: OPENCODE_CATALOG,
     capabilities: OPENCODE_CAPABILITIES,
-    screen: DEFAULT_SCREEN_READER,
+    screen: OPENCODE_SCREEN,
     hooks: { event: unsupported, reply: unsupported },
     delivery: { rulesAppendix: null, plan: unsupported, prepare: unsupported },
     launchArgs: unsupported,
