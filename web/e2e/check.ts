@@ -10,7 +10,7 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), with the long question of a worker (`longQuestionProblems`) and during a search (`boardSearchProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`), with the summary of "Check now" open (`checkNowProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the Inbox item about an edit of an approved section with its dialog (`sectionEditProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), a download from its SBOMs tab (`sbomDownloadProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
@@ -1382,6 +1382,66 @@ async function releaseOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** A row of each part of the summary that fixtures.ts has: what it is, and what finds it in the dialog. */
+const SUMMARY_ROWS: Readonly<Record<string, string>> = {
+  "an item that needs the owner": '[aria-label="Needs you"] .k-row',
+  "a signal": '[aria-label="What slows work down"] li:has(a)',
+  "the group that waits": '[data-group="waits"]',
+  "how many more the long group has": '[data-group="building"]:has-text("and 3 more")',
+  "the track that could not be read": '[aria-label="Tracks"] li:has-text("Could not be read:")',
+};
+
+/** `check-now-open`: what is out of the open dialog's sight once it is scrolled to, of its last track and "Close". */
+function dialogEnd(): Problem[] {
+  const dialog = document.querySelector("dialog[open]");
+  const last = dialog?.querySelector(".inbox-now-tracks > li:last-child");
+  const close = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Close");
+  return [["the last track", last] as const, ['"Close"', close] as const].flatMap(([what, element]) => {
+    if (!dialog || !element) return [{ selector: "dialog[open]", detail: `${what} is missing` }];
+    element.scrollIntoView({ block: "nearest" });
+    const [box, room] = [element.getBoundingClientRect(), dialog.getBoundingClientRect()];
+    const inside = box.height > 0 && box.top >= Math.max(0, room.top) - 1 && box.bottom <= Math.min(innerHeight, room.bottom) + 1;
+    return inside ? [] : [{ selector: "dialog[open]", detail: `${what} cannot be reached by scrolling: from ${box.top} to ${box.bottom} in ${room.top}..${room.bottom}` }];
+  });
+}
+
+/**
+ * `check-now-open`: the Inbox with the summary of "Check now" open, at each width, must show a row of each part, not
+ * scroll sideways, let nothing past an edge and break no axe rule; its last track and "Close" can be reached by
+ * scrolling the dialog, and at 360px each of its buttons and links is THUMB high. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function checkNowProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/inbox", theme, width, async (page) => {
+        const found: Problem[] = [];
+        const dialog = page.locator("dialog[open]");
+        try {
+          await page.getByRole("button", { name: "Check now", exact: true }).click({ timeout: STEP_MS });
+          await dialog.waitFor({ timeout: STEP_MS });
+        } catch {
+          return [{ selector: "dialog[open]", detail: "does not open" }];
+        }
+        for (const [what, selector] of Object.entries(SUMMARY_ROWS)) {
+          try {
+            await dialog.locator(selector).first().waitFor({ timeout: STEP_MS });
+          } catch {
+            found.push({ selector, detail: `${what} does not show` });
+          }
+        }
+        await settle(page);
+        if (width === 360) found.push(...(await lowControls(page, "dialog[open] :is(button, a)")));
+        found.push(...(await layoutProblems(page, width)), ...(await page.evaluate(dialogProblems)), ...(await page.evaluate(dialogEnd)));
+        return found;
+      });
+      for (const p of problems) lines.push(`/inbox ${theme} ${width} check-now-open ${p.selector} ${p.detail}`);
+      console.log(`check-now-open /inbox ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
 /**
  * `shipped-open`: /shipped at 360px with an item open must not scroll sideways, let nothing past its edge, and break
  * no axe rule; the item is a screen of its own, with its details, and everything to tap is THUMB high. On a phone no
@@ -1442,7 +1502,7 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
         if (!(await item.getByRole("button", { name, exact: true }).isVisible())) found.push({ selector: ".inbox-decision", detail: `the button ${name} does not show` });
       }
       if (!(await item.getByRole("heading", { name: "What Klyro checked" }).isVisible())) found.push({ selector: ".inbox-decision", detail: "What Klyro checked does not show" });
-      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head button"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open decision" });
+      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head .head-tools"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open decision" });
       if ((await item.locator(".inbox-settings a").count()) === 0) found.push({ selector: ".inbox-settings", detail: "the decision links to no setting" });
       for (const selector of [".k-list-detail-back", ".inbox-decision button", ".inbox-select", ".inbox-settings a"]) found.push(...(await lowControls(page, selector)));
       const narrow = await page.evaluate(() =>
@@ -1607,7 +1667,7 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
       }
       await settle(page);
       if (!(await item.getByRole("button", { name: "Approve merge", exact: true }).isVisible())) found.push({ selector: ".inbox-need", detail: "the button Approve merge does not show" });
-      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head button"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open item" });
+      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head .head-tools"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open item" });
       for (const selector of [".k-list-detail-back", ".inbox-need button", ".inbox-need a"]) found.push(...(await lowControls(page, selector)));
       const main = ".inbox-actions > .k-button-primary";
       const narrow = await page.evaluate((selector) => {
@@ -2904,6 +2964,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await releaseOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await checkNowProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

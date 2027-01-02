@@ -8,13 +8,15 @@ import { MAIN_FAILURE, mainFailureKey } from "../pipeline/main-failure.js";
 import { OWNER_APPROVAL } from "../pipeline/owner-merge.js";
 import type { Escalation } from "../pipeline/state.js";
 import type { DueRelease } from "../release-reminder.js";
-import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type TicketRef, ticketUrl } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, shortRef, ticketRepo, type TicketRef, ticketUrl } from "../refs.js";
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
 import { triageStuckKey } from "../triage-trouble.js";
 import { duration, type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
+
+export { shortRef };
 
 /**
  * What each "Needs you" item is called: its id, label and title, and the track,
@@ -315,11 +317,6 @@ export function uniqueIds(items: readonly NeedDraft[]): NeedDraft[] {
     used.add(id);
     return id === item.id ? item : { ...item, id };
   });
-}
-
-/** A ref without its owner: `klyro-sh/klyro#221` reads `klyro#221`. */
-export function shortRef(ref: string): string {
-  return ref.slice(ref.indexOf("/") + 1);
 }
 
 /** The ref as Klyro writes it, or undefined when the text is none. */

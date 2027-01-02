@@ -24,6 +24,7 @@ import type {
   SettingsView,
   ShippedDetails,
   ShippedView,
+  SummaryView,
   TicketCard,
   TrackNamesView,
   UpdatesView,
@@ -242,6 +243,39 @@ export const now = {
     ],
   },
 } satisfies NowView;
+
+const ticketLink = (n: number) => ({ ref: `klyro-sh/klyro#${n}`, url: `https://github.com/klyro-sh/klyro/issues/${n}` });
+const pullLink = (n: number) => ({ ref: `klyro-sh/klyro#${n}`, url: `https://github.com/klyro-sh/klyro/pull/${n}` });
+
+/** What the Inbox's "Check now" shows, with a row of every part (`check-now-open` in check.ts waits for each). */
+export const summary = {
+  at: AT,
+  needsYou: [
+    { id: `ticket:${LONG_REF}`, kind: "ticket", label: "Ticket", title: "x".repeat(200), text: `${LONG_REF} has two status labels`, track: TRACK, ticket: LONG_REF, since: EARLIER },
+    { id: "held:klyro-sh/klyro#205", kind: "held", label: "Merge", title: "Merge Add a short ticket?", text: "klyro-sh/klyro#205 waits for your merge approval", track: TRACK, ticket: "klyro-sh/klyro#205" },
+  ],
+  slow: [
+    { text: "The checks of a pull request have failed 4 times in a row.", ticket: { ref: LONG_REF, url: LONG_URL }, pr: pullLink(978), since: EARLIER },
+    { text: "Klyro's computer is short of memory.", since: EARLIER },
+  ],
+  slowMore: 2,
+  tracks: [
+    {
+      ref: TRACK,
+      name: "portal",
+      url: "https://github.com/klyro-sh/klyro/issues/147",
+      paused: false,
+      fresh: true,
+      fetchedAt: AT,
+      groups: [
+        { id: "building", text: "8 being built", tickets: [{ ref: LONG_REF, url: LONG_URL, pr: pullLink(979) }, ...[203, 213, 214, 215, 216, 217, 218].map(ticketLink)] },
+        { id: "waits", text: "2 wait for other tickets", tickets: [{ ...ticketLink(211), waitsFor: { open: [{ ref: LONG_REF, url: LONG_URL }, ...[201, 202, 204].map(ticketLink)], unread: 2 } }, { ...ticketLink(212), waitsFor: { open: [ticketLink(167)], unread: 0 } }] },
+      ],
+    },
+    { ref: LONG_REF, name: TOKEN, url: LONG_URL, paused: true, fresh: false, fetchedAt: EARLIER, groups: [] },
+    { ref: "klyro-sh/klyro#148", name: "unread", url: "https://github.com/klyro-sh/klyro/issues/148", paused: false, fresh: false, error: `GitHub answered 502 for ${TOKEN}`, groups: [] },
+  ],
+} satisfies SummaryView;
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */
 const UNREAD_TRACK = "klyro-sh/klyro#148";
@@ -1266,6 +1300,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
   "/api/away": away,
   "/api/now": now,
+  "/api/now/summary": summary,
   "/api/now/waiting": waiting,
   "/api/tracks/names": trackNames,
   "/api/decisions": decisions,

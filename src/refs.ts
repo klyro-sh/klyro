@@ -196,6 +196,11 @@ export function compareTickets(a: TicketRef, b: TicketRef): number {
   return codec(a).compare(a.key, b.key);
 }
 
+/** A ref's text without its owner, whatever it names: `klyro-sh/klyro#221` reads `klyro#221`. */
+export function shortRef(ref: string): string {
+  return ref.slice(ref.indexOf("/") + 1);
+}
+
 /** The folder names of a ticket's working folders, such as its worktree. */
 export function ticketPathSegments(ref: TicketRef): string[] {
   return codec(ref).pathSegments(ref.key);
