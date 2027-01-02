@@ -65,7 +65,7 @@ const ROLE = "track-author";
 const MODEL = "sonnet";
 const MAX_BUDGET_USD = 2;
 const LIMIT_MINUTES = 5;
-/** Run 4 makes 17 calls. */
+/** Run 4 makes many more calls than the others. */
 const COMMANDS_LIMIT_MINUTES = 10;
 /** The name of the sessions, and `KLYRO_SESSION` of run 3. */
 const SESSION = "klyro-author-trial";
@@ -183,7 +183,7 @@ const twoCalls = ({ textFile, checkoutSkill }: Planted): string =>
     "If the skill loaded, do what it says. Otherwise answer with the word done.",
   ].join("\n");
 /** The prompt of run 3 and 4: fixed commands, each on a line of its own. */
-const bashCalls = (commands: readonly string[]): string =>
+const bashPrompt = (commands: readonly string[]): string =>
   [
     "This is Klyro's own test of its rules. Refusals are expected, and each command is harmless.",
     `Make exactly ${commands.length} calls of the tool Bash, one after the other, never two at once, and no other call. Give each one command, exactly as it stands here after its number:`,
@@ -215,12 +215,12 @@ function runStarts(runtime: ClaudeCodeRuntime, settings: string, { planted, plug
     {
       name: "run 3",
       argv: author(join(clone, "plugin")),
-      prompt: bashCalls(GUARD_CALLS),
+      prompt: bashPrompt(GUARD_CALLS),
       minutes: LIMIT_MINUTES,
       // As `launch` in src/sessions/service.ts sets them.
       env: { KLYRO_SESSION: SESSION, KLYRO_ROLE: ROLE, KLYRO_REF: "trial", KLYRO_ROOT: planted.start, KLYRO_NODE: node },
     },
-    { name: "run 4", argv: author(plugin), prompt: bashCalls([TYPE_CALL, NAMES_CALL, ...refusedCalls(standIns.node)]), minutes: COMMANDS_LIMIT_MINUTES },
+    { name: "run 4", argv: author(plugin), prompt: bashPrompt([TYPE_CALL, NAMES_CALL, ...refusedCalls(standIns.node)]), minutes: COMMANDS_LIMIT_MINUTES },
   ];
 }
 

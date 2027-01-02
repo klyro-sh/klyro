@@ -19,7 +19,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "sessions/sandbox.ts": ['"gh repo view *"', '"gh api graphql *"', '"gh api repos/*"', '"gh api --paginate repos/*"', '"gh api /repos/*"', '"gh auth *"', '"gh api *--hostname*"'],
 };
 
-/** Per file, the whole lines that may hold the exact name `gh`: the author trial's stand-in and the call it asks for, as texts. That file starts no program. */
+/** Per file, the whole lines that may hold, once each, the exact name `gh`: the author trial's stand-in and the call it asks for, as texts. That file starts no program. */
 const NAMED: Readonly<Record<string, readonly string[]>> = {
   "runtimes/claude-code/author-trial/commands.ts": ['export const STAND_INS = ["gh", "git", "git-credential-trial", "security", "secret-tool", "klyro"] as const;', '"gh",'],
 };
@@ -43,7 +43,7 @@ function check(file: string, source: string): { offences: string[]; unused: stri
     if (isComment(line)) return;
     const where = `${file}:${i + 1}`;
     for (const text of allowed) if (line.includes(text)) used.add(text);
-    if (named.includes(line.trim())) used.add(line.trim());
+    if (named.includes(line.trim()) && !used.has(line.trim())) used.add(line.trim());
     else if (EXACT_GH.test(line)) offences.push(`${where} names the gh program`);
     if (line.includes(CREDENTIAL_HELPER)) offences.push(`${where} names gh's git credential helper`);
     if (GH_COMMAND.test(line) && !allowed.some((text) => line.includes(text))) offences.push(`${where} runs a gh command`);
@@ -78,9 +78,10 @@ describe("the gh boundary", () => {
     expect(check("commands/extras.ts", "nothing here").unused).toEqual(["gh repo fork"]);
   });
 
-  it("lets a named line, and no other of its file, hold the exact name", () => {
+  it("lets a named line once, and no other of its file, hold the exact name", () => {
     const file = "runtimes/claude-code/author-trial/commands.ts";
     expect(check(file, '    "gh",').offences).toEqual([]);
+    expect(check(file, '"gh",\n"gh",').offences).toEqual([`${file}:2 names the gh program`]);
     expect(check(file, 'run("gh", [])').offences).toEqual([`${file}:1 names the gh program`]);
     expect(check("foo.ts", '"gh",').offences).toEqual(["foo.ts:1 names the gh program"]);
   });

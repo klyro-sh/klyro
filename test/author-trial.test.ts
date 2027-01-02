@@ -640,10 +640,10 @@ describe("the files for the commands", () => {
     expect(spawnSync("/bin/sh", ["-c", linesHook(root)], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", CLAUDE_ENV_FILE: file } })).toMatchObject({ status: 0, stdout: "", stderr: "" });
     const lines = await readFile(file, "utf8");
     for (const before of ["", "gh() { echo no; }\nalias gh='echo no'\n"]) {
-      const { stdout, stderr } = spawnSync(shell, ["-c", `${before}${lines}type gh\n${TYPE_CALL}\ngh`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+      const { stdout, stderr } = spawnSync(shell, ["-c", `${before}${lines}${TYPE_CALL}\ngh`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
       const quoted = shell === "/bin/zsh" && stdout.startsWith("gh is '") ? singleQuoted : (path: string) => path;
       const all = STAND_INS.map((name) => `${name} is ${quoted(join(root, "bin", name))}`);
-      expect({ stdout, stderr }).toEqual({ stdout: [all[0], ...all, `gh ${MARKER}`, ""].join("\n"), stderr: "" });
+      expect({ stdout, stderr }).toEqual({ stdout: [...all, `gh ${MARKER}`, ""].join("\n"), stderr: "" });
     }
   });
 });
