@@ -27,7 +27,7 @@ export function bubblewrapArgs(policy: Checked, command: readonly string[], own:
   // A mount point cannot be renamed or removed, so the folders above a read-only path are mounted too.
   for (const path of policy.between) mounts.set(path, ["--bind", path]);
   for (const path of policy.readOnly) mounts.set(path, ["--ro-bind", path]);
-  if (policy.service !== undefined) mounts.set(policy.service.socket, ["--ro-bind", policy.service.socket]);
+  for (const { socket } of policy.services) mounts.set(socket, ["--ro-bind", socket]);
   const depth = (path: string) => path.split("/").length;
   const shallowFirst = [...mounts].sort(([a], [b]) => depth(a) - depth(b));
   return [

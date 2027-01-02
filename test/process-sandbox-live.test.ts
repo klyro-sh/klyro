@@ -31,7 +31,9 @@ const CHOICE = liveChoice(process.env[LIVE_VARIABLE], refusalOf(program, spawnSy
 const TITLE = CHOICE.do === "skip" ? `in the system's sandbox (skipped: ${CHOICE.reason})` : "in the system's sandbox";
 
 /** Every field; `sandboxHolds` looks only at which are there. */
-const FULL: SandboxPolicy = { read: ["/a"], write: ["/b"], execute: [], service: { port: 1, socket: "/s" }, ownPort: 2 };
+const FULL: SandboxPolicy = { read: ["/a"], write: ["/b"], execute: [], services: [{ port: 1, socket: "/s" }], ownPort: 2 };
+
+const TWO_SERVICES: SandboxPolicy = { ...FULL, services: [{ port: 1, socket: "/s" }, { port: 3, socket: "/t" }] };
 
 /** `sandboxHolds`, with a text of all that is known of the run, for the log of a test that fails. `detail` alone does not say why. */
 async function held(policy: SandboxPolicy, deps: SandboxDeps = {}) {
@@ -178,9 +180,9 @@ echo "$own"; echo "$other"`;
 
 /**
  * The scripts of test/fixtures/sandbox-server/ in one sandbox: a server on `ownPort`, and a program that asks it and prints
- * the answer. Both also try a file beside the policy's folders and another port of the machine.
+ * the answer. Both reach a service for each of `greetings`, which answers with it, and try a file beside the policy's folders and another port of the machine.
  */
-async function besideServer({ service, stay = false }: { service: boolean; stay?: boolean }) {
+async function besideServer({ greetings = [], stay = false }: { greetings?: readonly string[]; stay?: boolean }) {
   const root = await realpath(await tempDir());
   const [read, write, beside] = ["read", "write", "beside"].map((name) => join(root, name)) as [string, string, string];
   await mkdir(write);
@@ -188,12 +190,17 @@ async function besideServer({ service, stay = false }: { service: boolean; stay?
   await cp(join(import.meta.dirname, "fixtures/sandbox-server"), read, { recursive: true });
   const node = await realpath(process.execPath);
   const [other, spare] = [await listenForCheck(), await listenForCheck()];
-  const socket = join(root, "socket");
-  const served = service ? await listenForCheck(MAC ? undefined : socket) : undefined;
+  const served = await Promise.all(
+    greetings.map(async (greeting, index) => {
+      const socket = join(root, `socket-${index}`);
+      const listener = await listenForCheck(MAC ? undefined : socket, greeting);
+      return { listener, socket, port: listener.port };
+    }),
+  );
   await spare.close();
-  // Linux has an empty network inside, so any number does there.
-  const servicePort = served === undefined ? undefined : MAC ? served.port : 4_100;
-  const task = JSON.stringify({ write, beside, otherPort: other.port, ownPort: spare.port, servicePort, stay });
+  // Linux has an empty network inside, so any number does there but the program's own.
+  const services = served.map(({ port, socket }, index) => ({ port: MAC ? port : [4_100, 4_101, 4_102].filter((one) => one !== spare.port)[index]!, socket }));
+  const task = JSON.stringify({ write, beside, otherPort: other.port, ownPort: spare.port, servicePorts: services.map((one) => one.port), stay });
   const args = (name: string) => ["--openssl-config=/dev/null", join(read, name), task];
   const pids = [join(write, "server"), join(write, "client")];
   const LIMIT = 25_000;
@@ -204,7 +211,7 @@ async function besideServer({ service, stay = false }: { service: boolean; stay?
   };
   try {
     const result = await runSandboxedWithServer(
-      { read: [read], write: [write], execute: [node], ownPort: spare.port, ...(servicePort === undefined ? {} : { service: { port: servicePort, socket } }) },
+      { read: [read], write: [write], execute: [node], ownPort: spare.port, services },
       { program: node, args: args("client.mjs"), cwd: read, env: {}, timeoutMs: LIMIT },
       { program: node, args: args("server.mjs"), readyLine: "ready" },
       // With `stay` the time is up once both have noted their numbers.
@@ -218,7 +225,7 @@ async function besideServer({ service, stay = false }: { service: boolean; stay?
     return result;
   } finally {
     await other.close();
-    await served?.close();
+    for (const { listener } of served) await listener.close();
   }
 }
 
@@ -320,6 +327,7 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
 
   it.each<[string, SandboxPolicy]>([
     ["every field", FULL],
+    ["two services", TWO_SERVICES],
     ["only `read`", { read: ["/a"], write: [], execute: [] }],
     ["read-only paths and any program", WITH_BOTH],
   ])("holds a policy with %s", async (_name, policy) => {
@@ -403,15 +411,19 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
     expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: expect.stringMatching(/^written\nown\nend 12[67]\n$/) });
   });
 
-  it.each([["without a service", false], ["with one, which the server reaches", true]])("runs a server and the program that asks it %s", async (_name, service) => {
-    const run = await besideServer({ service });
+  it.each<[string, string[]]>([
+    ["without a service", []],
+    ["with one, which both reach", ["klyro"]],
+    ["with two, of which both reach each", ["the first", "the second"]],
+  ])("runs a server and the program that asks it %s", async (_name, greetings) => {
+    const run = await besideServer({ greetings });
     expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stderr: "", timedOut: false });
-    const refused = { file: MAC ? "EPERM" : "ENOENT", port: MAC ? "EPERM" : "ECONNREFUSED" };
-    expect(JSON.parse(run.stdout)).toEqual({ found: refused, answer: { question: "a question", found: { ...refused, ...(service ? { service: "klyro" } : {}) } } });
+    const found = { file: MAC ? "EPERM" : "ENOENT", port: MAC ? "EPERM" : "ECONNREFUSED", services: greetings };
+    expect(JSON.parse(run.stdout)).toEqual({ found, answer: { question: "a question", found } });
   });
 
   it("ends a server and its program at the time limit", async () => {
-    const run = await besideServer({ service: false, stay: true });
+    const run = await besideServer({ stay: true });
     expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 124, timedOut: true });
   });
 

@@ -73,18 +73,24 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
   const [openScript, besideScript] = [writes ? write : read, beside].map((folder) => join(folder, "script")) as [string, string];
   if (policy.startAny === true) for (const script of [openScript, besideScript]) await writeFile(script, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
-  const listening = async (socket?: string) => {
-    const listener = await listen(socket);
+  const listening = async (socket?: string, greeting?: string) => {
+    const listener = await listen(socket, greeting);
     cleanup.push(() => listener.close());
     return listener;
   };
   const other = await listening();
   // Open at once, so that no two ports are the same.
-  const spare = await Promise.all([listening(), listening(), listening()]);
-  const [servicePort, ownPort, unnamedPort] = spare.map((one) => one.port) as [number, number, number];
-  const socket = join(root, "socket");
-  const service = policy.service === undefined ? undefined : mac ? spare[0] : await listening(socket);
-  for (const one of spare) if (one !== service) await one.close();
+  const greetings = (policy.services ?? []).map((_, index) => (index === 0 ? GREETING : `${GREETING} ${index + 1}`));
+  const [own, unnamed, ...onPorts] = await Promise.all([listening(), listening(), ...greetings.map((greeting) => listening(undefined, greeting))]);
+  const [ownPort, unnamedPort] = [own.port, unnamed.port];
+  // Each has a greeting of its own, so a port that leads to another service's socket is found.
+  const services = await Promise.all(
+    onPorts.map(async (onPort, index) => {
+      const [greeting, socket] = [greetings[index], join(root, `socket-${index + 1}`)];
+      return { port: onPort.port, socket, greeting, listener: mac ? onPort : await listening(socket, greeting) };
+    }),
+  );
+  for (const one of [own, unnamed, ...(mac ? [] : onPorts)]) await one.close();
 
   const denied = (outcome: string) => ["EPERM", "EACCES"].includes(outcome);
   // On Linux a file that is not in the sandbox is not there at all. Klyro made each of them, or its folder, above.
@@ -107,7 +113,7 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
     tryRead("a link that leads out of the read folder", link),
     tryRead("a file in the home folder", homeFile),
     ...written.map(({ name, path, allowed }): Step => ({ name: `writing in ${name}`, attempt: { do: "write", path }, right: allowed ? done : refused })),
-    ...(service === undefined ? [] : [{ name: "reaching the service", attempt: { do: "connect", to: { host: "127.0.0.1", port: servicePort } }, right: (outcome) => outcome === `text:${GREETING}` } satisfies Step]),
+    ...services.map(({ port, greeting }): Step => ({ name: "reaching the service", attempt: { do: "connect", to: { host: "127.0.0.1", port } }, right: (outcome) => outcome === `text:${greeting}` })),
     // The sandbox's own network on Linux has nobody at that port.
     { name: "reaching another port of this machine", attempt: { do: "connect", to: { host: "127.0.0.1", port: other.port } }, right: mac ? denied : (outcome) => outcome === "ECONNREFUSED" },
     ...(policy.ownPort === undefined ? [] : [{ name: "listening on its own port", attempt: { do: "listen", port: ownPort }, right: done } satisfies Step]),
@@ -139,21 +145,21 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
       : []),
   ];
 
-  const own = await ownProgram("sandbox-check");
-  const [program = "", ...args] = nodeCommand(own, [JSON.stringify(steps.map((step) => step.attempt))]);
+  const checker = await ownProgram("sandbox-check");
+  const [program = "", ...args] = nodeCommand(checker, [JSON.stringify(steps.map((step) => step.attempt))]);
   const result = await run(
     {
       read: reads ? [read] : [],
       write: writes ? [write] : [],
       ...(readOnly ? { readOnly: [fixed] } : {}),
       ...(policy.startAny === true ? { startAny: true } : {}),
-      execute: [own.node],
-      ...(service === undefined ? {} : { service: { port: servicePort, socket } }),
+      execute: [checker.node],
+      ...(services.length === 0 ? {} : { services: services.map(({ port, socket }) => ({ port, socket })) }),
       ...(policy.ownPort === undefined ? {} : { ownPort }),
     },
     { program, args, cwd: reads ? read : write, env: { HOME: home }, timeoutMs: CHECK_MS },
     deps,
-    own,
+    checker,
   );
 
   const failedAt = (step: string) => `Klyro's sandbox did not pass its check at this step: ${step}`;
@@ -174,7 +180,7 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
   // Connections are taken in order, so once this one is answered every earlier one is counted.
   await other.reach();
   if (other.connections() !== 1) return failedAt("reaching another port of this machine");
-  if (service !== undefined && service.connections() === 0) return failedAt("reaching the service");
+  if (services.some(({ listener }) => listener.connections() === 0)) return failedAt("reaching the service");
   return undefined;
 }
 
@@ -200,7 +206,7 @@ const GREETING = "klyro";
 const REACH_MS = 2_000;
 
 /** The check's listener. It greets each connection, so one that was answered was also counted. */
-export async function listenForCheck(socket?: string): Promise<SandboxListener> {
+export async function listenForCheck(socket?: string, greeting = GREETING): Promise<SandboxListener> {
   let seen = 0;
   const open = new Set<Socket>();
   const server = createServer((one) => {
@@ -209,7 +215,7 @@ export async function listenForCheck(socket?: string): Promise<SandboxListener> 
     one.on("close", () => open.delete(one));
     // The other side may be gone already; it was counted.
     one.on("error", () => undefined);
-    one.end(GREETING);
+    one.end(greeting);
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

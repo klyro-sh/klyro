@@ -38,13 +38,13 @@ async function startIn(real: Checked, command: readonly string[], own: OwnProgra
 
   const bwrap = await findBubblewrap(deps.path ?? process.env.PATH ?? "", real.write);
   if (bwrap === undefined) return { code: NOT_FOUND, stdout: "", stderr: "bwrap: not found", timedOut: false };
-  const { service } = real;
-  if (service === undefined) return start(bwrap, bubblewrapArgs(real, command, own), real.cwd, call, deps);
+  const { services } = real;
+  if (services.length === 0) return start(bwrap, bubblewrapArgs(real, command, own), real.cwd, call, deps);
   const inner = await ownProgram("sandbox-inner");
   const args = bubblewrapArgs(
     // The file of the check or of the server's start is one more to read.
     own === undefined ? real : { ...real, read: [...real.read, { path: own.file, folder: false }] },
-    nodeCommand(inner, [String(service.port), service.socket, ...command]),
+    nodeCommand(inner, [JSON.stringify(services), ...command]),
     inner,
   );
   return start(bwrap, args, real.cwd, call, deps);

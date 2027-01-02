@@ -19,7 +19,7 @@ import { KLYRO_ROOT, nodeLibraries } from "./sandbox-own-programs.js";
  * On Linux `execute` does not limit what starts, since bubblewrap has no rule
  * for that. The program can start anything in the system folders and any file
  * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
- * `service` is set or beside a server. All of it stays in the same sandbox
+ * `services` names one or beside a server. All of it stays in the same sandbox
  * for files and network. The program can also listen on any port of its own
  * empty network, which nobody outside reaches, and reach a Unix socket that
  * lies in a `read` or `write` folder.
@@ -53,12 +53,13 @@ export interface SandboxPolicy {
    */
   readonly startAny?: boolean;
   /**
-   * The one service of Klyro's it may connect to, always at 127.0.0.1 and
-   * `port`. The caller listens there on macOS, and on the Unix socket
-   * `socket` on Linux; macOS ignores `socket`.
+   * The services of Klyro's it may connect to, each always at 127.0.0.1 and
+   * its `port`. The caller listens there on macOS, and on the Unix socket
+   * `socket` on Linux; macOS ignores `socket`. No two share a port or, on
+   * Linux, a socket. Both show in the process list, so neither may be a secret.
    */
-  readonly service?: { readonly port: number; readonly socket: string };
-  /** One port on 127.0.0.1 it may listen on and connect to. On macOS any program of this machine can connect to it. */
+  readonly services?: readonly { readonly port: number; readonly socket: string }[];
+  /** One port on 127.0.0.1, none of a service's, it may listen on and connect to. On macOS any program of this machine can connect to it. */
   readonly ownPort?: number;
 }
 
@@ -124,8 +125,8 @@ export interface SandboxDeps {
   readonly spawn?: typeof spawn;
   readonly kill?: (pid: number, signal: NodeJS.Signals) => void;
   readonly after?: After;
-  /** Listens on the Unix socket, or on a free port of 127.0.0.1 without one. */
-  readonly listen?: (socket?: string) => Promise<SandboxListener>;
+  /** Listens on the Unix socket, or on a free port of 127.0.0.1 without one, and greets each connection with `greeting`, `klyro` without it. */
+  readonly listen?: (socket?: string, greeting?: string) => Promise<SandboxListener>;
   readonly platform?: NodeJS.Platform;
   readonly home?: string;
   readonly stateDir?: string;
@@ -149,7 +150,8 @@ export interface Checked {
   readonly between: readonly string[];
   readonly execute: readonly string[];
   readonly startAny: boolean;
-  readonly service: SandboxPolicy["service"];
+  /** Empty without one. `socket` is the real path on Linux and empty on macOS. */
+  readonly services: NonNullable<SandboxPolicy["services"]>;
   readonly ownPort: number | undefined;
   readonly program: string;
   readonly cwd: string;
@@ -290,17 +292,24 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
     if (within(path, [klyro]) || [klyro, ...nodeFiles].some((file) => within(file, [path]))) throw bad("write", path, "holds program files of Klyro or its Node");
   }
 
-  const { service, ownPort } = policy;
-  for (const [setting, port] of [["service port", service?.port], ["ownPort", ownPort]] as const) {
-    if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65_535)) throw new Error(`The sandbox's ${setting} is not a whole number from 1 to 65535`);
+  const { services: named = [], ownPort } = policy;
+  const ports = [...named.map(({ port }) => ["service port", port] as const), ...(ownPort === undefined ? [] : [["ownPort", ownPort] as const])];
+  for (const [setting, port] of ports) {
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`The sandbox's ${setting} is not a whole number from 1 to 65535`);
   }
-  if (service !== undefined && service.port === ownPort) throw new Error("The sandbox's service port and ownPort are the same");
-  let socket = "";
-  if (service !== undefined && platform === "linux") {
-    const found = await real("service socket", service.socket);
-    if (within(found.path, secrets)) throw bad("service socket", found.path, "is or lies in a protected path");
-    if (!found.info.isSocket()) throw bad("service socket", found.path, "is not a Unix socket");
-    socket = found.path;
+  if (new Set(ports.map(([, port]) => port)).size !== ports.length) throw new Error("The sandbox's ports are not all different");
+  const services: { readonly port: number; readonly socket: string }[] = [];
+  for (const { port, socket } of named) {
+    if (platform === "darwin") {
+      services.push({ port, socket: "" });
+      continue;
+    }
+    const { path, info } = await real("service socket", socket);
+    if (within(path, secrets)) throw bad("service socket", path, "is or lies in a protected path");
+    if (!info.isSocket()) throw bad("service socket", path, "is not a Unix socket");
+    // The program would reach the wrong service without an error.
+    if (services.some((other) => other.socket === path)) throw bad("service socket", path, "is the socket of two services");
+    services.push({ port, socket: path });
   }
 
   if (!execute.some((one) => one.path === program)) throw bad("program", program, "is not in execute");
@@ -315,7 +324,7 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
     between: [...between].filter((folder) => !fixed.includes(folder) && !inFixed(folder)),
     execute: execute.map((one) => one.path),
     startAny: policy.startAny === true,
-    service: service === undefined ? undefined : { port: service.port, socket },
+    services,
     ownPort,
     program,
     cwd: cwd.path,
