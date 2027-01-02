@@ -172,7 +172,7 @@ export async function checkedServer(server: SandboxedServer, call: SandboxedCall
 }
 
 /**
- * Why the way to a `readOnly` path, as the caller gave it, does not do; undefined when it does. The program could replace a link in the
+ * Why the way to a `readOnly` path, as the caller gave it, does not do; undefined when it does. The program could replace a link in a
  * `write` folder, and the rule would be on what it led to.
  */
 async function unsafeWay(given: string, outermost: string, inside: (path: string) => boolean): Promise<string | undefined> {
@@ -183,7 +183,7 @@ async function unsafeWay(given: string, outermost: string, inside: (path: string
   for (let at = `/${parts.join("/")}`; at !== "/"; at = dirname(at)) {
     const atOutermost = (await realpath(at)) === outermost;
     const link = (await lstat(at)).isSymbolicLink();
-    // A link to or above the outermost folder is fine, such as /tmp on macOS, unless it lies in that folder itself.
+    // A link to or above the outermost folder is fine, such as /tmp on macOS, unless it lies in a `write` folder itself.
     if (link && ((!met && !atOutermost) || inside(await realpath(dirname(at))))) return "is a link or is reached through one";
     met ||= atOutermost;
   }
@@ -253,13 +253,14 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
     if (outermost === undefined) throw bad("readOnly", given, "lies in no write folder");
     // `within` takes both names of the data volume for one, but a rule holds for the name it gives.
     if (!holders.every((folder) => path.startsWith(`${folder}/`))) throw bad("readOnly", given, "and its write folder are named in two ways");
-    const why = await unsafeWay(given, outermost, (folder) => within(folder, [outermost]));
+    const why = await unsafeWay(given, outermost, (folder) => within(folder, writable));
     if (why !== undefined) throw bad("readOnly", given, why);
     if (info.isFile() && info.nlink !== 1) throw bad("readOnly", given, "has a second hard link, by which the program could change it");
     for (let folder = dirname(path); folder !== outermost; folder = dirname(folder)) between.add(folder);
   }
   const fixed = [...new Set(readOnly.map((one) => one.path))];
-  const outerFixed = fixed.filter((path) => !fixed.some((other) => other !== path && within(path, [other])));
+  // By the exact name: where letter case counts, `within` could drop a path that no other one holds.
+  const inFixed = (path: string) => fixed.some((other) => path.startsWith(`${other}/`));
 
   const klyro = await realpath(KLYRO_ROOT);
   const nodeFiles = [await realpath(process.execPath), ...(await nodeLibraries()).map((library) => library.real)];
@@ -288,8 +289,8 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
     platform,
     read: read.map(({ path, info }) => ({ path, folder: info.isDirectory() })),
     write: writable,
-    readOnly: outerFixed,
-    between: [...between].filter((folder) => !within(folder, outerFixed)),
+    readOnly: fixed.filter((path) => !inFixed(path)),
+    between: [...between].filter((folder) => !fixed.includes(folder) && !inFixed(folder)),
     execute: execute.map((one) => one.path),
     startAny: policy.startAny === true,
     service: service === undefined ? undefined : { port: service.port, socket },

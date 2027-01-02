@@ -7608,7 +7608,7 @@ No other Linux system was tried.
   Two more fields are optional, and nothing uses them yet: paths in a writable folder that stay read-only (`readOnly`), and starting any program (`startAny`).
 - **Read-only paths** are files and folders in a writable folder that the program may read but not change, with what is in them.
   It can neither rename nor remove a folder between such a path and the outermost writable folder that holds it, since it could otherwise move that folder, change the file under its new name and move it back.
-  Nothing starts when such a path does not exist, holds a `..`, is neither a file nor a folder, is or holds a writable folder, lies in none, is a link or is reached through one inside that folder, or is a file with a second hard link.
+  Nothing starts when such a path does not exist, holds a `..`, is neither a file nor a folder, is or holds a writable folder, lies in none, is a link or is reached through one inside a writable folder, or is a file with a second hard link.
   Klyro does not search a read-only folder for files with a second name in a writable folder: the program can change those by that name.
   On macOS the rules go by the name.
   On Linux each of these paths and folders is a mount of its own, so a rename or a hard link between such a folder and its parent fails.

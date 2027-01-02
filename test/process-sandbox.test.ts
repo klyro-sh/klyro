@@ -278,6 +278,14 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     for (const readOnly of [[a, c], [c, a], [a, `${a}/`]]) expect((await startedWith(platform, { ...w.policy, readOnly })).args).toEqual(alone);
   });
 
+  it("keeps a rule for each of two read-only paths that differ only in letter case, where the disk tells them apart", async () => {
+    const paths = [w.at("home/project/out/Hooks"), w.at("home/project/out/hooks")];
+    for (const path of paths) await mkdir(path, { recursive: true });
+    const { args } = await startedWith(platform, { ...w.policy, readOnly: paths });
+    // Where it does not, both are one folder with one name.
+    for (const path of await Promise.all(paths.map((one) => realpath(one)))) expect(args.filter((arg) => arg.endsWith(path))).toHaveLength(platform === "darwin" ? 1 : 2);
+  });
+
   it("takes a read-only path through a link above the write folder, and one to it", async () => {
     const out = w.at("home/project/out");
     await symlink(w.at("home/project"), w.at("link"));
@@ -314,6 +322,10 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     ["below a link in the write folder that leads above that folder", async () => {
       await symlink(w.at("home/project"), inOut("up"));
       return { readOnly: [inOut("up/out/tool")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["below a link in another write folder that leads to its own", async () => {
+      await symlink(inOut(), w.at("home/other/link"));
+      return { write: [inOut(), w.at("home/other")], readOnly: [w.at("home/other/link/tool")] };
     }, /readOnly .* is a link or is reached through one/],
     ["in the write folder by a link outside it", async () => {
       await mkdir(inOut("folder"));
