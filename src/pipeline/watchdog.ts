@@ -12,7 +12,7 @@ import type { SessionRecord } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { DEFAULT_SCREEN_READER, sessionScreen } from "../runtimes/index.js";
 import type { EndedTurn, RuntimeScreen, ScreenReader } from "../runtimes/types.js";
-import { plainScreen, screenRows } from "../sessions/screen-redact.js";
+import { lastNonBlank, plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { safeText } from "../text.js";
 import { sleepsOnWait } from "./sleeping-waits.js";
@@ -92,10 +92,6 @@ export function isCompaction(fix: Pick<StallFix, "cause" | "action">): boolean {
 
 function bottom(screen: string | undefined, n: number): string {
   return screen === undefined ? "" : screenRows(plainScreen(screen)).slice(-n).join("\n");
-}
-
-function lastNonBlank(screen: string | undefined, n: number): string {
-  return screen === undefined ? "" : screenRows(plainScreen(screen)).filter((l) => l.trim() !== "").slice(-n).join("\n");
 }
 
 /** How the screen says the last turn ended, for a runtime whose reader can tell (`endedTurn`). */
@@ -272,8 +268,10 @@ export async function watchStalls(
   facts: ReadonlyMap<string, TrackFacts>,
   /** Workers the clerk's session watch sent a carry-on line or a nudge this run: no review-finding message for them this run. */
   told: ReadonlySet<string> = new Set(),
+  /** Workers this run told of a secret or restarted for one (./secret-answers.ts): nothing is done to them, and no stall is recorded. */
+  served: ReadonlySet<string> = new Set(),
 ): Promise<void> {
-  await new Watchdog(deps, state, report, sessions, tracks, facts, told).run();
+  await new Watchdog(deps, state, report, sessions, tracks, facts, told, served).run();
 }
 
 class Watchdog {
@@ -290,6 +288,7 @@ class Watchdog {
     private readonly tracks: readonly WatchedTrack[],
     private readonly facts: ReadonlyMap<string, TrackFacts>,
     private readonly told: ReadonlySet<string>,
+    private readonly served: ReadonlySet<string>,
   ) {
     this.settings = deps.watchdog ?? configSchema.shape.watchdog.parse(undefined);
     this.thresholdMs = this.settings.thresholdMinutes * 60_000;
@@ -355,7 +354,7 @@ class Watchdog {
   /** Classifies one session, keeps its entry and acts once the threshold passed. Adds its key to `kept` while it has one. */
   private async watchSession(session: SessionView, kept: Set<string>): Promise<void> {
     const { record, activity } = session;
-    if ((record.role !== "worker" && record.role !== "manager") || !LIVE.has(session.state) || activity === undefined) return;
+    if ((record.role !== "worker" && record.role !== "manager") || !LIVE.has(session.state) || activity === undefined || this.served.has(record.name)) return;
     const role = record.role;
     const key = `session:${record.name.toLowerCase()}`;
     const ticket = role === "worker" ? this.state.tickets[record.ref.toLowerCase()] : undefined;

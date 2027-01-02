@@ -62,6 +62,11 @@ export const MAX_REQUEST_HOST = 100;
 /** The option of such a request that says the owner stored the value and signed the entry. */
 export const SECRET_ADDED = "added";
 
+/** Whether the owner added the secret of this request and the clerk has not acted on it yet (src/pipeline/secret-answers.ts). */
+export function unactedSecretAnswer(decision: Decision | undefined): boolean {
+  return decision?.status === "answered" && decision.posted.secretRequest !== undefined && decision.answer?.chosen === SECRET_ADDED && decision.acted === undefined;
+}
+
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 /** The session a trust-folder decision is about: the folder Claude Code asks to trust, and the exact session instance. */

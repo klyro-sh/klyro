@@ -27,6 +27,11 @@ export function screenRows(screen: string): string[] {
   return rows;
 }
 
+/** The last `n` lines of a screen that are not blank, without its escape codes. */
+export function lastNonBlank(screen: string | undefined, n: number): string {
+  return screen === undefined ? "" : screenRows(plainScreen(screen)).filter((l) => l.trim() !== "").slice(-n).join("\n");
+}
+
 /** One piece of a screen: text to draw, or an escape sequence (with its CSI parameters and final byte when it has them). */
 type Token = { readonly text: string } | { readonly escape: string; readonly params?: string; readonly final?: string };
 

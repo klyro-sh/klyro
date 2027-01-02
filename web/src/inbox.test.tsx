@@ -499,10 +499,19 @@ describe("the open decision", () => {
     store = [decision("secret-request-1", { posted: { session: "klyro-worker-a", ticket: "o/r#2", secretRequest: { secret: "openai", host: "api.example.com" }, evidence: [{ fact: words, source: "the worker of o/r#2" }] } }), decision("b")];
     takes("secret-request-1");
     await ready();
-    expect(main().getByText(/^The worker klyro-worker-a; the track's manager acts on your answer$/)).toBeTruthy();
+    expect(main().getByText(/^The worker klyro-worker-a; the clerk acts on "added", and the track's manager on any other answer$/)).toBeTruthy();
     expect(screen.getByRole("main").textContent).toContain(words);
     await click(option("disk"));
     expect(block()?.textContent).toContain("The track's manager acts on it, and tells the worker.");
+  });
+
+  it("says of a secret the owner added that the clerk restarts the worker", async () => {
+    const options = [{ id: "added", label: "It is added", effect: "The worker gets it.", example: "x" }, { id: "decline", label: "Decline", effect: "No secret.", example: "x" }];
+    store = [decision("secret-request-1", { posted: { session: "klyro-worker-a", ticket: "o/r#2", secretRequest: { secret: "openai", host: "api.example.com" }, options } }), decision("b")];
+    takes("secret-request-1");
+    await ready();
+    await click(option("added"));
+    expect(block()?.textContent).toContain("The clerk acts on it on its next run");
   });
 
   it("sends a plain answer with its note and digest, then shows who acts on it, with the focus", async () => {

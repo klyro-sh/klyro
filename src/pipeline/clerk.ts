@@ -6,7 +6,6 @@ import { ChangeRefusedError, type ChangeOrigin, type CiRun, type DefaultBranchCi
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { sessionScreen } from "../runtimes/index.js";
-import { decisionOpen } from "./decision-wait.js";
 import { sleepsOnWait, type TracksRead } from "./sleeping-waits.js";
 import { isOver } from "./ticket-wait.js";
 import { checksDoneLine, decisionOverLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
@@ -38,6 +37,7 @@ import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
+import { actOnSecretAnswers, awaitsSecretRestart, type SecretAnswerDeps, type SecretAnswers, ticketsRead } from "./secret-answers.js";
 import { misuseEvents } from "./secret-misuse.js";
 import { nextSignals, type NotMerged, type NotMergedCode, SignalStore } from "./signals.js";
 import { TakenFindings } from "./taken-findings.js";
@@ -210,9 +210,11 @@ export interface ClerkDeps {
   readonly registry: Pick<TrackRegistry, "list">;
   /** Takes a track off this machine's list. Without it or the inbox, no finished track is asked about (src/pipeline/finished-track.ts). */
   readonly removeTrack?: (ref: TicketRef) => Promise<unknown>;
-  readonly sessions: Pick<SessionService, "list" | "stop" | "endUnproven" | "trustProblems" | "answerTrust" | "readScreen" | "send" | "restart" | "compact">;
-  /** Builds the stall watchdog's restart command for a worker stalled on an API error; without it, no worker is restarted. */
+  readonly sessions: Pick<SessionService, "list" | "stop" | "endUnproven" | "trustProblems" | "answerTrust" | "readScreen" | "send" | "restart" | "compact"> & Partial<Pick<SessionService, "idleHold">>;
+  /** Builds the command that restarts a worker, for the stall watchdog and for a secret the owner added; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
+  /** Tells whether a secret the owner added is ready. Without it, `idleHold`, the inbox or the restorer, no answer to a request for a secret is acted on. */
+  readonly secrets?: SecretAnswerDeps["secrets"];
   readonly events: Pick<EventBus, "append" | "read" | "cursor">;
   readonly pulls: PullHost;
   readonly state: ClerkStateStore;
@@ -392,6 +394,7 @@ export class Clerk {
     };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
     if (this.deps.dryRun !== true) await this.sendOutbox(state, report);
+    const listedAt = this.deps.clock.now();
     const sessions = await this.deps.sessions.list();
     const workers = sessions.filter((v) => v.record.role === "worker" && LIVE.has(v.state));
     const stopped = new Set<string>();
@@ -596,7 +599,24 @@ export class Clerk {
     await this.reportUnproven(state, report, followed, trackNames, canaries.ended);
     const left = followed.filter((s) => !canaries.ended.has(s.record.name));
     const resumed = await resumeSignedIn(this.deps, state, report, left.filter((s) => !canaries.unproven.has(s.record.name)), active);
-    const told = await this.watchSessions(state, report, left, trackNames, resumed, facts, canaries.unproven);
+    const secretDeps = this.secretAnswerDeps();
+    const secrets: SecretAnswers =
+      secretDeps === undefined
+        ? { quiet: new Set(), served: new Set() }
+        : await actOnSecretAnswers(secretDeps, {
+            state,
+            report,
+            listedAt,
+            sessions: left,
+            unproven: canaries.unproven,
+            resumed,
+            tracks: new Set(trackNames.map((name) => name.toLowerCase())),
+            active,
+            tickets: ticketsRead(fresh, state.tickets),
+            waitMs: ESCALATE_MS,
+            save: saveState,
+          });
+    const told = await this.watchSessions(state, report, left, trackNames, resumed, facts, canaries.unproven, secrets.quiet);
     // Misused placeholders: local files only, so it runs when GitHub cannot be reached.
     const misuses = await misuseEvents(state.sent, { stateDir: this.deps.stateDir, tracks: kept.map((e) => e.ref), sessions, now: this.deps.clock.now(), note });
     await this.sendByTrack(state, report, misuses, "secret-misuse");
@@ -604,7 +624,7 @@ export class Clerk {
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
     const watched = kept.map((e) => ({ name: formatTicketRef(e.ref), paused: e.switches.paused }));
-    await watchStalls(this.deps, state, report, left, watched, facts, told);
+    await watchStalls(this.deps, state, report, left, watched, facts, told, secrets.served);
     // Every event of this run has its key in `sent` by now. Without GitHub the run read nothing a signal could change by.
     if (this.deps.dryRun !== true && viewer !== undefined) {
       const store = new SignalStore({ stateDir: this.deps.stateDir });
@@ -735,7 +755,7 @@ export class Clerk {
    * (`managerKey`), so an outage never loops between the manager and the
    * worker. A worker question is already an event (`klyro worker ask`).
    */
-  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>, read: TracksRead, unproven: ReadonlySet<string>): Promise<Set<string>> {
+  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>, read: TracksRead, unproven: ReadonlySet<string>, quiet: ReadonlySet<string>): Promise<Set<string>> {
     const now = this.deps.clock.now();
     /** Workers that got a carry-on line or a nudge this run: no event, no escalation, and no watchdog message for them this run. */
     const lined = new Set<string>(resumed);
@@ -745,6 +765,8 @@ export class Clerk {
     for (const worker of sessions) {
       const activity = worker.activity;
       if (worker.record.role !== "worker" || !LIVE.has(worker.state) || activity === undefined || resumed.has(worker.record.name)) continue;
+      // The clerk acts on the owner's answer about its secret, now or in a later run: nothing for the worker or its manager to do.
+      if (activity.state === "idle" && quiet.has(worker.record.name)) continue;
       const t = worker.record.ref;
       const info = state.tickets[t.toLowerCase()];
       const track = tracks.find((name) => name.toLowerCase() === (info?.track ?? worker.record.track ?? "").toLowerCase());
@@ -755,6 +777,8 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
+      // The owner added its secret after this run read the answers: the next run acts on it.
+      if (activity.state === "idle" && (await this.waitsOnAddedSecret(state, worker.record.name))) continue;
       // Asleep until another ticket ends or the owner answers a decision, which this clerk follows: nothing for its manager to clear.
       if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, worker.record.name, { tickets: state.tickets, decisions: this.deps.inbox?.store, now, tracks, read }))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
@@ -803,6 +827,25 @@ export class Clerk {
     for (const items of pending.values()) for (const { key } of items) state.sent[key] = now;
     await this.sendByTrack(state, report, new Map([...pending].map(([track, items]) => [track, items.map((i) => i.event)])), "session");
     return lined;
+  }
+
+  /** What the step on the owner's answers about secrets needs; undefined when a part is missing, and the step then does nothing. */
+  private secretAnswerDeps(): SecretAnswerDeps | undefined {
+    const { inbox, restorer, secrets, sessions, stateDir, clock, dryRun } = this.deps;
+    if (inbox === undefined || restorer === undefined || secrets === undefined || sessions.idleHold === undefined) return undefined;
+    return { inbox, restorer, secrets, sessions: sessions as SecretAnswerDeps["sessions"], stateDir, clock, dryRun };
+  }
+
+  /** Whether the worker waits on its request for a secret that the owner has answered with `added` and this clerk has not acted on. */
+  private async waitsOnAddedSecret(state: ClerkState, name: string): Promise<boolean> {
+    if (this.secretAnswerDeps() === undefined) return false;
+    const wait = await readWait(this.deps.stateDir, name).catch(() => undefined);
+    return wait?.decision !== undefined && awaitsSecretRestart(await this.decision(wait.decision), state.sent);
+  }
+
+  /** A decision, or undefined when it cannot be read. */
+  private async decision(id: string): Promise<Decision | undefined> {
+    return this.deps.inbox?.store.get(id).catch(() => undefined);
   }
 
   /** Tells each ended worker's manager why, under the key `watchWorker` uses, so the general event does not follow. A worker on no track has no manager; `klyro session list` shows the reason. */
@@ -932,7 +975,12 @@ export class Clerk {
 
   /** The line a stopped ci, review, ticket or decision wait is due, from the ticket as last read and the decision's file; undefined while it is not due. */
   private async carryOnLine(state: ClerkState, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<string | undefined> {
-    if (wait.decision !== undefined) return (await decisionOpen(this.deps.inbox?.store, wait.decision)) === false ? decisionOverLine(wait.decision) : undefined;
+    if (wait.decision !== undefined) {
+      const decision = await this.decision(wait.decision);
+      // A secret the owner added needs no word of the manager's: the clerk restarts the worker with it.
+      if (decision === undefined || decision.status === "open" || (this.secretAnswerDeps() !== undefined && awaitsSecretRestart(decision, state.sent))) return undefined;
+      return decisionOverLine(wait.decision);
+    }
     if (wait.on === "ticket") {
       const other = wait.ticket === undefined ? undefined : state.tickets[wait.ticket.toLowerCase()];
       return wait.ticket !== undefined && other !== undefined && isOver(other) ? ticketDoneLine(wait.ticket) : undefined;

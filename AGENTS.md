@@ -320,6 +320,7 @@ flowchart LR
   - `owner-merge.ts`: when a pull request waits only for the owner's own merge on GitHub, because the AI reviewer approves none with an accepted finding, and the texts of its Inbox item.
   - `reminders.ts`: the words with which the clerk repeats an event that still stands, and what tells a worker's question from its reminder.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
+  - `secret-answers.ts`: what the clerk does once the owner added a secret that a worker asked for: it restarts the idle worker with its conversation, and tells the manager when it cannot.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
   - `section-gate.ts`: the runner's check that a ticket published from a draft still has the approved section, before it claims it: it holds a changed one, records the owner's own edit or signed yes as approved, and writes the `section-changed` events.
   - `section-lines.ts`: the changed lines of a section as the question to the owner shows them, escaped and packed into its evidence.

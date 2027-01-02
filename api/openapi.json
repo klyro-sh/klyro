@@ -5950,7 +5950,7 @@
                 "const": true
               },
               "secretRequest": {
-                "description": "Set on a worker's request for a secret, which the track's manager acts on: the secret's name and the host it is for, never a value. The answer added takes no note, and is refused until the secret is ready.",
+                "description": "Set on a worker's request for a secret. Klyro's clerk acts on the answer added and the track's manager on decline. It holds the secret's name and the host it is for, never a value. The answer added takes no note, and is refused until the secret is ready.",
                 "type": "object",
                 "properties": {
                   "secret": {

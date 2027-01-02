@@ -1,4 +1,5 @@
 import { parseAllowlist } from "../egress/allowlist.js";
+import { readEgressFile } from "../egress/session-file.js";
 import { describeTarget, type EnvironmentStore, type TicketEnvironment } from "../environments/store.js";
 import { parseRepoName } from "../github/refs.js";
 import { type TicketRef, ticketRepo } from "../refs.js";
@@ -41,6 +42,13 @@ export async function secretReadiness({ environments, store }: ReadySources, { t
   const stored = (await store.list()).includes(secret);
   const missing = [...environmentMissing(found, secret, host), ...(stored ? [] : [`the secret store has no value for ${secret}; \`klyro secret set ${secret}\` stores one`])];
   return { missing, found, stored };
+}
+
+/** Whether the egress file of a session names the secret and its host, in the environment that `found` gives its ticket. The file says what the session's next start gets: a restart writes it before it stops the old process. */
+export async function egressFileHas(stateDir: string, session: string, found: TicketEnvironment, { secret, host }: Pick<SecretWanted, "secret" | "host">): Promise<boolean> {
+  const file = await readEgressFile(stateDir, session);
+  const own = file.kind === "ok" ? file.secrets : undefined;
+  return own !== undefined && found.kind === "environment" && own.environment === found.name && own.names.includes(secret) && covers(own.hosts, host);
 }
 
 function environmentMissing(found: TicketEnvironment, secret: string, host: string): string[] {

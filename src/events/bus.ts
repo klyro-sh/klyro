@@ -73,6 +73,8 @@ export const EVENT_TYPES = [
   "gate-skipped",
   /** The egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record. */
   "secret-misuse",
+  /** The owner added a secret that a worker asked for, and Klyro could not restart the worker with it; once per failed restart. */
+  "secret-restart-failed",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",
   /** A draft was published as this track; once per draft. */

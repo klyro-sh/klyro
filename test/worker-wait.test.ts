@@ -309,6 +309,23 @@ describe("klyro worker waiting", () => {
       expect(await k.wait()).toBeUndefined();
     });
 
+    it("says of an answered request for a secret what follows, and records no wait", async () => {
+      const k = await cli();
+      const store = new DecisionStore({ dir: join(k.dir, "decisions"), clock: k.clock });
+      const options = ["added", "decline"].map((id) => ({ id, label: id, effect: "x", example: "x" }));
+      const refused = async (id: string, chosen: string, acted = false) => {
+        const { decision } = await store.post(sampleDecision({ id, options, recommended: "decline", secretRequest: { secret: "openai", host: "api.example.com" } }));
+        await store.answer(id, { chosen, note: "", by: "page", digest: decision.digest });
+        if (acted) await store.acted(id, chosen);
+        const error = await k.exec(["worker", "waiting", "decision", id]).then(() => undefined, (e: unknown) => e as Error);
+        return error?.message;
+      };
+      expect(await refused("secret-request-1", "added")).toBe("the owner added the secret that secret-request-1 asks for. Commit and end your turn; Klyro restarts this session with the secret, or your manager tells you what follows.");
+      expect(await refused("secret-request-2", "added", true)).toBe("the owner added the secret that secret-request-2 asks for; run `klyro worker secrets` to see how to use it");
+      expect(await refused("secret-request-3", "decline")).toMatch(/^secret-request-3 is already answered; ask your manager/);
+      expect(await k.wait()).toBeUndefined();
+    });
+
     it("refuses another track's decision, a missing one and a broken one with the same words, and one no longer open", async () => {
       const k = await decided();
       await k.post("other", "o/r#50");
