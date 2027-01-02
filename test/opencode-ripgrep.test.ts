@@ -52,8 +52,10 @@ async function library(dir: string, name = "lib.dylib"): Promise<string> {
   return file;
 }
 
-/** Runs the search, and checks what holds for every one: no folder is left, and no reason quotes what `rg` printed. */
+/** Runs the search, and checks what holds for every one: each run starts in an empty folder, none is left, and no reason quotes what `rg` printed. */
 async function find(search: Partial<RipgrepSearch> = {}, deps: RipgrepDeps = {}) {
+  // Checked after the search, which catches whatever its sandbox throws.
+  const inFolders: string[][] = [];
   const found = await findRipgrep(
     { path: bin, home: join(root, "home"), stateDir: state, cwd: session, writable: [], timeoutMs: LIMIT, ...search },
     {
@@ -61,13 +63,14 @@ async function find(search: Partial<RipgrepSearch> = {}, deps: RipgrepDeps = {})
       clock: { now: () => now },
       tempRoots: [join(root, "temp")],
       runSandboxed: async (policy, call) => {
-        expect(await readdir(call.cwd)).toEqual([]);
+        inFolders.push(await readdir(call.cwd));
         given.push({ policy, call });
         return onRun(given.length - 1);
       },
       ...deps,
     },
   );
+  expect(inFolders.flat()).toEqual([]);
   if (search.stateDir === undefined) await expectOnlyEmptyRun(state);
   expect(JSON.stringify(found)).not.toContain(PRINTED);
   return found;
