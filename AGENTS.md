@@ -322,7 +322,7 @@ flowchart LR
   - `section-question.ts`: the question to the owner about a changed section: its id, its evidence, which answer counts, and when Klyro takes it back.
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `signal-kinds.ts`: the kinds of signals, which the web app loads too.
-  - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track and its reading of the computer at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.
+  - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track and its readings of the computer and of the runtimes' weekly usage at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.

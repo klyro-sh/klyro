@@ -242,6 +242,7 @@ export class AdminService {
         ...(title !== undefined ? { title } : {}),
         ...(s.track !== undefined ? { track: s.track } : {}),
         ...(s.pr !== undefined ? { pr: s.pr } : {}),
+        ...(s.runtime !== undefined ? { runtime: s.runtime } : {}),
         count: s.count,
         since: new Date(s.since).toISOString(),
         ...(s.worseAt !== undefined ? { worseAt: new Date(s.worseAt).toISOString() } : {}),

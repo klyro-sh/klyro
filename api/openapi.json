@@ -13118,11 +13118,12 @@
               "many-review-rounds",
               "low-memory",
               "low-disk",
-              "overloaded"
+              "overloaded",
+              "usage-running-out"
             ]
           },
           "ticket": {
-            "description": "The ticket it is about; none for a signal about the computer Klyro runs on.",
+            "description": "The ticket it is about; none for a signal about the computer Klyro runs on or about an AI runtime's weekly usage.",
             "type": "string"
           },
           "title": {
@@ -13135,6 +13136,14 @@
           },
           "pr": {
             "type": "string"
+          },
+          "runtime": {
+            "description": "The kind of AI runtime whose weekly usage it is about; only on usage-running-out.",
+            "type": "string",
+            "enum": [
+              "claude-code",
+              "codex"
+            ]
           },
           "count": {
             "type": "integer",

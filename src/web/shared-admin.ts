@@ -8,6 +8,7 @@
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { SignalKind } from "../pipeline/signal-kinds.js";
+import type { SessionKind } from "../runtimes/choices.js";
 import type { SbomLockfileRow, SbomRepoRow } from "../quality/sbom-rows.js";
 import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
@@ -131,13 +132,15 @@ export const SIGNAL_ROWS = 100;
 /** Something that slows work down, as the clerk's last run saw it. */
 export interface SignalRow {
   readonly kind: SignalKind;
-  /** Absent when it is about the computer and not a ticket. */
+  /** Absent when it is about the computer or an AI runtime's usage, and not a ticket. */
   readonly ticket?: string;
   /** The ticket's title, where a kept read of its track has one. */
   readonly title?: string;
   /** The registered track the ticket is on, when it is on one. */
   readonly track?: string;
   readonly pr?: string;
+  /** The runtime kind whose weekly usage it is about; only on `usage-running-out`. */
+  readonly runtime?: SessionKind;
   readonly count: number;
   readonly since: string;
   /** When it last got worse, if it did. */
