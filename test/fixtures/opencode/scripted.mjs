@@ -1,9 +1,12 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { join } from "node:path";
 
 // Stands for OpenCode in test/process-sandbox-live.test.ts, as its server and as the run that asks it.
-// The prompt is JSON: `backwards`, the key from its end, which neither may find; `folder`, one to read; `stay`, to never end.
+// The prompt is JSON: `backwards`, the key from its end, which neither may find; `stay`, to never end;
+// `folder`, one to read, with `beside`, a file outside it, and `otherPort`, one of this machine; `startsRipgrep`, to start `rg` too.
 
 const { env, argv } = process;
 const [, , command] = argv;
@@ -27,10 +30,34 @@ const findsKey = (backwards) => {
   return { inEnvironment: JSON.stringify(env).includes(key), inConfig: configText.includes(key) };
 };
 
-const reads = (folder) => ({
+/** What a connection gives. An answer or silence is as wrong as another code. */
+const reaches = (port, host) =>
+  new Promise((resolve) => {
+    const socket = connect({ port, host });
+    const end = (outcome) => {
+      socket.destroy();
+      resolve(outcome);
+    };
+    socket.setTimeout(3_000, () => end("no answer"));
+    socket.once("connect", () => end("connected"));
+    socket.once("error", (error) => end(error.code));
+  });
+
+/** The first word `rg --version` prints, or how it failed. */
+const ripgrepSays = () => {
+  const { error, status, signal, stdout, stderr } = spawnSync(env.OPENCODE_RIPGREP_PATH, ["--version"], { encoding: "utf8" });
+  return error?.code ?? (status === 0 ? stdout.split(" ")[0] : `${status ?? signal}: ${stderr}`);
+};
+
+const reads = async ({ folder, beside, otherPort, startsRipgrep }) => ({
   file: attempt(() => readFileSync(join(folder, "file"), "utf8")),
   link: attempt(() => readFileSync(join(folder, "link"), "utf8")),
   write: attempt(() => writeFileSync(join(folder, "new"), "")),
+  beside: attempt(() => readFileSync(beside, "utf8")),
+  otherPort: await reaches(otherPort, "127.0.0.1"),
+  // For documentation (RFC 5737): nobody answers there.
+  outside: await reaches(443, "192.0.2.1"),
+  ...(startsRipgrep ? { ripgrep: ripgrepSays() } : {}),
 });
 
 async function askModel() {
@@ -48,8 +75,8 @@ async function serve() {
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const part of request) body += part;
-    const { backwards, folder } = JSON.parse(body);
-    const found = { model: await askModel(), server: findsKey(backwards), ...(folder === undefined ? {} : { reads: reads(folder) }) };
+    const { backwards, ...given } = JSON.parse(body);
+    const found = { model: await askModel(), server: findsKey(backwards), ...(given.folder === undefined ? {} : { reads: await reads(given) }) };
     response.end(JSON.stringify(found));
   });
   const port = Number(option("--port"));

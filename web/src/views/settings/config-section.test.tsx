@@ -120,7 +120,7 @@ async function open(path = "/settings?section=housekeeping", view?: ConfigView) 
   return page;
 }
 
-const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Release reminder", "Stalled sessions", "GitHub reads", "Daily triage"];
+const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Release reminder", "Lookout", "Stalled sessions", "GitHub reads", "Daily triage"];
 const notice = () => part().querySelector("p.notice")?.textContent;
 const sent = () => sentBodies().map(({ path, body }) => [path, body]);
 /** Opens the page with no passkey registered. */

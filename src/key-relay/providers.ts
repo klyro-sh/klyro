@@ -44,6 +44,7 @@ export const PROVIDERS: Readonly<Record<RelayProvider, Provider>> = {
 const ERROR_TYPES: Readonly<Record<number, string>> = {
   400: "invalid_request_error",
   401: "authentication_error",
+  402: "billing_error",
   403: "permission_error",
   413: "request_too_large",
   429: "rate_limit_error",

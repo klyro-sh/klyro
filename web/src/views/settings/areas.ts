@@ -42,6 +42,7 @@ export const HOUSEKEEPING_GROUPS = [
   { title: "Snapshots", about: "Copies of Klyro's state, and how long they are kept.", keys: ["snapshots.dir", "snapshots.keepDays"] },
   { title: "Updates", about: "How Klyro itself stays up to date.", keys: ["updates.channel", "updates.auto", "updates.intervalMinutes"] },
   { title: "Release reminder", about: "When Klyro reminds you that a release is due.", keys: ["releaseReminder.repo", "releaseReminder.afterDays", "releaseReminder.versionPullRequest"] },
+  { title: "Lookout", about: "Asks a model for the likely cause of a new or worse signal on System > Health.", keys: ["lookout.enabled"] },
   { title: "Stalled sessions", about: "What Klyro does when a session stops making progress.", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
   { title: "GitHub reads", about: "How Klyro stays within your GitHub limit.", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
   { title: "Daily triage", about: "The daily session that works on logged problems with Klyro, and the weekly scorecard.", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.repo"] },

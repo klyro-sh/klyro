@@ -123,6 +123,7 @@ describe("the blocks of Settings", () => {
     ["Janitor", "janitor.enabled"],
     ["Memory digest", "memoryDigest.enabled"],
     ["Release reminder", "releaseReminder.repo"],
+    ["Lookout", "lookout.enabled"],
   ])("leave the label %s to the control in the group", async (label, key) => {
     await open("housekeeping");
     const control = screen.getByLabelText(label);

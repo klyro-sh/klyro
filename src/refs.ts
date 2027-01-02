@@ -9,8 +9,8 @@
  *
  * GitHub tickets retain their bare keys. Linear tickets carry an explicit workspace and repo.
  */
-import { linearRefs } from "./linear/refs.js";
-import { githubRefs } from "./github/refs.js";
+import { linearAddressed, linearParts, linearRefs } from "./linear/refs.js";
+import { githubAddressedKey, githubRefs } from "./github/refs.js";
 import { safeText } from "./text.js";
 export { ChangeRefError, TicketRefError } from "./github/refs.js";
 
@@ -106,6 +106,24 @@ export function parseChangeRef(text: string): ChangeRef {
   return { kind: "change", provider: "github", key: githubRefs.parseChange(text) };
 }
 
+/** What an address names. On GitHub that is the issue and the pull request with the number, which it numbers together. */
+export type AddressedId = { readonly provider: "github"; readonly key: string } | { readonly provider: "linear"; readonly workspace: string; readonly id: string };
+
+/** Reads the address of an issue or a pull request on GitHub, or of an issue on Linear, whatever follows its number or id. */
+export function addressedId(text: string): AddressedId | undefined {
+  const key = githubAddressedKey(text);
+  if (key !== undefined) return { provider: "github", key };
+  const issue = linearAddressed(text);
+  return issue === undefined ? undefined : { provider: "linear", ...issue };
+}
+
+/** The workspace and the id of a Linear ticket, as `addressedId` gives them; undefined for a ticket of another tracker. */
+export function linearIssue(ref: TicketRef): { readonly workspace: string; readonly id: string } | undefined {
+  if (ref.provider !== "linear") return undefined;
+  const { workspace, id } = linearParts(ref.key);
+  return { workspace, id };
+}
+
 /** The ref as Klyro writes it in stored files and output: the bare key. */
 export function formatTicketRef(ref: TicketRef): string {
   return ref.key;
@@ -125,6 +143,19 @@ export function changeIdentity(ref: ChangeRef): string {
 
 export function sameTicket(a: TicketRef, b: TicketRef): boolean {
   return a.provider === b.provider && ticketIdentity(a) === ticketIdentity(b);
+}
+
+/**
+ * Whether two texts name the same ticket, by the rules of a ticket ref; false
+ * when either is none. A GitHub change is written as a ticket is, so two of
+ * those compare too; for parsed changes use `sameChange`.
+ */
+export function sameRef(a: string, b: string): boolean {
+  try {
+    return ticketIdentity(parseTicketRef(a)) === ticketIdentity(parseTicketRef(b));
+  } catch {
+    return false;
+  }
 }
 
 export function sameChange(a: ChangeRef, b: ChangeRef): boolean {

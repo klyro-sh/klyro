@@ -399,17 +399,17 @@ describe("the Board's checks", () => {
     expect(lines(boardHeadSpace(16))).toEqual([".now-tools no track under the head"]);
   });
 
-  it("boardPanelTop passes an open ticket level with the first block, and names one that is not and a missing part", () => {
+  it("boardPanelTop passes an open ticket level with the search field, and names one that is not and a missing part", () => {
     const page = (block: string, panel: string) => {
       layOut(`${block}${panel}`);
       return lines(boardPanelTop());
     };
-    const block = '<article class="now-board" data-box="0,116,600,124"></article>';
+    const block = '<div class="now-search" data-box="0,116,600,60"></div>';
     const panel = (top: number) => `<aside class="k-side-panel" data-box="620,${top},300,400"></aside>`;
     expect(page(block, panel(117))).toEqual([]);
-    expect(page(block, panel(100))).toEqual([".k-side-panel starts -16px from the top of the first track"]);
+    expect(page(block, panel(100))).toEqual([".k-side-panel starts -16px from the top of the search field"]);
     expect(page(block, "")).toEqual([".k-side-panel no open ticket"]);
-    expect(page("", panel(116))).toEqual([".k-side-panel no track beside the open ticket"]);
+    expect(page("", panel(116))).toEqual([".k-side-panel no search field beside the open ticket"]);
   });
 
   it("boardButtonText passes a button as wide as its text, and names one whose text is wider", () => {

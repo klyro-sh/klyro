@@ -3,7 +3,7 @@ import type { RunResult } from "../exec.js";
 import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
-import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
+import { isBlocking, NOT_PARSED_RULE, SCAN_COMMAND, SCAN_TOOLS, type ScanFinding, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 import { FILE_NAME } from "./stored-secrets.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
@@ -193,6 +193,15 @@ function storedSecretText(scan: ScanRecord | undefined): string | undefined {
 }
 
 /**
+ * What is wrong when a required scanner read none of a file: it did not do its
+ * work there, and no disposition stands in for it. Undefined for any other finding.
+ */
+export function requiredUnread(found: ScanFinding, requiredScanners: readonly ScannerName[]): string | undefined {
+  if (found.tool !== "semgrep" || found.rule !== NOT_PARSED_RULE || !requiredScanners.includes("semgrep")) return undefined;
+  return `semgrep could not parse ${found.file}; it is required (qualityGate.requiredScanners)`;
+}
+
+/**
  * Decides a kind's status from a parsed findings file and, for security,
  * the scan of the same head. Every finding in the file already has a
  * disposition (the schema makes sure); this adds what only the scan knows.
@@ -231,7 +240,9 @@ export function settle(input: {
           (f) => f.source === "scanner" && f.tool === found.tool && f.rule === found.rule && f.file === found.file && (f.line === undefined || f.line === found.line),
         );
         const where = `${found.tool} ${found.rule} at ${found.file}${found.line !== undefined ? `:${found.line}` : ""}`;
-        if (entry === undefined) problems.push(`${found.severity} ${where} is not settled; fix it and scan again, or record it with a disposition`);
+        const unread = requiredUnread(found, input.requiredScanners);
+        if (unread !== undefined) problems.push(unread);
+        else if (entry === undefined) problems.push(`${found.severity} ${where} is not settled; fix it and scan again, or record it with a disposition`);
         else if (entry.disposition.kind === "fixed") problems.push(`${entry.id}: ${where} is recorded as fixed but the scan of this head still finds it`);
       }
     }
