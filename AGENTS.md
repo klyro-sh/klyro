@@ -434,7 +434,18 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only eleven read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), `klyro doctor` and System > Health, to see that it opens, which keep only the number of values (`src/doctor-store.ts`), and seven to look for them: `klyro check scan` in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`).
+  `src/push/credentials.ts` keeps the owner's push keys in it.
+  Of the rest, only the readers named here read values from it.
+  `klyro egress serve` reads them to put them into requests (`src/egress/serve-secrets.ts`).
+  A blind pick on an `opencode` runtime reads one to call the provider with the owner's key (`src/runtimes/opencode/index.ts`).
+  A worker's start and restore read it to see that it opens, and keep only the names (`src/sessions/session-secrets.ts`).
+  `klyro doctor` and System > Health read it to see that it opens, and keep only the number of values (`src/doctor-store.ts`).
+  `klyro check scan` looks for the values in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, and `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three).
+  The check of every request that writes to GitHub or Linear looks for them through `outgoing.ts` (`src/github/client.ts` and `src/linear/tracker.ts` call it).
+  The check of the texts sessions hand to commands does so too (`src/commands/session-texts.ts`).
+  So does the check of a push's title (`src/push/title.ts`).
+  So does the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
@@ -650,7 +661,7 @@ In short:
 - One change per PR, with its changelog entry.
   The PR body says what changed and why, what was reviewed, the findings declined or deferred with their reason, and what was not verified on a real machine (real Claude Code, Docker, Tailscale, a phone).
 - A change of scope, behaviour or a security boundary updates SPEC.md in the same PR.
-- This file and `SPEC.md` hold one sentence per line, and this file's repository map one line per file, in the order of their paths, so that pull requests seldom conflict in them.
+- This file, `README.md` and `SPEC.md` hold one sentence per line, and this file's repository map one line per file, in the order of their paths, so that pull requests seldom conflict in them.
   `./zuke reflow` puts the sentences right.
 - Before a push, run the type check and the suites the change touches; the full check runs in CI, on every pull request:
   - Run `./zuke typecheck`, and after it `./node_modules/.bin/vitest run <files>` with every test file the change adds or edits, and the test files that import or name a source file it changes.

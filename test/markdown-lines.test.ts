@@ -223,6 +223,7 @@ const notReflowed = (files: readonly string[], textOf: (file: string) => string)
 describe("the documents of SENTENCE_PER_LINE", () => {
   it("hold one sentence per line", () => {
     expect(SENTENCE_PER_LINE).toContain("AGENTS.md");
+    expect(SENTENCE_PER_LINE).toContain("README.md");
     expect(SENTENCE_PER_LINE).toContain("SPEC.md");
     expect(notReflowed(SENTENCE_PER_LINE, read)).toEqual([]);
   });
