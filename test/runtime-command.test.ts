@@ -138,3 +138,52 @@ describe("safeCommand", () => {
     expect(await safeCommand(gone, "", roots, "x")).toEqual({ reason: `${gone} is not an executable file; set runtimes.x.command to the full path of one` });
   });
 });
+
+describe("the rule for comparing folders", () => {
+  /** A root's other name for each step of `fold` in `isProtectedPath`, and both steps at once. */
+  const NAMES: readonly (readonly [string, (path: string) => string])[] = [
+    ["letter case", (path) => path.toUpperCase()],
+    ["the data volume's prefix", (path) => `/System/Volumes/Data${path}`],
+    ["both", (path) => `/SYSTEM/volumes/DATA${path.toUpperCase()}`],
+  ];
+
+  it.each(NAMES)("is the one of isProtectedPath for a folder and a program in it: %s", async (_name, other) => {
+    const [root, safe] = [await folder("root"), await folder("safe")];
+    const bin = await folder("root", "bin");
+    const file = await program(bin);
+    const path = [root, bin, safe].join(delimiter);
+    expect(await safePath(path, [other(root)], "darwin")).toBe(safe);
+    expect(await safeCommand(file, "", [other(root)], "x", "darwin")).toEqual({ reason: `${file} is in a folder a session can write; set runtimes.x.command to a path outside them` });
+    expect(await safePath(path, [other(root)], "linux")).toBe(path);
+    expect(await safeCommand(file, "", [other(root)], "x", "linux")).toEqual({ file });
+  });
+
+  it.each(NAMES)("is the same for a link on the way: %s", async (_name, other) => {
+    const [root, bin, target] = [await folder("root"), await folder("bin"), await folder("target")];
+    await program(target);
+    const hop = join(root, "hop");
+    await symlink(target, hop);
+    await symlink(join(hop, "claude"), join(bin, "claude"));
+    const linked = join(home, "linked");
+    await symlink(hop, linked);
+    expect(await safeCommand("claude", bin, [other(root)], "x", "darwin")).toEqual({ reason: `claude is ${hop}, which a session can write` });
+    expect(await safePath([linked, target].join(delimiter), [other(root)], "darwin")).toBe(target);
+    expect(await safeCommand("claude", bin, [other(root)], "x", "linux")).toEqual({ file: join(bin, "claude") });
+    expect(await safePath(linked, [other(root)], "linux")).toBe(linked);
+  });
+
+  it.each(["darwin", "linux"] as const)("covers what is in the data volume's own folder when that is the root: %s", async (platform) => {
+    const command = "/System/Volumes/Data/klyro-test-gone/claude";
+    expect(await safeCommand(command, "", ["/System/Volumes/Data"], "x", platform)).toEqual({ reason: `${command} is in a folder a session can write; set runtimes.x.command to a path outside them` });
+  });
+
+  it.each(NAMES)("keeps a folder whose name only starts like the root's: %s", async (_name, other) => {
+    const root = await folder("root");
+    const beside = await folder("root-other");
+    const file = await program(beside);
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(await safePath(beside, [other(root)], platform), platform).toBe(beside);
+      expect(await safeCommand(file, "", [other(root)], "x", platform), platform).toEqual({ file });
+    }
+  });
+});

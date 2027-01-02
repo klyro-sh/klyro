@@ -410,7 +410,7 @@ What a check finds on `release`:
 
 ### Be reminded to release
 
-If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. It is off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
+If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. With `releaseReminder.versionPullRequest` on, Klyro also opens the pull request that sets the new version, which you merge. Both are off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
 
 ### Update by hand
 

@@ -17,6 +17,8 @@
  */
 import {
   ArtifactDownloadError,
+  BaseMovedError,
+  BranchExistsError,
   type BranchProtection,
   BranchNotFoundError,
   type ChangeCheck,
@@ -40,6 +42,7 @@ import {
   type DefaultBranchCiRun,
   type DownloadLimits,
   type DraftChange,
+  type FilesChange,
   type FindingThreadsRead,
   type HeadRun,
   type LinkedPull,
@@ -270,6 +273,9 @@ function serve({ pieces, holdBack, fails }: SeedDownload): Served {
   };
 }
 
+/** What `openFilesChange` asks a host for, in this order: the base branch, the new one, the commit, the new branch and the change. */
+export type FilesRequest = "base" | "look" | "commit" | "branch" | "change";
+
 export class FakeCodeHost implements CodeHost {
   readonly provider = "github" as const;
   readonly ownerLogin: string;
@@ -285,7 +291,14 @@ export class FakeCodeHost implements CodeHost {
   private readonly rerunIds: number[] = [];
   private nextId = 1;
   /** What happens to the next write: the host refuses it, or its answer is lost. */
-  private fault: { readonly refuse: string } | "lose-answer" | undefined;
+  private fault: { readonly refuse: string } | { readonly loseAnswerTo: "branch" | "change" | undefined } | undefined;
+  /** Every commit `openFilesChange` made, by its id, a commit without a branch too. */
+  readonly commits = new Map<string, FilesChange>();
+  /**
+   * Runs before each request of `openFilesChange` and after the last one: it
+   * may throw, as a failed request does, change the host, or wait.
+   */
+  during: (request: FilesRequest | "answer") => Promise<void> | void = () => {};
 
   constructor(options: { owner?: string; now?: string } = {}) {
     this.ownerLogin = options.owner ?? "owner";
@@ -410,6 +423,22 @@ export class FakeCodeHost implements CodeHost {
     this.repoOfTicket(at).branches.set(branch, HEAD);
   }
 
+  /** Puts a branch at a commit, in a repo that needs no ticket; without one, deletes the branch. */
+  setBranch(name: string, branch: string, sha?: string): void {
+    const { branches } = this.repoNamed(name.toLowerCase(), name);
+    if (sha === undefined) branches.delete(branch);
+    else branches.set(branch, sha);
+  }
+
+  branchesOf(name: string): string[] {
+    return [...(this.repos.get(name.toLowerCase())?.branches.keys() ?? [])].sort();
+  }
+
+  /** Changes a change as its author would on the host's own page. */
+  edit(ref: ChangeRef, fields: Partial<Pick<FakeChange, "state" | "draft" | "title" | "body">>): void {
+    Object.assign(this.get(ref), fields);
+  }
+
   /** The pushed commit is the change's last one, and has no checks yet. */
   moveHead(ref: ChangeRef, sha: string): void {
     const change = this.get(ref);
@@ -448,8 +477,8 @@ export class FakeCodeHost implements CodeHost {
     return [...this.rerunIds];
   }
 
-  loseNextAnswer(): void {
-    this.fault = "lose-answer";
+  loseNextAnswer(to?: "branch" | "change"): void {
+    this.fault = { loseAnswerTo: to };
   }
 
   refuseNextWrite(reason: string): void {
@@ -756,6 +785,36 @@ export class FakeCodeHost implements CodeHost {
     });
   }
 
+  async openFilesChange(name: string, change: FilesChange, signal: AbortSignal): Promise<ChangeRef> {
+    const { parent, branch, base, files, title, body } = change;
+    const repo = this.repoNamed(name.toLowerCase(), name);
+    const before = async (request: FilesRequest): Promise<void> => {
+      signal.throwIfAborted();
+      await this.during(request);
+      signal.throwIfAborted();
+    };
+    await before("base");
+    if (repo.branches.get(base) !== parent) throw new BaseMovedError(base);
+    await before("look");
+    if (repo.branches.has(branch)) throw new BranchExistsError(branch);
+    await before("commit");
+    const sha = (this.commits.size + 1).toString(16).padStart(40, "e");
+    this.commits.set(sha, structuredClone(change));
+    await before("branch");
+    this.write("once", `making the branch ${branch}`, () => {
+      if (repo.branches.has(branch)) throw new BranchExistsError(branch);
+      repo.branches.set(branch, sha);
+    }, "branch");
+    await before("change");
+    const ref = this.write("once", `opening a change from ${branch}`, () => {
+      const made = parseChangeRef(`${repo.name}#${this.nextNumber(name.toLowerCase())}`);
+      this.changes.set(changeIdentity(made), { ...this.blankChange(made), headSha: sha, lastCommitSha: sha, headRef: branch, baseRef: base, title, body, files: files.map(({ path }) => ({ filename: path, status: "modified" })) });
+      return made;
+    }, "change");
+    await this.during("answer");
+    return ref;
+  }
+
   async writeChangeBody(ref: ChangeRef, body: string): Promise<void> {
     this.write("plain", `writing the body of ${formatChangeRef(ref)}`, () => {
       this.get(ref).body = body;
@@ -849,12 +908,14 @@ export class FakeCodeHost implements CodeHost {
   /**
    * Runs one write, once. A refused one is not run. One whose answer is lost
    * is run and then fails: as unconfirmed where the interface says the write is
-   * sent once.
+   * sent once. `part` names a write of `openFilesChange`; an answer to lose that
+   * names another one waits for it.
    */
-  private write<T>(sent: "once" | "plain", what: string, run: () => T): T {
+  private write<T>(sent: "once" | "plain", what: string, run: () => T, part?: "branch" | "change"): T {
     const { fault } = this;
+    if (fault !== undefined && "loseAnswerTo" in fault && fault.loseAnswerTo !== undefined && fault.loseAnswerTo !== part) return run();
     this.fault = undefined;
-    if (typeof fault === "object") throw new Error(`fake code host: ${what} was refused: ${fault.refuse}`);
+    if (fault !== undefined && "refuse" in fault) throw new Error(`fake code host: ${what} was refused: ${fault.refuse}`);
     const result = run();
     if (fault === undefined) return result;
     const lost = `the answer to ${what} was lost`;

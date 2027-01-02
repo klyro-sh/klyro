@@ -23,7 +23,7 @@ import type { NeedRelease } from "./web/shared.js";
 const MAX_LISTED = 20;
 const MAX_VERSION = 64;
 /** A larger package.json counts as one without a version, and its content is not read. */
-const MAX_PACKAGE_BYTES = 1024 * 1024;
+export const MAX_PACKAGE_BYTES = 1024 * 1024;
 const FIRST_VERSION = "0.1.0";
 /** Stands in place of the text of an entry that cannot be read. */
 const UNREADABLE = "This changelog entry cannot be read.";
@@ -31,15 +31,16 @@ const UNREADABLE = "This changelog entry cannot be read.";
 /** Whom a change is credited to: its pull request, or a direct push's short commit id. */
 export const CREDIT = /^(?:#[1-9]\d{0,15}|[0-9a-f]{7})$/;
 
-const isVersion = (text: string): boolean => versionOf(`v${text}`) !== undefined;
-const version = z.string().max(MAX_VERSION).refine(isVersion);
+/** Whether a text is the name of a release without its `v`, and no longer than the record holds. */
+export const isVersion = (text: string): boolean => text.length <= MAX_VERSION && versionOf(`v${text}`) !== undefined;
+const version = z.string().refine(isVersion);
 const releaseTag = z
   .string()
   .max(MAX_VERSION + 1)
   .refine((tag) => versionOf(tag) !== undefined);
 
 /** The branch a release is cut from; CI on a commit counts only when a push to it started the run. */
-const BRANCH = "main";
+export const BRANCH = "main";
 /** Only the newest commits of the branch are looked at for one to tag. */
 const MAX_COMMITS = 20;
 /** Of so many CI runs one step reads the jobs. */
@@ -77,6 +78,15 @@ const toTagSchema = z.discriminatedUnion("found", [
 ]);
 type ToTag = z.infer<typeof toTagSchema>;
 
+/** The pull request that sets the version (release-pull.ts), or why there is none. */
+export const versionPullSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("open"), number: z.number().int().positive(), version, draft: z.boolean() }),
+  /** A branch with the name Klyro would use is there, without an open pull request of Klyro's. */
+  z.strictObject({ state: z.literal("branch") }),
+  z.strictObject({ state: z.literal("not-prepared"), cause: z.enum(["github", "files"]) }),
+]);
+export type VersionPull = z.infer<typeof versionPullSchema>;
+
 /** The details as `release-reminder.json` holds them. */
 export const releaseDetailsSchema = z.strictObject({
   version,
@@ -100,6 +110,8 @@ export const releaseDetailsSchema = z.strictObject({
   more: z.number().int().min(0),
   /** Absent while the branch lacks the version, and when it could not be worked out. One that does not parse is dropped alone. */
   toTag: toTagSchema.optional().catch(undefined),
+  /** Absent once the branch has the version, and while `releaseReminder.versionPullRequest` is off. One that does not parse is dropped alone. */
+  versionPull: versionPullSchema.optional().catch(undefined),
 });
 export type ReleaseDetails = z.infer<typeof releaseDetailsSchema>;
 
@@ -151,11 +163,11 @@ export async function releaseDetails(deps: ReleaseDeps, last: LastRelease, added
 const NOT_READ = "GitHub could not be read, so the commit to tag is not known";
 const NOT_WORKED_OUT = { failed: "the commit to tag could not be worked out", bug: "the commit to tag could not be worked out, by an error in Klyro" } as const;
 
-/** The sign-in or a read of CI failed or took too long. It holds nothing of the error behind it, which is never shown. */
-class Unread extends Error {}
+/** The sign-in or a read of GitHub failed or took too long. It holds nothing of the error behind it, which is never shown. */
+export class Unread extends Error {}
 
 /** What `work` gives; any error of it is one of a read. */
-async function reading<T>(work: () => Promise<T>): Promise<T> {
+export async function reading<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch {
@@ -250,7 +262,7 @@ async function packageBlobs(deps: ReleaseDeps, trees: readonly string[]): Promis
 }
 
 /** Ends `work` after the limit, whether or not the open call has ended, and aborts its signal. */
-async function withinLimit<T>(after: After, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withinLimit<T>(after: After, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const limit = new AbortController();
   let cancel = (): void => {};
   const late = new Promise<never>((_, reject) => {
@@ -373,12 +385,12 @@ function versionIn(text: string): string | undefined {
 }
 
 /** The details as the Inbox item gives them. `release` is the tag of the last valid release, when there is one. */
-export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more, toTag }: ReleaseDetails, release: string | undefined): NeedRelease {
+export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more, toTag, versionPull }: ReleaseDetails, release: string | undefined): NeedRelease {
   const commands = onMain && toTag?.found === "commit" && !toTag.newerTag ? tagCommands(version, toTag.commit, release) : undefined;
   return {
     version,
     sentences: [
-      onMain ? `package.json on main has version ${version} already.` : `First set version ${version} in package.json on main, by a pull request.`,
+      ...(onMain ? [`package.json on main has version ${version} already.`] : versionSentences(version, versionPull)),
       ...(notOnRemote !== undefined ? [`The tag ${notOnRemote} is in Klyro's clone and not on GitHub, and its number counts as used.`] : []),
       ...(onMain ? toTagSentences(toTag) : []),
       ...(commands !== undefined ? COMMAND_WORDS : []),
@@ -388,6 +400,28 @@ export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more
     entries,
     more,
   };
+}
+
+/** What still has to happen before the branch has the version, by what the last check found of Klyro's pull request for it. */
+function versionSentences(version: string, pull: VersionPull | undefined): string[] {
+  const first = `First set version ${version} in package.json on main, by a pull request.`;
+  if (pull === undefined) return [first];
+  if (pull.state === "branch") {
+    return [first, `The branch version-${version} is on GitHub without an open pull request of yours into main: delete it so that Klyro makes a new one, or look at what it holds and open one from it.`];
+  }
+  if (pull.state === "not-prepared") {
+    return [
+      first,
+      pull.cause === "github"
+        ? "GitHub could not be read or did not confirm the pull request for it, and the next check looks again."
+        : "Klyro cannot set the version in the files of this commit, so it has to be set by hand.",
+    ];
+  }
+  if (pull.version !== version) return [first, `Pull request #${pull.number} is open for version ${pull.version}, and Klyro prepares one for ${version} once it is closed.`];
+  return [
+    `Pull request #${pull.number} is the one for version ${version} and still has to merge: look at its files, and merge it on GitHub once its review and checks pass.`,
+    ...(pull.draft ? ["It is a draft, so mark it ready for review first."] : []),
+  ];
 }
 
 /** What the owner must know before running the commands. */

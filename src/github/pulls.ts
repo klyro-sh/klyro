@@ -9,8 +9,8 @@ import { type BotReview, type GqlRollup, newestCheckTime, newestEpoch, rollupChe
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingComment, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import { BaseMovedError, BranchExistsError, BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FilesChange, FindingReview, FindingThread, FindingComment, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 import { NotSentError } from "../secret-store/outgoing.js";
 
@@ -440,19 +440,82 @@ export async function openDraftPull(client: GitHubClient, at: TicketRef, draft: 
   } catch (error) {
     throw writeFailure(error);
   }
+  return openedPull(owner, repo, number);
+}
+
+/** The pull request GitHub's answer to a create call names. */
+function openedPull(owner: string, repo: string, number: unknown): ChangeRef {
   if (!Number.isSafeInteger(number)) throw new ChangeWriteUnconfirmedError("the answer was cut short");
   return changeFromParts({ owner, repo, number: number as number });
 }
 
-/** Whether the repo has exactly this branch: GitHub answers a renamed branch's old name with the new one. */
+/** Whether the repo has exactly this branch. */
 async function hasBranch(client: GitHubClient, owner: string, repo: string, branch: string): Promise<boolean> {
+  return (await readBranch(client, { owner, repo, branch })) !== undefined;
+}
+
+/** GitHub's answer about exactly this branch, or undefined without one: it answers a renamed branch's old name with the new one. */
+async function readBranch(client: GitHubClient, at: { readonly owner: string; readonly repo: string; readonly branch: string }, signal?: AbortSignal): Promise<unknown> {
   try {
-    const { data } = await client.rest.repos.getBranch({ owner, repo, branch });
-    return data.name === branch;
+    const { data } = await client.rest.repos.getBranch({ ...at, ...(signal !== undefined ? { request: { signal } } : {}) });
+    return data.name === at.branch ? data : undefined;
   } catch (error) {
-    if ((error as { status?: number }).status === 404) return false;
+    if ((error as { status?: number }).status === 404) return undefined;
     throw error;
   }
+}
+
+/** The commit a branch is at, and that commit's tree. */
+const branchTipSchema = z.object({ commit: z.object({ sha: z.string(), commit: z.object({ tree: z.object({ sha: z.string() }) }) }) });
+const madeSchema = z.object({ sha: z.string() });
+
+/**
+ * Opens a pull request from files alone, through GitHub's git routes. The
+ * commit names no author, so GitHub credits the signed-in account. No write is
+ * repeated, and the signal is looked at before each request.
+ */
+export async function openFilesPull(client: GitHubClient, { owner, repo }: { readonly owner: string; readonly repo: string }, change: FilesChange, signal: AbortSignal): Promise<ChangeRef> {
+  const { parent, branch, base, files, message, title, body } = change;
+  const once = { owner, repo, request: { retries: 0, noRateLimitRetry: true, signal } };
+  const branchThere = async (): Promise<boolean> => {
+    signal.throwIfAborted();
+    return (await readBranch(client, { owner, repo, branch }, signal)) !== undefined;
+  };
+
+  signal.throwIfAborted();
+  const read = await readBranch(client, { owner, repo, branch: base }, signal);
+  if (read === undefined) throw new BranchNotFoundError(base);
+  const tip = branchTipSchema.safeParse(read);
+  if (!tip.success) throw unexpectedShape("branch", `${owner}/${repo}`);
+  if (tip.data.commit.sha !== parent) throw new BaseMovedError(base);
+  if (await branchThere()) throw new BranchExistsError(branch);
+
+  // Neither a tree nor a commit shows to anyone until a branch leads to it.
+  signal.throwIfAborted();
+  const tree = await client.rest.git.createTree({ ...once, base_tree: tip.data.commit.commit.tree.sha, tree: files.map(({ path, text }) => ({ path, mode: "100644", type: "blob", content: text })) });
+  signal.throwIfAborted();
+  const commit = await client.rest.git.createCommit({ ...once, message, tree: madeSchema.parse(tree.data).sha, parents: [parent] });
+  const { sha } = madeSchema.parse(commit.data);
+
+  signal.throwIfAborted();
+  try {
+    await client.rest.git.createRef({ ...once, ref: `refs/heads/${branch}`, sha });
+  } catch (error) {
+    const failure = writeFailure(error);
+    // GitHub refused it: most often since another machine made the branch after the look above.
+    const refused = !(failure instanceof ChangeWriteUnconfirmedError) && !(failure instanceof NotSentError);
+    if (refused && (await branchThere().catch(() => false))) throw new BranchExistsError(branch);
+    throw failure;
+  }
+  signal.throwIfAborted();
+  let number: unknown;
+  try {
+    const { data } = await client.rest.pulls.create({ ...once, head: branch, base, title, body, draft: false });
+    number = data.number;
+  } catch (error) {
+    throw writeFailure(error);
+  }
+  return openedPull(owner, repo, number);
 }
 
 /** A PR's changed files with their patches (GitHub returns at most 3000 files). */
