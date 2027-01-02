@@ -312,17 +312,24 @@ describe("a worker that waits for a secret the owner added", () => {
     expect(await w.acted()).toBe("added");
   });
 
-  it.each<[string, (w: World) => unknown]>([
-    ["works", (w) => w.activity("prompt")],
-    ["shows a permission menu", (w) => w.activity("notification", { kind: "permission_prompt" })],
-    ["has not passed the check of its hooks", async (w) => writeFile(canaryRecordFile(w.dir, W), JSON.stringify({ version: 1, startedAt: (await w.record()).startedAt, nonce: "0".repeat(16), prompt: "go", state: "pending", tries: 1 }))],
-  ])("is not restarted while it %s", async (_what, begin) => {
+  const canary = async (w: World, state: string) => writeFile(canaryRecordFile(w.dir, W), JSON.stringify({ version: 1, startedAt: (await w.record()).startedAt, nonce: "0".repeat(16), prompt: "go", state, tries: 1 }));
+  const stop = (w: World) => w.activity("stop");
+  it.each<[string, (w: World) => unknown, (w: World) => unknown]>([
+    ["works", (w) => w.activity("prompt"), stop],
+    ["waits on its manager", (w) => w.activity("worker-ask"), stop],
+    ["shows a permission menu", (w) => w.activity("notification", { kind: "permission_prompt" }), stop],
+    ["has not passed the check of its hooks", (w) => canary(w, "pending"), (w) => canary(w, "passed")],
+  ])("is not restarted while it %s, and restarted after", async (_what, begin, end) => {
     const w = await world();
     await w.added(OPENAI);
     await begin(w);
     await w.run();
     await untouched(w);
     expect(await w.failures()).toEqual([]);
+    await end(w);
+    await w.settle();
+    expect(w.calls).toEqual(["kill", "new"]);
+    expect(await w.acted()).toBe("added");
   });
 
   it("is still reported when it waits at a permission menu", async () => {
@@ -577,6 +584,18 @@ describe("a secret the start would lack", () => {
     expect(failures).toHaveLength(1);
     expect(failures[0]?.detail).toContain(named);
     expect(JSON.stringify(await w.events.read(parseTicketRef(TRACK)))).not.toContain("hidden-one");
+  });
+
+  it("names no other secret when the entry does not count because of one", async () => {
+    const w = await world();
+    await w.added(OPENAI);
+    w.ready(STRIPE);
+    w.environments.answer = { ...w.environments.answer, refused: [{ secret: "openai", why: "the secret stripe has the same variable" }] } as typeof w.environments.answer;
+    await w.run();
+    await w.settle();
+    await untouched(w);
+    expect((await w.failures()).map((e) => e.detail)).toEqual([expect.stringContaining(": the entry of openai in prod does not count; the Environments page says why.")]);
+    expect(JSON.stringify(await w.events.read(parseTicketRef(TRACK)))).not.toContain("stripe");
   });
 
   it.each<[string, (w: World) => unknown, string]>([

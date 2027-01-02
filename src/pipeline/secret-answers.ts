@@ -190,8 +190,10 @@ class SecretAnswerStep {
       for (const answer of due) if (await this.has(worker, answer)) had.add(answer);
       if (had.size < due.length) {
         for (const answer of due) {
-          const lacks = (await secretReadiness(this.deps.secrets, answer)).missing;
-          if (lacks.length > 0) missing.set(answer, lacks.join("; "));
+          const { missing: lacks, found } = await secretReadiness(this.deps.secrets, answer);
+          // The store's own reason stays out: it can name another secret.
+          const refused = found.kind === "environment" && found.refused.some(({ secret }) => secret === answer.secret);
+          if (lacks.length > 0) missing.set(answer, refused ? `the entry of ${answer.secret} in ${found.name} does not count; the Environments page says why` : lacks.join("; "));
         }
       }
     } catch (error) {
