@@ -31,10 +31,16 @@ export interface OutgoingCheck {
 /** The form each stored secret was found in, by its name. */
 export type FoundSecrets = ReadonlyMap<string, SecretForm>;
 
+/** How a look treats the store. */
+export interface LookOptions {
+  /** Reads the store also when every text is too short to hold a value, so that an answer always means that the store could be read. */
+  readonly alwaysRead?: boolean;
+}
+
 /** The check, and what else asks whether a text holds a stored value. */
 export interface StoredSecretCheck extends OutgoingCheck {
   /** What a payload holds, at any depth; or why the store could not be read, in words that hold no value. */
-  look(payload: unknown): Promise<{ readonly found: FoundSecrets } | { readonly unread: string }>;
+  look(payload: unknown, options?: LookOptions): Promise<{ readonly found: FoundSecrets } | { readonly unread: string }>;
   /** The text with a fixed marker (forms.ts) in place of each line that holds a value, or for all of it when a value spans lines. As it was, with the reason, when the store could not be read. */
   cleanLines(text: string): Promise<{ readonly text: string; readonly unread?: string }>;
 }
@@ -94,8 +100,8 @@ export function createOutgoingCheck({ store, clock, placeholderNames }: Outgoing
   };
 
   /** The stored values these texts could hold: undefined when there are none. */
-  const valuesIn = async (texts: readonly string[]): Promise<{ readonly stored: StoredValues | undefined } | { readonly unread: string }> => {
-    if (texts.every((text) => text.length < SHORTEST_VALUE)) return { stored: undefined };
+  const valuesIn = async (texts: readonly string[], alwaysRead = false): Promise<{ readonly stored: StoredValues | undefined } | { readonly unread: string }> => {
+    if (!alwaysRead && texts.every((text) => text.length < SHORTEST_VALUE)) return { stored: undefined };
     try {
       return { stored: await storedValues() };
     } catch (error) {
@@ -104,9 +110,9 @@ export function createOutgoingCheck({ store, clock, placeholderNames }: Outgoing
     }
   };
 
-  const look: StoredSecretCheck["look"] = async (payload) => {
+  const look: StoredSecretCheck["look"] = async (payload, { alwaysRead = false } = {}) => {
     const texts = stringsIn(payload).filter((text) => text.length >= SHORTEST_VALUE);
-    const values = await valuesIn(texts);
+    const values = await valuesIn(texts, alwaysRead);
     if ("unread" in values) return values;
     const found = new Map<string, SecretForm>();
     const { stored } = values;

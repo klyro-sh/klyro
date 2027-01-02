@@ -37,6 +37,8 @@ export const EVENT_TYPES = [
   "section-changed",
   /** A worker asked its manager with `klyro worker ask`. */
   "worker-question",
+  /** A worker asked the owner for a secret with `klyro worker need-secret`; the manager checks the need. Once per request. */
+  "secret-requested",
   /** A worker waits on a permission prompt or a question in its own screen. */
   "worker-waiting",
   /** A worker ended its turn while its ticket is still working with no ready PR. */

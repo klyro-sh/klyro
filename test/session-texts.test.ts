@@ -130,6 +130,7 @@ const WITH_TEXT: Readonly<Record<string, (text: string) => readonly string[]>> =
   remember: (t) => ["remember", "o/r", t],
   forget: (t) => ["forget", "o/r", "M-abc123", "--reason", t],
   "worker ask": (t) => ["worker", "ask", t],
+  "worker need-secret": (t) => ["worker", "need-secret", "stripe", "--host", "api.example.com", "--why", t],
   "decision ask-again": (t) => ["decision", "ask-again", "d1", "--reason", t],
   "decision ask-finding": (t) => ["decision", "ask-finding", "o/r#2", "9k2m", "--reason", t],
   "decision withdraw": (t) => ["decision", "withdraw", "d1", "--reason", t],
@@ -140,7 +141,7 @@ const WITH_TEXT: Readonly<Record<string, (text: string) => readonly string[]>> =
   "session start": (t) => ["session", "start", "worker", "o/r#2", "--prompt", t],
   "session send": (t) => ["session", "send", S, t],
 };
-const envOf = (name: string) => (name === "worker ask" ? WORKER : {});
+const envOf = (name: string) => (name.startsWith("worker ") ? WORKER : {});
 
 describe("a text that holds a stored secret", () => {
   it("has a sample for every checked command", () => {

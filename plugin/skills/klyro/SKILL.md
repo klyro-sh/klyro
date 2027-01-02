@@ -68,6 +68,7 @@ Run `klyro <command> --help` for each command's options.
 | Comment on your own PR, or answer and resolve one of its review threads (a worker only) | `klyro change comment --body-file <file> [--fixed <id>]`, `klyro change reply <thread> --body-file <file> [--fixed]`, `klyro change resolve <thread>` |
 | Read a ticket's text and comments, without its brief (a worker only) | `klyro worker issue [ticket]` |
 | List the secrets you can use, with each one's variable, header and hosts, never a value, and the broker commands you can run with `klyro worker run`, with each one's arguments (a worker only) | `klyro worker secrets [--json]` |
+| Ask the owner for a secret you lack at a host; it gives nothing by itself (a worker only) | `klyro worker need-secret <name> --host <host> --why '<text>'` |
 | Run a broker command: a program the owner signed, which runs outside the sandbox with a secret (a worker only) | `klyro worker run <name> [argument...]` |
 | Read any issue's text and comments the same way (not for a worker); `--trusted` prints only the failure reports of CI and the owner's comments | `klyro ticket text <issue>` |
 | Open an issue for work your ticket leaves out (a worker only) | `klyro worker follow-up --title '...' --body-file <file>` |

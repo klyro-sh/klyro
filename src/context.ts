@@ -22,6 +22,7 @@ import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
+import { secretRequestGate } from "./sessions/need-secret.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { askOnce, type OneShotDeps } from "./one-shot-ask.js";
@@ -756,6 +757,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
+    secretRequests: secretRequestGate({ environments: environmentStore(deps), store: secretStore(deps), look: (note, options) => outgoingCheck(deps).look(note, options) }),
     blindPick: (decision) => runBlindPick(decision, oneShot(deps, config, "blind-pick")),
     url: inboxUrl(config),
     now: () => clock.now(),

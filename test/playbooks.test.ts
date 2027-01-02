@@ -473,6 +473,10 @@ describe("brief lines", () => {
     const row = spec.split("\n").find((line) => line.startsWith("| klyro-sh/klyro#1191 |"));
     expect(row).toContain(", built:");
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    expect(worker).toContain("`klyro worker need-secret <name> --host <host> --why '<");
+    expect(manager.split("\n").find((line) => line.startsWith("| `secret-requested` |"))).toContain("klyro decision withdraw <id>");
+    for (const text of ["klyro session stop <session> --keep-worktree", "klyro ticket status <ticket> held"]) expect(manager.slice(manager.indexOf("**A worker's request for a secret**"))).toContain(text);
+    expect(spec.split("\n").find((line) => line.startsWith("| klyro-sh/klyro#332 |"))).toContain(", built:");
     const openPr = worker.slice(worker.indexOf("## 3. Open the PR"), worker.indexOf("## 4."));
     expect(openPr).toContain("## Rollback");
     expect(listLines.some((line) => line.includes("ships: none") && line.includes("high"))).toBe(true);
@@ -1418,8 +1422,8 @@ describe("guardBash", () => {
     const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro forget o/r M-000000 --reason ", "klyro friction add --what ", "klyro remember o/r ", "klyro worker ask ", "klyro worker report --file "];
     const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id", "/x/^y", "a#b"];
 
-    it("lists the six commands in one place, and checks each one it lists", () => {
-      expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask", "worker report"]);
+    it("lists the seven commands in one place, and checks each one it lists", () => {
+      expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask", "worker need-secret", "worker report"]);
       for (const command of FREE_TEXT_COMMANDS) expect(guardBash(`klyro ${command} *(e:id:)`, "worker"), command).toBe(REASON);
     });
 

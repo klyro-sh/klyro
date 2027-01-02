@@ -272,6 +272,7 @@ async function openCodeRun({ reads = false, stay = false, ripgrep }: { reads?: b
         system: "You answer.",
         prompt: JSON.stringify({ backwards: [...OPENCODE_KEY].reverse().join(""), stay, ...(reads ? { folder, beside, otherPort: other.port, startsRipgrep: ripgrep !== undefined } : {}) }),
         read: reads ? { folder, ripgrep: ripgrep?.file ?? "/usr/bin/true", libraries: ripgrep?.libraries ?? [] } : null,
+        path: process.env.PATH ?? "",
         stateDir,
         timeoutMs: 25_000,
       },
