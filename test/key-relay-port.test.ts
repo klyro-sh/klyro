@@ -540,6 +540,23 @@ describe("a session", () => {
     }
   });
 
+  it.each([
+    ["anthropic", "messages", JSON.stringify({ ...REQUEST, model: "made-up-model" })],
+    ["openai", "responses", JSON.stringify({ model: "made-up-model", max_output_tokens: 100, store: false, input: [{ role: "user", content: "hi" }] })],
+  ] as const)("refuses a wrong model for %s in a session", async (name, path, body) => {
+    const { sent, request } = await provider(complete);
+    for (const [relay, served] of [[await openSession({ request, provider: name }), "this session"], [await start({ request, provider: name }), "this run"]] as const) {
+      const program = await send(relay, whole(`${relay.basePath}/${path}`, body));
+      expect(program.status).toBe(400);
+      const message = `The key relay refused the request: model is not the model of ${served}`;
+      expect(JSON.parse(program.body)).toEqual(name === "anthropic"
+        ? { type: "error", error: { type: "invalid_request_error", message } }
+        : { error: { message, type: "invalid_request_error", param: null, code: null } });
+      expect(program.body).not.toContain("made-up-model");
+    }
+    expect(sent).toHaveLength(0);
+  });
+
   it("passes the first bytes on before the provider has sent the rest", async () => {
     const { arrived, request } = await provider(begin);
     const relay = await openSession({ request });

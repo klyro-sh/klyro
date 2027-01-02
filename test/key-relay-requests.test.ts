@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { refuseAnthropic, refuseOpenai } from "../src/key-relay/requests.js";
 
-const RULES = { model: "the-model", outputTokens: 32_000 };
+const RULES = { model: "the-model", served: "this run" as const, outputTokens: 32_000 };
 /** Stands where a value goes that no reason may repeat. */
 const PRIVATE = "https://private.example/reviewed-code";
 
@@ -257,4 +257,16 @@ describe("a request to OpenAI", () => {
     ["an item type named constructor", item({ type: "constructor" }), '"constructor"'],
     ["an item type named __proto__", item({ type: "__proto__" }), '"__proto__"'],
   ]);
+});
+
+it("names what each provider's relay serves when the model is wrong", () => {
+  const cases = [
+    [refuseAnthropic, anthropic] as const,
+    [refuseOpenai, openai] as const,
+  ];
+  for (const [refuse, body] of cases) {
+    for (const served of ["this run", "this session"] as const) {
+      expect(refuse(set(body, ["model"], PRIVATE), { ...RULES, served })).toBe(`model is not the model of ${served}`);
+    }
+  }
 });
