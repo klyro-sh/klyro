@@ -441,7 +441,16 @@ describe("klyro check scan", () => {
   });
 
   it("fails where semgrep could not parse a file it does not name", async () => {
-    expect(await semgrepOn({ ...SEMGREP_UNPARSED, path: undefined, level: "error" })).toMatchObject({ status: "error", findings: [] });
+    for (const level of ["warn", "error"]) {
+      expect(await semgrepOn({ ...SEMGREP_UNPARSED, path: undefined, level }), level).toMatchObject({
+        status: "error",
+        detail: expect.stringContaining("it could not scan a file it does not name (Syntax error at line test/admin.test.ts:1)"),
+        findings: [],
+      });
+    }
+  });
+
+  it("fails where a semgrep rule ran out of time beside a file it could not parse", async () => {
     expect(await semgrepOn(SEMGREP_UNPARSED, SEMGREP_TIMEOUT)).toMatchObject({ status: "error", findings: [] });
   });
 

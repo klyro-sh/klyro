@@ -634,9 +634,9 @@ export function parseSemgrep(stdout: string, clean = asItIs): SemgrepOutput {
       unparsed.add(e.path);
       continue;
     }
-    if (e.path === undefined && kind !== "PartialParsing" && !atError) continue;
+    if (e.path === undefined && !PARSE_ERRORS.has(kind) && !atError) continue;
     const message = e.message === undefined ? undefined : firstLine(clean(e.message));
-    failed.push({ target: e.path || (kind === "PartialParsing" ? NO_FILE : "its rules"), kind, ...(e.rule_id !== undefined && { rule: clean(e.rule_id) }), ...(message !== undefined && message !== "" && { message }) });
+    failed.push({ target: e.path || (PARSE_ERRORS.has(kind) ? NO_FILE : "its rules"), kind, ...(e.rule_id !== undefined && { rule: clean(e.rule_id) }), ...(message !== undefined && message !== "" && { message }) });
   }
   const findings: ScanFinding[] = data.results.map((r) => ({
     tool: "semgrep",
@@ -654,6 +654,9 @@ export function parseSemgrep(stdout: string, clean = asItIs): SemgrepOutput {
 const NOT_PARSED = "semgrep could not parse this file and scanned none of it: read all the PR's changes to it for what the scan would have caught";
 
 const NO_FILE = "a file it does not name";
+
+/** The types semgrep gives a file it could not parse in part, or at all. */
+const PARSE_ERRORS = new Set(["PartialParsing", "Syntax error"]);
 
 /** The lines a PartialParsing error names; none when its places do not read. */
 function partialLines(places: unknown): number[] {
