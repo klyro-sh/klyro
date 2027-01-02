@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmod, link, mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -7,6 +7,7 @@ import { bundleFile } from "../src/egress/authority-files.js";
 import { EnvironmentStore } from "../src/environments/store.js";
 import { type KlyroPaths, resolvePaths } from "../src/paths.js";
 import { parseTicketRef } from "../src/refs.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
 import { SHELL_PREAMBLE } from "../src/runtimes/claude-code/shell.js";
 import { content, entry, part, put, tokenOf } from "./egress-serve-fakes.js";
 import { closedSecretStore } from "./fake-secret-store.js";
@@ -51,10 +52,14 @@ interface HookOptions {
   readonly times?: number;
   readonly role?: string;
   readonly source?: string;
+  /** More of the session's environment, such as its `HOME`. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** The account's home folder. */
+  readonly home?: string;
 }
 
 /** Runs the hook on `file`, `times` times, for a session whose egress file holds `egress`; gives what it printed. The secret store stays closed. */
-async function hook(file: string, { egress = content(SESSION, EGRESS_PORT), mode = 0o600, session = SESSION, stateDir, paths: given, times = 1, role = "worker", source = "startup" }: HookOptions = {}): Promise<string> {
+async function hook(file: string, { egress = content(SESSION, EGRESS_PORT), mode = 0o600, session = SESSION, stateDir, paths: given, times = 1, role = "worker", source = "startup", env = {}, home }: HookOptions = {}): Promise<string> {
   const closed = closedSecretStore();
   const paths = given !== undefined ? given : stateDir === undefined ? await tempPaths() : resolvePaths({ KLYRO_CONFIG_DIR: join(await tempDir(), "config"), KLYRO_STATE_DIR: stateDir });
   if (egress !== null) await put(paths.stateDir, SESSION, egress, mode);
@@ -63,7 +68,8 @@ async function hook(file: string, { egress = content(SESSION, EGRESS_PORT), mode
   for (let i = 0; i < times; i++) {
     await buildProgram({
       paths,
-      env: { KLYRO_SESSION: session, KLYRO_ROLE: role, KLYRO_REF: "o/r#2", CLAUDE_ENV_FILE: file },
+      env: { KLYRO_SESSION: session, KLYRO_ROLE: role, KLYRO_REF: "o/r#2", CLAUDE_ENV_FILE: file, ...env },
+      ...(home === undefined ? {} : { home }),
       clock: new FakeClock(0),
       run: fakeRunner(() => undefined).run,
       out: note,
@@ -300,6 +306,63 @@ describe("the start text", () => {
     await link(file, `${file}-second`);
     expect(await hook(file, { paths, egress: WITH_TWO })).not.toContain("- Secrets:");
     expect(await read(file)).toBe(SHELL_PREAMBLE);
+  });
+
+  describe("for an environment with broker commands", () => {
+    /** A worker on the track, with Klyro's default folders under the account's home, whose environment `prod` has one broker command and no secret. */
+    async function brokerWorld() {
+      const home = await tempDir();
+      const paths = resolvePaths({}, home);
+      const owner = await signedEnvironments(paths);
+      await owner.store.create("prod");
+      await owner.putCommand("prod", { command: "orders", program: "/opt/homebrew/bin/psql", args: [], variables: [{ variable: "DATABASE_URL", secret: "db-url" }] });
+      await owner.bind("prod");
+      const registry = join(paths.stateDir, "sessions.json");
+      const worktree = join(paths.stateDir, "worktrees", "acme", "app", "2");
+      await new SessionRegistry(registry).put({ name: SESSION, role: "worker", ref: "acme/app#2", track: "acme/app#1", cwd: worktree, worktree: { repoDir: home, path: worktree, branch: "klyro/2" }, startedAt: "2026-12-10T12:00:00.000Z" });
+      const options: HookOptions = { paths, home, env: { HOME: home, KLYRO_REF: "acme/app#2" } };
+      return { ...owner, options, registry };
+    }
+    type BrokerWorld = Awaited<ReturnType<typeof brokerWorld>>;
+    const SECRETS = "- Ticket: acme/app#2.\n- Secrets: `klyro worker secrets` lists yours.\n";
+
+    it("points a worker with a command and no secret to the list, reads the environments once, and leaves the shell's lines as they are", async () => {
+      const { options } = await brokerWorld();
+      const asked = vi.spyOn(EnvironmentStore.prototype, "forTicket");
+      const file = await newFile();
+      expect(textOf(await hook(file, options))).toContain(SECRETS);
+      expect(asked).toHaveBeenCalledOnce();
+      expect(await read(file)).toBe(SHELL_PREAMBLE + (await linesOf({})));
+    });
+
+    it("points to it also when no secret of the part counts", async () => {
+      const { options } = await brokerWorld();
+      expect(textOf(await hook(await newFile(), { ...options, egress: WITH_TWO }))).toContain(SECRETS);
+    });
+
+    /** Whether the environments may be read for it. */
+    it.each<[string, (w: BrokerWorld) => Promise<HookOptions>, boolean]>([
+      ["whose command does not count", async ({ edit, options }) => (await edit((json) => (json.environments.prod.commands.orders.program = "/bin/ls")), options), true],
+      ["whose environments cannot be read", async ({ store, options }) => (await writeFile(store.file, "MARKER-5150"), options), true],
+      ["without an egress file", async ({ options }) => ({ ...options, egress: null }), false],
+      ["with a bad egress file", async ({ options }) => ({ ...options, egress: "MARKER-5150" }), false],
+      ["with folders that are not the default ones", async ({ options }) => ({ ...options, home: await tempDir() }), false],
+      ["that is a manager", async ({ options }) => ({ ...options, role: "manager" }), false],
+      ["whose sessions.json is not valid", async ({ registry, options }) => (await writeFile(registry, "MARKER-5150"), options), false],
+      ["with no record", async ({ registry, options }) => (await rm(registry), options), false],
+    ])("says nothing of secrets to a session %s, and starts it all the same", async (_, change, reads) => {
+      const w = await brokerWorld();
+      const options = await change(w);
+      const asked = vi.spyOn(EnvironmentStore.prototype, "forTicket");
+      const file = await newFile();
+      const printed = await hook(file, options);
+      expect(printed).not.toContain("- Secrets:");
+      expect(printed).not.toContain("MARKER-5150");
+      expect(textOf(printed)).toContain("- Ticket: acme/app#2.".replace("Ticket", options.role === "manager" ? "Track" : "Ticket"));
+      expect(asked).toHaveBeenCalledTimes(reads ? 1 : 0);
+      const good = options.egress === undefined;
+      expect(await read(file)).toBe(good ? SHELL_PREAMBLE + (await linesOf({})) : SHELL_PREAMBLE);
+    });
   });
 });
 

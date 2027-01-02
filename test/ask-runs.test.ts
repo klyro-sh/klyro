@@ -40,7 +40,7 @@ describe("the record of one-shot calls", () => {
     ["torn", '{"at":1'],
     ["empty", ""],
     ["no object", "null"],
-    ["of an unknown purpose", { ...RUN, purpose: "lookout" }],
+    ["of an unknown purpose", { ...RUN, purpose: "forecast" }],
     ["with a runtime that is no id", { ...RUN, runtime: "x | y" }],
     ["with an unknown result", { ...RUN, result: "refused" }],
     ["with an empty model", { ...RUN, model: "" }],

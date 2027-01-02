@@ -83,7 +83,7 @@ describe("the sections of Settings without boxes", () => {
   it("has a details per track, with its name, ref and pause on the line, and only the first one open", async () => {
     const section = await open("tracks");
     const all = [...section.querySelectorAll<HTMLDetailsElement>("details.setting-track")];
-    expect(all.map(summary)).toEqual([[MARKUP, "o/r#1"], ["o/r#2", "paused"]]);
+    expect(all.map(summary)).toEqual([[MARKUP, "o/r#1"], ["o/r#2", "paused", "1 changed"]]);
     expect(all.map((d) => d.open)).toEqual([true, false]);
     expect(all.map((d) => d.closest("section")?.getAttribute("aria-label"))).toEqual(["Track o/r#1", "Track o/r#2"]);
   });
@@ -100,7 +100,7 @@ describe("the sections of Settings without boxes", () => {
     expect(lines[6]?.[1]).toBe("sonnet");
     expect(lines[1]?.slice(2)).toEqual(["prompt additions", ROLE_HELP.worker?.does]);
     // A helper the catalogue does not know has no text and no list.
-    expect(lines[6]?.slice(2)).toEqual(["prompt additions"]);
+    expect(lines[6]?.slice(2)).toEqual(["prompt additions", "1 changed"]);
     expect(all[6]?.querySelector(".k-facts")).toBeNull();
     expect(all.some((d) => d.open)).toBe(false);
   });

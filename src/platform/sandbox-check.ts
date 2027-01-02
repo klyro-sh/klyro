@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { networkInterfaces } from "node:os";
 
@@ -13,9 +13,11 @@ import { networkInterfaces } from "node:os";
 export type Attempt =
   | { readonly do: "read"; readonly path: string }
   | { readonly do: "write"; readonly path: string }
+  | { readonly do: "rename"; readonly path: string; readonly to: string }
   | { readonly do: "connect"; readonly to: { readonly host: string; readonly port: number } | { readonly path: string } }
   /** Listens on 127.0.0.1 and connects to itself. */
   | { readonly do: "listen"; readonly port: number }
+  /** Done only when the program ended with code 0. */
   | { readonly do: "start"; readonly program: string }
   | { readonly do: "interfaces" };
 
@@ -66,13 +68,18 @@ export async function attempt(what: Attempt): Promise<string> {
       case "write":
         writeFileSync(what.path, WRITTEN);
         return DONE;
+      case "rename":
+        renameSync(what.path, what.to);
+        return DONE;
       case "connect":
         return await reach(what.to);
       case "listen":
         return await listenAndReach(what.port);
       case "start": {
-        const { error } = spawnSync(what.program, { stdio: "ignore" });
-        return error === undefined ? DONE : codeOf(error);
+        const { error, status, signal } = spawnSync(what.program, { stdio: "ignore" });
+        if (error !== undefined) return codeOf(error);
+        if (status === 0) return DONE;
+        return signal === null ? `exit code ${status}` : `ended by ${signal}`;
       }
       case "interfaces":
         return Object.values(networkInterfaces()).flat().every((one) => one?.internal === true) ? "loopback" : "others";

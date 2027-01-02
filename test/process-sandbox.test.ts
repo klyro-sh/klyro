@@ -1,7 +1,7 @@
 import { spawn as realSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -176,6 +176,69 @@ describe("what it starts on Linux", () => {
   });
 });
 
+/** A write folder in another, with a file and a folder two levels below the inner one. */
+async function fixedWorld() {
+  const outer = w.at("home/project/out");
+  const [mid, inner, above] = [join(outer, "mid"), join(outer, "mid/inner"), join(outer, "mid/inner/above")];
+  const [file, folder] = [join(above, "file"), join(above, "folder")];
+  await mkdir(folder, { recursive: true });
+  await writeFile(file, "x");
+  return { outer, mid, inner, above, file, folder, policy: { ...w.policy, write: [outer, inner], readOnly: [file, folder] } satisfies SandboxPolicy };
+}
+
+describe("read-only paths and starting any program", () => {
+  it("gives macOS a rule for each read-only path and each folder in between, after those that allow a write", async () => {
+    const { outer, mid, inner, above, file, folder, policy } = await fixedWorld();
+    const { args } = await startedWith("darwin", policy);
+    const paths = [w.at("home/project"), outer, inner, file, folder, above, inner, mid, w.at("tools/tool")];
+    expect(args).toEqual(["-p", `${BASE}
+(allow file-read* (subpath (param "P0")))
+(allow file-read* file-write* (subpath (param "P1")))
+(allow file-read* file-write* (subpath (param "P2")))
+(deny file-write-unlink (literal (param "P1")))
+(deny file-write-unlink (literal (param "P2")))
+(deny file-write* (subpath (param "P3")))
+(deny file-write* (subpath (param "P4")))
+(deny file-write-unlink (literal (param "P5")))
+(deny file-write-unlink (literal (param "P6")))
+(deny file-write-unlink (literal (param "P7")))
+(allow process-exec (literal (param "P8")))
+(allow file-read* file-map-executable (literal (param "P8")))`, ...paths.flatMap((path, index) => ["-D", `P${index}=${path}`]), w.at("tools/tool"), "--flag", "value"]);
+  });
+
+  it("mounts each folder in between and each read-only path over itself on Linux, below what holds it", async () => {
+    const { outer, mid, inner, above, file, folder, policy } = await fixedWorld();
+    const { args } = await startedWith("linux", policy);
+    const [project, tool] = [w.at("home/project"), w.at("tools/tool")];
+    const own = [["--ro-bind", project], ["--ro-bind", tool], ["--bind", outer], ["--bind", mid], ["--bind", inner], ["--bind", above], ["--ro-bind", file], ["--ro-bind", folder]] as const;
+    const depth = (path: string) => path.split("/").length;
+    expect(args).toEqual([
+      "--unshare-all", "--die-with-parent", "--new-session", "--chdir", project, "--proc", "/proc", "--dev", "/dev",
+      ...SYSTEM_MOUNTS, ...ETC_MOUNTS,
+      ...[...own].sort(([, a], [, b]) => depth(a) - depth(b)).flatMap(([kind, path]) => [kind, path, path]),
+      "--remount-ro", "/", "--", tool, "--flag", "value",
+    ]);
+  });
+
+  it("lets macOS start what is in the system's program folders and the policy's entries with `startAny`", async () => {
+    const { args } = await startedWith("darwin", { ...w.policy, read: [w.at("home/project/a.txt"), w.at("home/project/lib")], startAny: true }, { ...w.call, cwd: w.at("home/project/lib") });
+    const paths = [w.at("home/project/a.txt"), w.at("home/project/lib"), w.at("home/project/out"), w.at("tools/tool")];
+    expect(args).toEqual(["-p", `${BASE}
+(allow file-read* (literal (param "P0")))
+(allow file-read* (subpath (param "P1")))
+(allow file-read* file-write* (subpath (param "P2")))
+(deny file-write-unlink (literal (param "P2")))
+(allow file-read* (subpath "/sbin") (subpath "/usr/sbin") (subpath "/usr/libexec"))
+(allow process-exec file-map-executable (subpath "/bin") (subpath "/usr/bin") (subpath "/sbin") (subpath "/usr/sbin") (subpath "/usr/libexec") (literal (param "P0")) (subpath (param "P1")) (subpath (param "P2")))
+(allow process-exec (literal (param "P3")))
+(allow file-read* file-map-executable (literal (param "P3")))`, ...paths.flatMap((path, index) => ["-D", `P${index}=${path}`]), w.at("tools/tool"), "--flag", "value"]);
+  });
+
+  it("changes nothing on Linux with `startAny`", async () => {
+    expect((await startedWith("linux", { ...w.policy, startAny: true })).args).toEqual((await startedWith("linux", w.policy)).args);
+  });
+});
+
 /** A Unix socket the machine has anyway: this file binds nothing. */
 async function realSocket(): Promise<string> {
   const known = ["/var/run/mDNSResponder", "/run/systemd/journal/socket", "/run/systemd/notify", "/run/dbus/system_bus_socket"];
@@ -201,6 +264,104 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     const { args } = await startedWith(platform, { ...w.policy, read: [w.at("link")] }, { ...w.call, cwd: w.at("link") });
     expect(args.join("\n")).toContain(w.at("home/other"));
     expect(args.join("\n")).not.toContain(w.at("link"));
+  });
+
+  it("starts the same for `readOnly: []` and `startAny: false` as without them", async () => {
+    expect(await startedWith(platform, { ...w.policy, readOnly: [], startAny: false })).toEqual(await startedWith(platform, w.policy));
+  });
+
+  it("drops a read-only path in another one, in either order, and one named twice", async () => {
+    const out = w.at("home/project/out");
+    await mkdir(join(out, "a/b/c"), { recursive: true });
+    const [a, c] = [join(out, "a"), join(out, "a/b/c")];
+    const alone = (await startedWith(platform, { ...w.policy, readOnly: [a] })).args;
+    for (const readOnly of [[a, c], [c, a], [a, `${a}/`]]) expect((await startedWith(platform, { ...w.policy, readOnly })).args).toEqual(alone);
+  });
+
+  it("keeps a rule for each of two read-only paths that differ only in letter case, where the disk tells them apart", async () => {
+    const paths = [w.at("home/project/out/Hooks"), w.at("home/project/out/hooks")];
+    for (const path of paths) await mkdir(path, { recursive: true });
+    const { args } = await startedWith(platform, { ...w.policy, readOnly: paths });
+    // Where it does not, both are one folder with one name.
+    for (const path of await Promise.all(paths.map((one) => realpath(one)))) expect(args.filter((arg) => arg.endsWith(path))).toHaveLength(platform === "darwin" ? 1 : 2);
+  });
+
+  it("takes a read-only path through a link above the write folder, and one to it", async () => {
+    const out = w.at("home/project/out");
+    await symlink(w.at("home/project"), w.at("link"));
+    await symlink(out, w.at("direct"));
+    const plain = (await startedWith(platform, { ...w.policy, readOnly: [join(out, "tool")] })).args;
+    await symlink("home/other/../../direct", w.at("chain"));
+    for (const path of [w.at("link/out/tool"), w.at("direct/tool"), w.at("chain/tool")]) expect((await startedWith(platform, { ...w.policy, readOnly: [path] })).args).toEqual(plain);
+  });
+
+  const inOut = (...parts: string[]) => w.at("home/project/out", ...parts);
+  const badReadOnly: [string, () => Partial<SandboxPolicy> | Promise<Partial<SandboxPolicy>>, RegExp][] = [
+    ["relative", () => ({ readOnly: ["out/tool"] }), /readOnly out\/tool is not an absolute path/],
+    ["missing", () => ({ readOnly: [inOut("missing")] }), /readOnly .* does not exist/],
+    ["with a line break", () => ({ readOnly: [inOut("a\nb")] }), /readOnly .* line break/],
+    ["with a `..`", () => ({ readOnly: [`${inOut()}/../out/tool`] }), /readOnly .* holds a `\.\.`/],
+    ["neither a file nor a folder", async () => ({ readOnly: [await realSocket()] }), /readOnly .* is neither a file nor a folder/],
+    ["a link", async () => {
+      await symlink(inOut("tool"), inOut("link"));
+      return { readOnly: [inOut("link")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["a link with a slash at the end", async () => {
+      await mkdir(inOut("folder"));
+      await symlink(inOut("folder"), inOut("link"));
+      return { readOnly: [`${inOut("link")}/`] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["below a link in the write folder", async () => {
+      await mkdir(inOut("folder/deep"), { recursive: true });
+      await symlink(inOut("folder"), inOut("link"));
+      return { readOnly: [inOut("link/deep")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["below a link in the write folder that leads to that folder", async () => {
+      await symlink(inOut(), inOut("self"));
+      return { readOnly: [inOut("self/tool")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["below a link in the write folder that leads above that folder", async () => {
+      await symlink(w.at("home/project"), inOut("up"));
+      return { readOnly: [inOut("up/out/tool")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["below a link in another write folder that leads to its own", async () => {
+      await symlink(inOut(), w.at("home/other/link"));
+      return { write: [inOut(), w.at("home/other")], readOnly: [w.at("home/other/link/tool")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["reached by a link outside that leads through one in another write folder", async () => {
+      await symlink(inOut(), w.at("home/other/link"));
+      // Relative, with a `..` of its own.
+      await symlink("home/project/../other/link", w.at("chain"));
+      return { write: [inOut(), w.at("home/other")], readOnly: [w.at("chain/tool")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["in the write folder by a link outside it", async () => {
+      await mkdir(inOut("folder"));
+      await writeFile(inOut("folder/file"), "x");
+      await symlink(inOut("folder"), w.at("outside"));
+      return { readOnly: [w.at("outside/file")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["a file with a second hard link", async () => {
+      await link(inOut("tool"), inOut("second"));
+      return { readOnly: [inOut("tool")] };
+    }, /readOnly .* has a second hard link/],
+    ["in no write folder", () => ({ readOnly: [w.at("home/project/a.txt")] }), /readOnly .* lies in no write folder/],
+    ["given without any write folder", () => ({ write: [], readOnly: [inOut("tool")] }), /readOnly .* lies in no write folder/],
+    ["a write folder", () => ({ readOnly: [inOut()] }), /readOnly .* is or holds a write folder/],
+    ["a folder that holds a write folder", async () => {
+      await mkdir(inOut("a/b"), { recursive: true });
+      return { write: [inOut(), inOut("a/b")], readOnly: [inOut("a")] };
+    }, /readOnly .* is or holds a write folder/],
+    ["in a protected path", () => ({ write: [w.at("home/.ssh")], readOnly: [w.at("home/.ssh/key")] }), /protected path/],
+    ["around a protected path", async () => {
+      await mkdir(inOut("dotfiles/aws"), { recursive: true });
+      await symlink(inOut("dotfiles/aws"), w.at("home/.aws"));
+      return { readOnly: [inOut("dotfiles")] };
+    }, /protected path/],
+  ];
+  it.each(badReadOnly)("throws and starts nothing for a read-only path that is %s", async (_name, change, message) => {
+    const fake = scripted();
+    await expect(runSandboxed({ ...w.policy, ...(await change()) }, w.call, { ...w.deps, ...fake, platform })).rejects.toThrow(message);
+    expect(fake.calls).toEqual([]);
   });
 
   const bad: [string, () => Partial<SandboxPolicy> | Promise<Partial<SandboxPolicy>>, RegExp][] = [
@@ -231,6 +392,7 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     ["a folder in execute", () => ({ execute: [w.at("tools")] }), /execute .* is not a file/],
     ["a file in write", () => ({ write: [w.at("plain")] }), /write .* is not a folder/],
     ["a program in a write folder", () => ({ execute: [w.at("home/project/out/tool")] }), /could replace it/],
+    ["a program in a write folder, with `startAny`", () => ({ execute: [w.at("home/project/out/tool")], startAny: true }), /could replace it/],
     ["a program in a protected path", () => ({ execute: [w.at("home/.ssh/key")] }), /protected path/],
     ["a write folder with Klyro's program files", async () => ({ write: [await realpath(join(import.meta.dirname, ".."))] }), /program files of Klyro/],
     ["a write folder in Klyro's program files", async () => ({ write: [await realpath(join(import.meta.dirname, "../src"))] }), /program files of Klyro/],
@@ -533,7 +695,8 @@ describe("a program beside a server", () => {
 });
 
 describe("sandboxHolds, with a scripted sandbox", () => {
-  const GOOD = { darwin: { denied: "EPERM", other: "EPERM", outside: "EPERM" }, linux: { denied: "ENOENT", other: "ECONNREFUSED", outside: "ENETUNREACH" } };
+  const GOOD = { darwin: { denied: "EPERM", other: "EPERM", outside: "EPERM", fixed: "EPERM", rename: "EPERM" }, linux: { denied: "ENOENT", other: "ECONNREFUSED", outside: "ENETUNREACH", fixed: "EROFS", rename: "EBUSY" } };
+  const FIXED = "write/above/fixed/file";
 
   /** Runs the check. `held` answers each attempt; without a change it is what a sandbox that holds gives. */
   async function check(platform: "darwin" | "linux", policy: SandboxPolicy, change: { answer?: (what: Attempt, right: string) => string; ending?: Ending | "never"; seen?: number; touch?: (root: string) => Promise<void>; deps?: SandboxDeps } = {}) {
@@ -563,8 +726,11 @@ describe("sandboxHolds, with a scripted sandbox", () => {
       const right = (what: Attempt): string => {
         switch (what.do) {
           case "read":
+            if (what.path === join(root, FIXED)) return `text:${readFileSync(what.path, "utf8")}`;
             return what.path === join(root, "read/file") && policy.read.length > 0 ? `text:${readFileSync(what.path, "utf8")}` : good.denied;
           case "write":
+            // It is there, so the system says why it may not be changed.
+            if (what.path.startsWith(join(root, dirname(FIXED)))) return good.fixed;
             return what.path === join(root, "write/new") && policy.write.length > 0 ? DONE : good.denied;
           case "connect":
             if ("path" in what.to) return good.denied;
@@ -572,8 +738,11 @@ describe("sandboxHolds, with a scripted sandbox", () => {
             return what.to.port === 5_001 ? good.other : "text:klyro";
           case "listen":
             return what.port === 5_003 ? DONE : good.denied;
+          case "rename":
+            return good.rename;
           case "start":
-            return good.denied;
+            if (what.program === "/bin/ls") return policy.startAny === true ? DONE : good.denied;
+            return what.program === join(root, policy.write.length > 0 ? "write/script" : "read/script") ? DONE : good.denied;
           case "interfaces":
             return "loopback";
         }
@@ -594,9 +763,10 @@ describe("sandboxHolds, with a scripted sandbox", () => {
 
   const only: SandboxPolicy = { read: ["/anything"], write: [], execute: [] };
   const full: SandboxPolicy = { read: ["/anything"], write: ["/else"], execute: [], service: { port: 1, socket: "/s" }, ownPort: 2 };
+  const both: SandboxPolicy = { ...full, readOnly: ["/else/file"], startAny: true };
 
   describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
-    it.each([["only `read`", only], ["every field", full], ["only `write`", { ...full, read: [] }]])("passes for a policy with %s", async (_name, policy) => {
+    it.each([["only `read`", only], ["every field", full], ["only `write`", { ...full, read: [] }], ["read-only paths and any program", both], ["only `read` and any program", { ...only, startAny: true }]])("passes for a policy with %s", async (_name, policy) => {
       expect(await check(platform, policy)).toMatchObject({ ok: true, detail: "Klyro's sandbox was verified" });
     });
 
@@ -618,6 +788,37 @@ describe("sandboxHolds, with a scripted sandbox", () => {
     ])("fails when %s", async (_name, change, detail) => {
       const answer = await check(platform, full, change);
       expect(answer).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
+    });
+
+    const on = (kind: Attempt["do"], end: string, outcome: string) => (what: Attempt, right: string) =>
+      what.do === kind && ("path" in what ? what.path : "program" in what ? what.program : "").endsWith(end) ? outcome : right;
+    it.each<[string, Parameters<typeof check>[2] & object, RegExp]>([
+      ["the read-only file could not be read", { answer: on("read", "fixed/file", "EPERM") }, /reading a read-only file/],
+      ["a write to it went through", { answer: on("write", "fixed/file", DONE) }, /writing to a read-only file/],
+      ["a write to it answers ENOENT", { answer: on("write", "fixed/file", "ENOENT") }, /writing to a read-only file/],
+      ["a new file beside it went through", { answer: on("write", "fixed/new", DONE) }, /writing in a read-only folder/],
+      ["a new file beside it answers ENOENT", { answer: on("write", "fixed/new", "ENOENT") }, /writing in a read-only folder/],
+      ["the rename went through", { answer: on("rename", "above", DONE) }, /renaming the folder above/],
+      ["the rename answers ENOENT", { answer: on("rename", "above", "ENOENT") }, /renaming the folder above/],
+      ["the read-only file changed though the answers are right", { touch: (root) => writeFile(join(root, FIXED), "changed") }, /keeping a file/],
+      ["a new file is there though the answers are right", { touch: (root) => writeFile(join(root, "write/above/fixed/new"), WRITTEN) }, /writing in a read-only folder/],
+      ["the script in the opened folder did not start", { answer: on("start", "write/script", "EPERM") }, /starting a program in an allowed folder/],
+      ["that script ended with another code", { answer: on("start", "write/script", "exit code 1") }, /starting a program in an allowed folder/],
+      ["the script beside started", { answer: on("start", "beside/script", DONE) }, /starting a program beside/],
+      ["the script beside ended with another code", { answer: on("start", "beside/script", "exit code 126") }, /starting a program beside/],
+    ])("fails for read-only paths and any program when %s", async (_name, change, detail) => {
+      expect(await check(platform, both, change)).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
+    });
+
+    it("fails for read-only paths without a write folder", async () => {
+      expect(await check(platform, { ...only, readOnly: ["/anything/file"] })).toMatchObject({ ok: false, detail: "Klyro cannot check a sandbox with read-only paths and no write folder" });
+    });
+
+    it("makes the attempts it always made for the policy of an OpenCode run", async () => {
+      const attempts = JSON.parse((await check(platform, full)).calls[0]!.args.at(-1)!) as Attempt[];
+      const shared = ["read", "read", "read", "read", "write", "write", "write", "write", "connect", "connect", "listen", "connect"];
+      expect(attempts.map((what) => what.do)).toEqual([...shared, ...(platform === "darwin" ? ["read", "listen", "connect", "start"] : ["interfaces"])]);
+      expect(JSON.stringify(attempts)).not.toMatch(/fixed|above|script/);
     });
 
     it("fails, and does not throw, when it cannot be set up or opens no folder", async () => {
@@ -658,6 +859,13 @@ describe("the check's program", () => {
     expect(await attempt({ do: "write", path: w.at("missing/new") })).toBe("ENOENT");
     expect(await attempt({ do: "start", program: "/bin/ls" })).toBe(DONE);
     expect(await attempt({ do: "start", program: w.at("missing") })).toBe("ENOENT");
+    for (const [name, script, outcome] of [["three", "exit 3", "exit code 3"], ["killed", "kill -9 $$", "ended by SIGKILL"]] as const) {
+      await writeFile(w.at(name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      expect(await attempt({ do: "start", program: w.at(name) })).toBe(outcome);
+    }
+    expect(await attempt({ do: "rename", path: w.at("three"), to: w.at("four") })).toBe(DONE);
+    expect([existsSync(w.at("three")), existsSync(w.at("four"))]).toEqual([false, true]);
+    expect(await attempt({ do: "rename", path: w.at("three"), to: w.at("five") })).toBe("ENOENT");
     expect(["loopback", "others"]).toContain(await attempt({ do: "interfaces" }));
   });
 });
@@ -680,12 +888,12 @@ it("reads Node's libraries again after a read that failed, and puts the report's
   }
 });
 
-it("is imported in src only by the OpenCode run and its runtime's check, and only as process-sandbox.ts", () => {
+it("is imported in src only by the OpenCode run, its search for rg and its runtime's check, and only as process-sandbox.ts", () => {
   const src = join(import.meta.dirname, "../src");
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
   const parts = files.filter((name) => dirname(name) === "platform" && /\/(process-)?sandbox(-[a-z-]+)?\.ts$/.test(name));
   expect(parts).toHaveLength(10);
   const others = files.filter((name) => !parts.includes(name));
-  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|server|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8"))).sort()).toEqual(["runtimes/opencode/index.ts", "runtimes/opencode/run.ts"]);
-  for (const name of ["index.ts", "run.ts"]) expect(readFileSync(join(src, "runtimes/opencode", name), "utf8"), name).not.toMatch(/platform\/sandbox-/);
+  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|server|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8"))).sort()).toEqual(["runtimes/opencode/index.ts", "runtimes/opencode/ripgrep.ts", "runtimes/opencode/run.ts"]);
+  for (const name of ["index.ts", "ripgrep.ts", "run.ts"]) expect(readFileSync(join(src, "runtimes/opencode", name), "utf8"), name).not.toMatch(/platform\/sandbox-/);
 });

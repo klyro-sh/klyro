@@ -47,7 +47,7 @@ flowchart LR
   subgraph Jobs["Scheduled jobs (launchd / systemd)"]
     R["runner · 15 min"]
     C["clerk · 10 min<br/>+ janitor, at most hourly"]
-    D["daily · hourly<br/>snapshot, triage, scorecard"]
+    D["daily · hourly<br/>snapshot, triage, scorecard,<br/>lookout (off by default)"]
     S["inbox serve · kept alive<br/>web app + API"]
   end
   subgraph Sessions["Sessions on an AI runtime: Claude Code,<br/>or for a worker Codex CLI (preview),<br/>under tmux -L klyro"]
@@ -66,10 +66,10 @@ flowchart LR
 ```
 
 - **Code decides, models judge.**
-  The runner, the clerk, the janitor and the daily job make no model calls.
+  The runner, the clerk, the janitor and the daily job make no model calls, except the daily job's last step, the lookout, which is off by default.
   Managers, workers, daily triage and their helpers run inside sessions.
-  The decision inbox blind pick and explicit `local-ask` command are the only exceptions.
-  Both use a tool-free one-shot ask.
+  The decision inbox blind pick, the lookout and explicit `local-ask` command are the only exceptions.
+  All three use a tool-free one-shot ask.
 - **Sessions never wait on chat.**
   A manager blocks on its track's event file (`klyro events wait`) without model calls.
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
@@ -107,6 +107,7 @@ flowchart LR
   The build generates every workflow in `.github/workflows/` (`ci.yml`, `ai-review.yml`, `scorecard.yml`, `website.yml`, `release.yml`), and CI fails while a committed one is stale.
   It also checks a pushed release tag (`./zuke releaseCheck`) and writes a release's files into `dist/release/` (`./zuke releaseAssets`); `release.yml` runs both when the owner pushes a `v*` tag, and publishes the release.
   `./zuke sandboxLive` runs only the tests that start the sandbox of `src/platform/process-sandbox.ts` for real; CI's job `sandboxLinux` runs it on Linux, where a refused sandbox fails it.
+  `./zuke authorTrial` tries a track author's launch on the real Claude Code; only the owner runs it, in a terminal on macOS, never a session and no CI job.
 - `changes/`: One changelog entry per PR.
 - `docs/assets/`: The logo (light and dark) and the mascot, used by the README and the web app.
 - `plugin/`: The Claude Code plugin every session loads.
@@ -120,11 +121,11 @@ flowchart LR
 - `src/activity-log.ts`: The activity log, `activity-log.jsonl`: who made each change in the web app or with a command in a terminal (client, device, signed or not).
   It has two writers: `dispatch` in `src/web/server.ts`, where `src/web/activity.ts` says which `POST` routes it records and what each line names, and `src/terminal-activity.ts`.
   Its one reader is the System page's Activity tab, through `src/web/activity-view.ts`; the words for its clients and actions are in `src/web/shared-activity.ts`, where a new recorded route needs a phrase.
-- `src/ask-runs.ts`: The record of the one-shot model calls Klyro makes for itself, today the blind pick (`ask-runs.jsonl`), with what each spent, for the token cost report.
+- `src/ask-runs.ts`: The record of the one-shot model calls Klyro makes for itself, the blind pick and the lookout (`ask-runs.jsonl`), with what each spent, for the token cost report.
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
-- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): the checks of one broker command, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
+- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): which broker commands a session has, the checks of one, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
 - `src/cli.ts`: The commander program.
 - `src/codehost/`: The `CodeHost` interface every pull request read and write goes through, and what stands behind it.
   Outside `src/github`, no `.ts` or `.tsx` file in `src/` or `web/src` names github.com except the texts that test lists (test/github-host-boundary.test.ts checks it).
@@ -260,11 +261,12 @@ flowchart LR
 - `src/key-relay/`: The key relay (SPEC.md "The key relay"), which an OpenCode run uses: it adds the owner's API key, outside a sandbox, to the requests of a program inside.
   - `answers.ts`: what of an answer goes back.
   - `body.ts`: the read and parse of a body.
-  - `exchange.ts`: the state and count of one request.
+  - `exchange.ts`: the state and count of one request, and in a session the read of its answer to the end.
   - `listen.ts`: the port or Unix socket.
   - `providers.ts`: each provider's address, headers and form of an error.
   - `relay.ts`: the server with its token, limits and end.
   - `requests.ts`: the list of what a request to each provider may hold.
+  - `usage.ts`: the token counts in a provider's answer, for the limit of a session.
 - `src/linear/`: The optional Linear tracker.
   - `attachments.ts`: the PRs it attached to an issue, and which of them close it.
   - `client.ts`: the only place that calls Linear.
@@ -284,6 +286,7 @@ flowchart LR
 - `src/memory-digest.ts`: The repo memory's daily digest (`klyro memory-digest`, a `daily` step registered in `extras`).
 - `src/memory.ts`: The repo memory (`klyro remember`, `klyro recall` and `klyro forget`).
 - `src/no-echo.ts`: A question at the terminal that shows nothing typed, for any secret the owner types.
+- `src/one-shot-ask.ts`: One prompt of Klyro's own to a fresh agent without tools, with its time limit, its environment and its record: the blind pick's and the lookout's.
 - `src/outside-commands.ts`: `klyro outside-commands`: the MCP server over stdio that runs the commands of `EXCLUDED_COMMANDS` for one worker session, for a runtime that cannot run them outside its own sandbox (SPEC.md "Session sandbox").
   The settings file of a worker's session on Codex registers it, and Codex starts it.
   Which text it takes is in `src/plugin/listed-commands.ts`, which the guard asks too.
@@ -304,6 +307,8 @@ flowchart LR
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
   - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
+  - `lookout-steps.ts`: the steps the lookout may name, who acts on each and their words; it imports nothing, so the web app can load it.
+  - `lookout.ts`: the lookout (SPEC.md "Lookout"): which signals are due, the facts, the prompt, the check of the reply, the store of `lookout.json`, and one run, the last step of `klyro daily`.
   - `main-failure.ts`: how the clerk gives a failure of CI on `main` to a triage session, which `src/triage-start.ts` starts for it as for pull requests, or to the owner when it cannot (`main-failures.json`).
   - `merge-hold.ts`: the clerk's own hold for a merge answer: when it ends, and the "Hold it" that keeps it.
   - `merge-rules.ts`: the clerk's merge rules that need only the pull request (the settle time, what its files hold, whether it is ready, the quality gate and the evidence of a merge question).
@@ -317,12 +322,13 @@ flowchart LR
   - `section-question.ts`: the question to the owner about a changed section: its id, its evidence, which answer counts, and when Klyro takes it back.
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `signal-kinds.ts`: the kinds of signals, which the web app loads too.
-  - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.
+  - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track and its reading of the computer at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.
-- `src/platform/`: Everything OS-specific: launchd, systemd, keep-awake, detached starts, Keychain lookups, and the sandbox Klyro supplies (SPEC.md "A sandbox Klyro supplies"), which an OpenCode run uses.
+- `src/platform/`: Everything OS-specific: launchd, systemd, keep-awake, detached starts, Keychain lookups, the reading of the computer for the signals, and the sandbox Klyro supplies (SPEC.md "A sandbox Klyro supplies"), which an OpenCode run uses.
   Nothing outside it calls an OS tool directly, except `src/secret-store/`, which keeps the calls to the OS keychain, and what they need on each system, with the store that alone may use them.
+  - `computer.ts`: whether the computer is short of memory or disk, or overloaded, and the name of the process that uses the most, for the clerk's signals.
   - `keychain-lookup.ts`: the lookups in the macOS Keychain that ask for no password.
   - `open-path.ts`: the path an open file names.
   - `process-sandbox.ts`: starting one program, or a server and the program that asks it, in Seatbelt or bubblewrap and the check of its hold, the one file callers import; its parts are the `sandbox-*.ts` files here.
@@ -366,12 +372,13 @@ flowchart LR
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
   - `sbom-changes.ts`: the packages a pull request adds, removes and changes, from its two SBOMs, and the Markdown list of them in the security report's block; it reads no file and no network.
-  - `sbom-default.ts`: the last step of `klyro daily`: the SBOM of each repo's default branch, its `default.json`, the readers `defaultSbomList` and `loadDefaultSbom` behind the SBOMs tab, and the removal of old SBOMs.
+  - `sbom-default.ts`: the step of `klyro daily` before the lookout: the SBOM of each repo's default branch, its `default.json`, the readers `defaultSbomList` and `loadDefaultSbom` behind the SBOMs tab, and the removal of old SBOMs.
   - `sbom-rows.ts`: the shape of a row in the list of the default branches' SBOMs, which the browser can load.
   - `sbom.ts`: the making of one commit's SBOM (`makeSbom`), and those `klyro check scan` makes last, of the merge-base and the head of a pull request that changes a lockfile `cve-lite` reads, with their store and its reader `loadSbom`.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
   - `severity.ts`: the severities of findings and their order.
   - `stored-secrets.ts`: the scan's own check for values of the secret store, and the search of a repository's whole history for them, behind `klyro secret search`.
+- `src/recorded-text.ts`: What Klyro keeps or prints of an error's text, one redacted line, for `src/job-failures.ts` and `src/pipeline/lookout.ts`.
 - `src/refs.ts`: `TicketRef` and `ChangeRef` and the provider-neutral helpers: refs are parsed, formatted, compared and turned into folder names and links only through these.
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
   It imports nothing from node, so the web app uses it too.
@@ -390,12 +397,15 @@ flowchart LR
 - `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify`, an OpenCode run and the version check before an SBOM.
 - `src/run-lines.ts`: The one reader of a run record, for `src/ask-runs.ts` and `src/helper-runs.ts`: the valid lines of a period from the file's last 4 MB.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
+  It also holds `PROGRAM_FOLDERS`, the fixed list of folders where the secret store looks for its programs first and which a broker command gets as its `PATH`.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
   [docs/runtimes.md](docs/runtimes.md) says how to add one.
   - `ask-error.ts`: the error of a failed ask or helper run, without environment values.
   - `capabilities.ts`: the check that a role's runtime has what the role needs.
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
+    - `author-trial/`: `./zuke authorTrial`, which starts the real Claude Code with a track author's command line and settings on disposable files; only the owner runs it, and the tests use a stand-in.
+      `points.ts` has the points, each one entry of `POINTS`, `trial.ts` the files, runs and report, and `main.ts` what is real.
     - `status-line.ts`: the status line command of its sessions, which records the weekly usage they report and runs the owner's own status line, and the reader of that record.
   - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.
@@ -427,7 +437,10 @@ flowchart LR
     - `index.ts`: the runtime: the search for the program, its version, the key from the secret store, the probe and the check of the isolation.
     - `launch.ts`: what OpenCode is started with, used by `run.ts` and run by no real OpenCode.
     - `preview.ts`: the version whose source it is written from, and the text that no real OpenCode has run it.
+    - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs; nothing uses the search yet.
     - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
+    - `sandbox-missing.ts`: the text of a run whose sandbox program is missing, for `run.ts` and `ripgrep.ts`; it imports nothing.
+    - `session-client.ts`: the calls to OpenCode's server for a worker's session, which nothing uses yet and no real OpenCode has answered.
     - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
   - `probes.ts`: the probes and their cache.
   - `session-needs.ts`: what a runtime's sessions need beside its probe, for doctor and the setup wizard.
@@ -437,7 +450,19 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only twelve read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), `klyro worker run`, to give them to a program and to clean its output (`src/broker.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), `klyro doctor` and System > Health, to see that it opens, which keep only the number of values (`src/doctor-store.ts`), and seven to look for them: `klyro check scan` in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`).
+  `src/push/credentials.ts` keeps the owner's push keys in it.
+  Of the rest, only the readers named here read values from it.
+  `klyro egress serve` reads them to put them into requests (`src/egress/serve-secrets.ts`).
+  `klyro worker run` reads them to give them to a program and to clean its output (`src/broker.ts`).
+  A blind pick or the lookout on an `opencode` runtime reads one to call the provider with the owner's key (`src/runtimes/opencode/index.ts`).
+  A worker's start and restore read it to see that it opens, and keep only the names (`src/sessions/session-secrets.ts`).
+  `klyro doctor` and System > Health read it to see that it opens, and keep only the number of values (`src/doctor-store.ts`).
+  `klyro check scan` looks for the values in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, and `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three).
+  The check of every request that writes to GitHub or Linear looks for them through `outgoing.ts` (`src/github/client.ts` and `src/linear/tracker.ts` call it).
+  The check of the texts sessions hand to commands does so too (`src/commands/session-texts.ts`).
+  So does the check of a push's title (`src/push/title.ts`).
+  So does the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
@@ -465,7 +490,7 @@ flowchart LR
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
   - `within-time.ts`: the total time limit of a download.
-  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets.
+  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets and its broker commands.
 - `src/settings.ts`: The settings service the CLI and the page share (lock and `settings.log`).
 - `src/setup/`: The `./zuke setup` wizard.
   It is a build target, not a `klyro` command.
@@ -569,8 +594,11 @@ flowchart LR
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
+    - `SearchField.tsx`: the Board's search field, its keys and the line that says how much it found.
+    - `search.ts`: decides what the Board's search finds and in what order, without React.
     - `stages.ts`: decides the Board's stages.
   - `src/views/settings/CodeHostSignIn.tsx`: the row of the sign-in to GitHub in General, and the read of its status.
+  - `src/views/settings/SettingBlock.tsx`: the block of a group in Settings, and the count of the changed rows in a block, a role or a track.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
   - `src/visible-text.ts`: `visibleText`, for other people's text that must hide nothing; it shows control and invisible characters as escapes.
 - `website/`: What klyro.sh shows of this repository.
@@ -653,7 +681,7 @@ In short:
 - One change per PR, with its changelog entry.
   The PR body says what changed and why, what was reviewed, the findings declined or deferred with their reason, and what was not verified on a real machine (real Claude Code, Docker, Tailscale, a phone).
 - A change of scope, behaviour or a security boundary updates SPEC.md in the same PR.
-- This file and `SPEC.md` hold one sentence per line, and this file's repository map one line per file, in the order of their paths, so that pull requests seldom conflict in them.
+- This file, `README.md` and `SPEC.md` hold one sentence per line, and this file's repository map one line per file, in the order of their paths, so that pull requests seldom conflict in them.
   `./zuke reflow` puts the sentences right.
 - Before a push, run the type check and the suites the change touches; the full check runs in CI, on every pull request:
   - Run `./zuke typecheck`, and after it `./node_modules/.bin/vitest run <files>` with every test file the change adds or edits, and the test files that import or name a source file it changes.

@@ -744,12 +744,13 @@ const stallFixes: readonly StallFixRow[] = [
 ];
 
 const hoursBefore = (hours: number): string => new Date(Date.parse(AT) - hours * 60 * 60_000).toISOString();
-/** One that got worse with the longest names, one with the longest sentence, one without a title and one on no track. */
+/** One that got worse with the longest names, one with the longest sentence, one without a title, one on no track and one about the computer with the longest name of a process. */
 const signals: readonly SignalRow[] = [
   { kind: "conflicted-often", ticket: LONG_REF, title: LONG_TITLE, track: LONG_REF, pr: LONG_REF, count: 5, since: hoursBefore(30), worseAt: hoursBefore(1), text: `${LONG_REF} had merge conflicts on 5 different commits` },
   { kind: "approved-not-merged", ticket: "klyro-sh/klyro#340", title: "Keep the settle time", track: TRACK, pr: LONG_REF, count: 128, since: hoursBefore(128), text: `${LONG_REF} has been approved for at least 128 hours and has not merged: GitHub's merge state does not allow the merge` },
   { kind: "many-review-rounds", ticket: "klyro-sh/klyro#341", track: TRACK, pr: "klyro-sh/klyro#741", count: 6, since: hoursBefore(20), text: "Reviewers asked for changes 6 times on klyro-sh/klyro#741" },
   { kind: "holds-up-many", ticket: "klyro-sh/klyro#342", count: 4, since: hoursBefore(72), text: "4 open tickets wait on klyro-sh/klyro#342" },
+  { kind: "overloaded", count: 12, since: hoursBefore(12), text: `This computer has been overloaded for at least 12 hours; ${"a-process-name-".repeat(3).slice(0, 40)} uses the most CPU time` },
 ];
 
 export const health = {
@@ -1061,6 +1062,7 @@ export const config = {
     { key: "snapshots.keepDays", group: "snapshots", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
     { key: "updates.auto", group: "updates", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     { key: "updates.intervalMinutes", group: "updates", type: "integer", nullable: false, min: 10, max: 1440, value: "30", default: "30", set: false, signed: false },
+    { key: "lookout.enabled", group: "lookout", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: false },
     { key: "releaseReminder.repo", group: "releaseReminder", type: "string", nullable: true, value: JSON.stringify(LONG_REPO), default: "null", set: true, signed: false },
     { key: "releaseReminder.afterDays", group: "releaseReminder", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
     { key: "releaseReminder.versionPullRequest", group: "releaseReminder", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },

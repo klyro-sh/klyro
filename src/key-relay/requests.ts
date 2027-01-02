@@ -17,6 +17,8 @@ export interface RequestRules {
   readonly model: string;
   /** The most output tokens one request may ask for. */
   readonly outputTokens: number;
+  /** Whether the thinking budget has that limit too, as in a session, where it stands in for output nobody reported. */
+  readonly limitBudget?: boolean;
 }
 
 type Path = readonly PropertyKey[];
@@ -155,7 +157,7 @@ export function refuseAnthropic(body: unknown, rules: RequestRules): string | un
       top_p: number.optional(),
       top_k: number.optional(),
       stop_sequences: list(text).optional(),
-      thinking: z.strictObject({ type: text, budget_tokens: number.optional(), display: text.optional() }).optional(),
+      thinking: z.strictObject({ type: text, budget_tokens: (rules.limitBudget === true ? outputLimit(rules) : number).optional(), display: text.optional() }).optional(),
       output_config: z.strictObject({ effort: text.optional(), format: byType({ json_schema: kind({ schema: jsonSchema }) }).optional() }).optional(),
       cache_control: cacheControl,
       metadata: z.strictObject({ user_id: text.optional() }).optional(),

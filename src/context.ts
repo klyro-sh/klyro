@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
-import type { BrokerDeps, BrokerParts } from "./broker.js";
+import type { BrokerDeps, BrokerLookupDeps, BrokerParts } from "./broker.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
-import { recordAskRun } from "./ask-runs.js";
+import { type AskRun, recordAskRun } from "./ask-runs.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -24,6 +24,7 @@ import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
+import { askOnce, type OneShotDeps } from "./one-shot-ask.js";
 import { Inbox } from "./decisions/inbox.js";
 import { EnrollmentStore, RemoteKeyStore } from "./decisions/remote-keys.js";
 import { retryingOnce } from "./once.js";
@@ -41,6 +42,8 @@ import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./g
 import { putLinked } from "./github/linked-cache.js";
 import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
+import type { LookoutDeps } from "./pipeline/lookout.js";
+import { SignalStore } from "./pipeline/signals.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import type { PublishedSections } from "./pipeline/section-gate.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -56,7 +59,7 @@ import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
-import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
+import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile, resolvePaths } from "./paths.js";
 import { briefSecretsCheck } from "./tickets/brief-secrets.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import { parseRepoText, parseTicketRef, type TicketRef } from "./refs.js";
@@ -68,6 +71,7 @@ import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from 
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
+import { readComputer } from "./platform/computer.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { type PushCredentials, readPushCredentials } from "./push/credentials.js";
 import { PushNotifier } from "./push/notify.js";
@@ -148,6 +152,8 @@ export interface ContextDeps {
   readonly proveQueue?: ProveQueue;
   /** How `klyro worker run` starts and ends its program; tests pass their own parts. Defaults to this process's. */
   readonly broker?: BrokerParts;
+  /** How the clerk reads this computer for its signals; tests pass their own. Defaults to src/platform/computer.ts. */
+  readonly readComputer?: NonNullable<ClerkDeps["readComputer"]>;
 }
 
 /** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
@@ -299,8 +305,20 @@ export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pl
   });
 }
 
-/** Where the secret store is: the platform, the account's real home folder (never `$HOME`), and the temp folders a session can write. */
-export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">;
+/** Where the secret store is: the platform, the account's real home folder (never `$HOME`), the temp folders a session can write, and, in tests only, the folders its programs are looked for in first. */
+export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots" | "programFolders">;
+
+/**
+ * `sessions.sandbox.writable` of the caller's config and, where that is
+ * another file, of the one in the default config folder: a session can name
+ * another config folder in its environment, which must not hide the folders
+ * that sessions can write. A file that is there and cannot be read is an error.
+ */
+async function writableFolders(configFile: string, home: string): Promise<string[]> {
+  const files = new Set([configFile, resolvePaths({}, home).configFile]);
+  const configs = await Promise.all([...files].map((file) => loadConfig(file)));
+  return configs.flatMap(({ config }) => config.sessions.sandbox.writable);
+}
 
 /** The store of the owner's API keys, on this machine unless the caller names another. */
 export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock" | "secretStore">, machine: StoreMachine = { platform: process.platform, home: userInfo().homedir }): SecretStore {
@@ -315,7 +333,8 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
       platform: machine.platform,
       home: machine.home,
       tempRoots: machine.tempRoots,
-      writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
+      programFolders: machine.programFolders,
+      writable: () => writableFolders(deps.paths.configFile, machine.home),
     }),
   );
 }
@@ -335,9 +354,14 @@ export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   return made;
 }
 
-/** What `klyro worker run` works with. Its home folder is the account's, never `$HOME`. */
+/** What says which broker commands a session has, without the secret store. The home folder is the account's, never `$HOME`. */
+export function brokerLookupDeps(deps: ContextDeps): BrokerLookupDeps {
+  const { stateDir, configDir } = deps.paths;
+  return { env: deps.env, home: deps.home ?? userInfo().homedir, stateDir, configDir, environments: environmentStore(deps) };
+}
+
+/** What `klyro worker run` works with. */
 export function brokerDeps(deps: ContextDeps): BrokerDeps {
-  const { stateDir, configDir, configFile } = deps.paths;
   return {
     platform: process.platform,
     onSignal: (handler) => {
@@ -348,13 +372,9 @@ export function brokerDeps(deps: ContextDeps): BrokerDeps {
       };
     },
     ...deps.broker,
-    env: deps.env,
-    home: deps.home ?? userInfo().homedir,
-    stateDir,
-    configDir,
+    ...brokerLookupDeps(deps),
     cwd: () => deps.cwd ?? process.cwd(),
-    config: async () => (await loadConfig(configFile)).config,
-    environments: environmentStore(deps),
+    config: async () => (await loadConfig(deps.paths.configFile)).config,
     store: secretStore(deps),
     clock: deps.clock ?? systemClock,
   };
@@ -689,6 +709,38 @@ function withKeepAwake(deps: ContextDeps): { keepAwake?: (argv: readonly string[
   };
 }
 
+/** What a one-shot ask that starts now needs: it runs on the blind pick's runtime and model, and is recorded under its purpose. */
+function oneShot(deps: ContextDeps, config: KlyroConfig, purpose: AskRun["purpose"]): OneShotDeps {
+  const clock = deps.clock ?? systemClock;
+  const { stateDir } = deps.paths;
+  const id = blindPickRuntime(config);
+  const model = config.inbox.blindPickModel;
+  const at = clock.now();
+  return {
+    run: deps.run,
+    env: deps.env,
+    runtime: resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir, secrets: secretStore(deps) }),
+    model,
+    record: (outcome) => recordAskRun(stateDir, { at, ms: Math.max(0, clock.now() - at), purpose, runtime: id, model, ...outcome }),
+  };
+}
+
+/** What the lookout's run reads and asks with. */
+export function lookoutDeps(deps: ContextDeps, config: KlyroConfig): LookoutDeps {
+  const { stateDir } = deps.paths;
+  return {
+    enabled: config.lookout.enabled,
+    stateDir,
+    clock: deps.clock ?? systemClock,
+    signals: new SignalStore({ stateDir }),
+    tracks: trackRegistry(deps.paths),
+    clerk: clerkStateStore(deps),
+    decisions: decisionStore(deps),
+    sessions: { list: async (options) => (await createSessionService(deps)).list(options) },
+    ask: async (prompt) => askOnce(prompt, oneShot(deps, config, "lookout")),
+  };
+}
+
 /** The decision inbox, with its store, passkey, events and blind pick. */
 export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; passkeys: PasskeyStore; remoteKeys: RemoteKeyStore; config: KlyroConfig }> {
   const clock = deps.clock ?? systemClock;
@@ -703,20 +755,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
-    blindPick: (decision) => {
-      const { stateDir } = deps.paths;
-      const id = blindPickRuntime(config);
-      const model = config.inbox.blindPickModel;
-      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir, secrets: secretStore(deps) });
-      const at = clock.now();
-      return runBlindPick(decision, {
-        run: deps.run,
-        env: deps.env,
-        runtime,
-        model,
-        record: (outcome) => recordAskRun(stateDir, { at, ms: Math.max(0, clock.now() - at), purpose: "blind-pick", runtime: id, model, ...outcome }),
-      });
-    },
+    blindPick: (decision) => runBlindPick(decision, oneShot(deps, config, "blind-pick")),
     url: inboxUrl(config),
     now: () => clock.now(),
   });
@@ -983,6 +1022,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
+    readComputer: deps.readComputer ?? (() => readComputer({ run: deps.run, env: deps.env, stateDir: deps.paths.stateDir })),
     ...(options.dryRun ? { dryRun: true } : {}),
   });
 }

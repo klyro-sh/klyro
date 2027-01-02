@@ -16,6 +16,14 @@ import { DEFAULT_WRITABLE } from "./sessions/sandbox.js";
 /** The temp folders a sandboxed command can write. */
 export const DEFAULT_TEMP_ROOTS: readonly string[] = ["/tmp", "/var/tmp", "/var/folders", tmpdir()];
 
+/**
+ * Where Klyro looks for the programs that get a stored secret, in this order:
+ * those of a broker command, and the secret store's own (SPEC "Broker
+ * commands" and "The secret store"). A session can start the process that
+ * looks, so the order is never that of the caller's `PATH`.
+ */
+export const PROGRAM_FOLDERS: readonly string[] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"];
+
 export interface WritableRootsInput {
   /** The session's folder, from its record. */
   readonly cwd: string;

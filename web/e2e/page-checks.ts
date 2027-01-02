@@ -657,13 +657,13 @@ export function boardHeadSpace(space: number): Problem[] {
   return out;
 }
 
-/** `board-open`: the open ticket's panel does not start at the height of the first track's block, with the page at its top. */
+/** `board-open`: the open ticket's panel does not start at the height of the search field, the first thing beside it, with the page at its top. */
 export function boardPanelTop(): Problem[] {
-  const block = document.querySelector(".now-board");
+  const search = document.querySelector(".now-search");
   const panel = document.querySelector(".k-side-panel");
-  if (block === null || panel === null) return [{ selector: ".k-side-panel", detail: block === null ? "no track beside the open ticket" : "no open ticket" }];
-  const off = panel.getBoundingClientRect().top - block.getBoundingClientRect().top;
-  return Math.abs(off) <= 1 ? [] : [{ selector: ".k-side-panel", detail: `starts ${off}px from the top of the first track` }];
+  if (search === null || panel === null) return [{ selector: ".k-side-panel", detail: search === null ? "no search field beside the open ticket" : "no open ticket" }];
+  const off = panel.getBoundingClientRect().top - search.getBoundingClientRect().top;
+  return Math.abs(off) <= 1 ? [] : [{ selector: ".k-side-panel", detail: `starts ${off}px from the top of the search field` }];
 }
 
 /** `board-open`: a button under a phone's stages has text wider than itself. */
@@ -895,6 +895,18 @@ export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[
     }
   }
   return out;
+}
+
+/** `settings-section`: two blocks of the open tab of Settings that follow each other do not stand `--space-7` apart, or no two do. */
+export function blockGaps(): Problem[] {
+  const block = ".setting-block";
+  const wanted = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-7"));
+  const gaps = [...document.querySelectorAll(block)].flatMap((above) => {
+    const below = above.nextElementSibling;
+    return below?.matches(block) && above.checkVisibility() ? [below.getBoundingClientRect().top - above.getBoundingClientRect().bottom] : [];
+  });
+  if (gaps.length === 0) return [{ selector: block, detail: "no two blocks follow each other" }];
+  return gaps.filter((gap) => !(Math.abs(gap - wanted) <= 0.5)).map((gap) => ({ selector: block, detail: `${gap}px to the next block, not --space-7 (${wanted}px)` }));
 }
 
 /** `wide`: the parts beside each other under a track's name ("Open terminal" and "Options") stand on two lines, or no track has two. */

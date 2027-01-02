@@ -132,9 +132,8 @@ describe("Settings rows", () => {
       render(<App />);
       const label = settingLabel("track.autoMerge", "o/r#1");
       await screen.findByLabelText(label);
-      const marked = screen.getAllByText(/looser than default/);
+      const marked = within(rowOf(label)).getAllByText(/looser than default/);
       expect(marked).toHaveLength(1);
-      expect(rowOf(label).contains(marked[0]!)).toBe(true);
       cleanup();
       return marked[0]!.textContent;
     };

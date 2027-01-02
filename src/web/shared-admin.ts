@@ -131,7 +131,8 @@ export const SIGNAL_ROWS = 100;
 /** Something that slows work down, as the clerk's last run saw it. */
 export interface SignalRow {
   readonly kind: SignalKind;
-  readonly ticket: string;
+  /** Absent when it is about the computer and not a ticket. */
+  readonly ticket?: string;
   /** The ticket's title, where a kept read of its track has one. */
   readonly title?: string;
   /** The registered track the ticket is on, when it is on one. */

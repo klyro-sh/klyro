@@ -9,12 +9,12 @@
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the tabs, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
+ * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), with the long question of a worker (`longQuestionProblems`) and during a search (`boardSearchProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the Inbox item about an edit of an approved section with its dialog (`sectionEditProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), a download from its SBOMs tab (`sbomDownloadProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
+ * page fails a check above, General on a phone and with two unsaved changes, Access with everything open, and the other tabs of Settings (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`), the list of a dropdown open on three pages (`selectOpenProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
@@ -127,6 +127,7 @@ import {
   type TabBox,
   tabBoxes,
   tabProblems,
+  blockGaps,
   trackBlocks,
   trackToolsLine,
   viewWidth,
@@ -844,6 +845,10 @@ interface SectionCheck {
   readonly pairs?: string;
   /** Two settings are changed first, so that the bar with the one Save shows, with its list open (`changeTwo`). */
   readonly changed?: true;
+  /** At 1280px the space between its blocks is read (`blockGaps`). */
+  readonly blocks?: true;
+  /** The section's name in its picture at 1280px, taken before anything on the page is opened or changed. */
+  readonly picture?: string;
 }
 
 /** The labels an open role begins with (`roleHelpParts` in src/web/shared-role-help.ts). */
@@ -852,11 +857,14 @@ const ROLE_PARTS = ["Who starts it", "What it may do", "Model", "Prompt addition
 /** Access is checked with a passkey on the Mac, with none and a route that is not in place, and signed in: each has rows of its own. */
 const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: SECTION_VIEW, widths: [360] },
-  { view: SECTION_VIEW, widths: [360, 1280], changed: true },
-  { view: "/settings?section=access", widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
+  { view: SECTION_VIEW, widths: [360, 1280], changed: true, picture: "general" },
+  { view: "/settings?section=access", widths: [360, 1280], blocks: true, picture: "access", open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
-  { view: SIGNED_IN_VIEW, widths: [360, 1280], open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
-  { view: "/settings?section=roles", widths: [360, 1280], open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
+  { view: SIGNED_IN_VIEW, widths: [360, 1280], blocks: true, open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
+  { view: "/settings?section=roles", widths: [360, 1280], picture: "roles", open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
+  { view: "/settings?section=tracks", widths: [360, 1280], blocks: true, picture: "tracks" },
+  { view: "/settings?section=safety", widths: [360, 1280], blocks: true, picture: "safety" },
+  { view: "/settings?section=housekeeping", widths: [360, 1280], blocks: true, picture: "housekeeping" },
   {
     view: "/settings?section=history",
     widths: [360, 1280],
@@ -890,16 +898,19 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
 
 /**
  * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access, Roles and History are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
- * screenshot, and known-issues.json cannot allowlist it.
+ * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access, Roles and History are checked with every `details` open, and at 360px everything to tap in them is THUMB high. At
+ * 1280px the space between two blocks is read (`blockGaps`), and with `shoot` a full-page picture of each tab but History
+ * goes to OUT_DIR, with no baseline. known-issues.json cannot allowlist it.
  */
-async function settingsSectionProblems(browser: Browser): Promise<string[]> {
+async function settingsSectionProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const { view, widths, open: opened, rows = ".setting-row", pairs, changed } of SECTION_CHECKS) {
+  for (const { view, widths, open: opened, rows = ".setting-row", pairs, changed, blocks, picture } of SECTION_CHECKS) {
     for (const theme of THEMES) {
       for (const width of widths) {
         const own: Problem[] = [];
         const failures = await checkPage(browser, view, theme, width, async (page) => {
+          if (blocks && width === 1280) own.push(...(await page.evaluate(blockGaps)));
+          if (shoot && picture !== undefined && width === 1280) await page.screenshot({ path: join(OUT_DIR, `settings-section-${picture}-${theme}-${width}.png`), fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
           if (opened !== undefined) {
             const count = await page.evaluate(() => {
               const all = [...document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")];
@@ -1188,7 +1199,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
  * at each width; before it opens, one card's name ends in its two numbers (`BOARD_NUMBERS`). From 768px on, before it opens, each track is a block (`trackBlocks`), the triage's pull requests are one more after them, the first is clear of the
  * buttons of the head and of the jobs' strip (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
- * (`boardInside`), and the ticket starts at the height of the first block (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
+ * (`boardInside`), and the ticket starts at the height of the search field (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
  * ticket is a screen of its own, with its link to the Inbox, Change and its own link, all THUMB high, and neither the
  * picker, a stage nor the page's buttons show. No ticket opens by itself, so the view's own check sees only the board.
  * Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -1235,6 +1246,57 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       });
       for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
       console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/** A shipped ticket of the first track, which stands behind the count of done ones. */
+const SEARCHED_NUMBER = "117";
+
+/**
+ * `board-search`: /board during a search that finds a ticket behind a count, and during one that finds nothing, at each
+ * width. Each must pass the checks of a view. At 360px the field and "Clear the search" are THUMB high, and the field's
+ * text is at least 16px. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function boardSearchProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/board", theme, width, async (page) => {
+        const found: Problem[] = [];
+        const card = page.locator(`.now-ticket[title="klyro-sh/klyro#${SEARCHED_NUMBER}"]`);
+        const clear = page.getByRole("button", { name: "Clear the search", exact: true });
+        const measure = async (during: string, controls: readonly string[]) => {
+          await settle(page);
+          if (width <= 720) {
+            for (const selector of controls) found.push(...(await lowControls(page, selector)));
+            found.push(...(await page.evaluate(smallFieldText, 16)));
+          }
+          const layout = [...(await layoutProblems(page, width)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap, "body"))];
+          found.push(...layout.map((p) => ({ selector: p.selector, detail: `${during}: ${p.detail}` })));
+        };
+        if ((await card.count()) > 0) found.push({ selector: ".now-ticket", detail: `#${SEARCHED_NUMBER} shows before the search, so it stands behind no count` });
+        let step = `the search for ${SEARCHED_NUMBER}`;
+        try {
+          const field = page.getByRole("searchbox", { name: "Find a ticket" });
+          await field.fill(SEARCHED_NUMBER, { timeout: STEP_MS });
+          await card.waitFor({ timeout: STEP_MS });
+          await measure("with a match", [".now-search input", ".now-ticket"]);
+          step = "the search that finds nothing";
+          await field.fill("no ticket says this", { timeout: STEP_MS });
+          await clear.waitFor({ timeout: STEP_MS });
+          await measure("with no match", [".now-search input", ".now-clear"]);
+          step = '"Clear the search"';
+          await clear.click({ timeout: STEP_MS });
+          await page.locator('[data-part="count"]').first().waitFor({ timeout: STEP_MS });
+        } catch (error) {
+          found.push({ selector: ".now-search", detail: `${step} does not work: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}` });
+        }
+        return found;
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} board-search ${p.selector} ${p.detail}`);
+      console.log(`board-search /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     }
   }
   return lines;
@@ -2821,6 +2883,11 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
+    for (const l of await boardSearchProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
     for (const l of await longHoldProblems(browser)) {
       problems.push(l);
       console.error(l);
@@ -2929,7 +2996,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await settingsSectionProblems(browser)) {
+    for (const l of await settingsSectionProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }
