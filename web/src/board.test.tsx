@@ -1514,3 +1514,297 @@ describe("on a phone", () => {
     expect(inPanel().getByRole("heading", { name: "T2" })).toBeTruthy();
   });
 });
+
+describe.each([["wide", false], ["on a phone", true]] as const)("the search, %s", (_, phone) => {
+  let setNarrow: (next: boolean) => void;
+  beforeEach(() => {
+    setNarrow = stubWidth(phone);
+    hide(phone ? ".k-side-panel-close" : ".k-list-detail-back");
+    routes["GET /api/tracks/names"] = { names: [{ ref: "o/r#1", name: "Portal", set: true }, { ref: "o/r#5", name: "Calm", set: true }, { ref: "o/r#6", name: "Third", set: true }] };
+  });
+
+  const pulls = (...numbers: number[]) => ({ triage: { pulls: numbers.map((n) => ({ ref: `o/k#${n}`, url: `https://github.com/o/k/pull/${n}`, title: `Fix ${n}`, standing: "ready" as const })) } });
+  const withPull = (n: number, pull: number, extra: Partial<TicketCard> = {}) => card(n, { ...extra, related: [{ kind: "change", label: `o/r#${pull}`, href: `https://github.com/o/r/pull/${pull}` }] });
+  const field = () => screen.getByRole<HTMLInputElement>("searchbox", { name: "Find a ticket" });
+  const type = (text: string) => act(async () => {
+    field().focus();
+    fireEvent.change(field(), { target: { value: text } });
+  });
+  const line = () => document.querySelector<HTMLElement>(".now-found > [role=status]")!;
+  const shownCards = () => titles(document.body);
+  /** What the page is made of, in order: the tracks of a wide window or a phone's stages, and the triage's. */
+  const groups = () => [...document.querySelectorAll(phone ? ".now-stage > h2" : ".now-board h2")].map((h) => h.textContent);
+  const key = (init: KeyboardEventInit, at: Element = document.body) => {
+    const event = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true, ...init });
+    act(() => void at.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  const closeIt = () => press(phone ? button("Back") : inPanel().getByRole("button", { name: "Close" }));
+
+  it.each([
+    ["blocked", { ready: [withPull(976, 978, { blocked: true }), card(20, { blocked: true })] }],
+    ["on hold", { held: [withPull(976, 978), card(20)] }],
+    ["done", { done: [withPull(976, 978), card(20)] }],
+  ] as const)("shows the ticket of a pull request that is behind %s, and no other track", async (_where, columns) => {
+    await show(view([track(5, { ready: [card(3)] }), track(1, columns)]));
+    await type("978");
+    expect(shownCards()).toEqual([976]);
+    expect(screen.queryByRole("button", { name: /blocked|on hold|done|more/ })).toBeNull();
+    expect(screen.queryByText(/^Last merged/)).toBeNull();
+    if (phone) expect(groups()).toHaveLength(1);
+    else {
+      expect(groups()).toEqual(["Portal"]);
+      expect(document.querySelectorAll(".now-stage")).toHaveLength(4);
+      expect(screen.getAllByText("Nothing")).toHaveLength(3);
+    }
+    expect(line().textContent).toBe("1 match.");
+  });
+
+  it("puts exact matches first in their stage, and their track or stage before the others", async () => {
+    await show(view([track(5, { working: [card(781)] }), track(1, { review: [card(782), card(78), card(783)] })]));
+    await type("78");
+    expect(shownCards()).toEqual([78, 782, 783, 781]);
+    expect(groups()).toEqual(phone ? ["In review 3", "Building 1"] : ["Portal", "Calm"]);
+  });
+
+  it("puts an exact match of the triage after the groups with one and before those without", async () => {
+    const tracks = [track(5, { working: [card(781)] }), track(1, { review: [card(78)] })];
+    await show({ ...view(tracks), ...pulls(780, 78) });
+    await type("78");
+    expect(groups()).toEqual(phone ? ["In review 1", "Triage 2", "Building 1"] : ["Portal", "Triage", "Calm"]);
+    expect([...document.querySelectorAll<HTMLElement>(".now-triage a")].map((a) => a.title)).toEqual(["o/k#78", "o/k#780"]);
+    expect(line().textContent).toBe("4 matches.");
+    await answer({ ...view(tracks), ...pulls(780) });
+    await waitFor(() => expect(groups()).toEqual(phone ? ["In review 1", "Building 1", "Triage 1"] : ["Portal", "Calm", "Triage"]));
+    await type("fix");
+    expect(groups()).toEqual(phone ? ["Triage 1"] : ["Triage"]);
+  });
+
+  it("shows 20 of 45 matches, then 40, then all, and starts again for another text", async () => {
+    // More than 20 need the owner, who are no exception here.
+    await show(view([track(1, { review: many(45) })], many(30).map((c) => need({ id: c.ref, ticket: c.ref }))));
+    await type("T1");
+    const more = () => maybe(/more$/);
+    if (phone) {
+      // Two stages at first: what needs the owner stands in its own.
+      expect(groups()).toEqual(["Needs you 30", "In review 15"]);
+      expect([shownCards().length, more()?.textContent]).toEqual([35, "10 more"]);
+      await answer(view([track(1, { review: many(45) })]));
+      await waitFor(() => expect(groups()).toEqual(["In review 45"]));
+    }
+    expect([shownCards().length, more()?.textContent]).toEqual([20, "25 more"]);
+    await press(more()!);
+    expect([shownCards().length, more()?.textContent]).toEqual([40, "5 more"]);
+    expect(maybe("Show fewer")).toBeNull();
+    await press(more()!);
+    expect([shownCards().length, more()]).toEqual([45, null]);
+    expect(focused()).toBe(field());
+    await type("T");
+    expect([shownCards().length, more()?.textContent]).toEqual([20, "25 more"]);
+  });
+
+  it.each(["Escape", "Clear the search", "emptying the field"])("leaves the Board as it was after %s", async (way) => {
+    await show(view([track(1, { done: many(3) }), track(5, { ready: [card(3)] })]));
+    if (phone) {
+      await choose(screen.getByRole("combobox", { name: "Track" }), "o/r#1");
+      await press(button("Remove track"));
+      await press(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    }
+    await press(button("3 done"));
+    const before = document.querySelector(phone ? ".now-phone" : ".now-tracks")!.textContent;
+    await type("T3");
+    // Also a ticket of a track that is not picked.
+    expect(shownCards()).toEqual([3]);
+    if (phone) {
+      expect(state(3)).toBe("Ready, Calm");
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(document.querySelector(".now-aside")).toBeNull();
+    }
+    if (way === "Clear the search") {
+      await type("zzz");
+      await press(button("Clear the search"));
+    } else if (way === "Escape") await act(async () => void fireEvent.keyDown(field(), { key: "Escape" }));
+    else await type("");
+    expect(field().value).toBe("");
+    expect(focused()).toBe(field());
+    expect(document.querySelector(phone ? ".now-phone" : ".now-tracks")!.textContent).toBe(before);
+    expect(button("3 done").getAttribute("aria-expanded")).toBe("true");
+    if (phone) expect(chosen(screen.getByRole("combobox", { name: "Track" }))).toBe("o/r#1");
+    expect(line().textContent).toBe("");
+  });
+
+  it("says how much it found in an element that is there before", async () => {
+    const both = [track(1, { ready: many(12) }), track(5, { ready: [card(3)] })];
+    await show(view(both));
+    const said = line();
+    expect([said.textContent, said.getAttribute("role"), said.classList.contains("now-said")]).toEqual(["", "status", false]);
+    await type("  ");
+    expect(said.textContent).toBe("");
+    expect(shownCards().length).toBeGreaterThan(1);
+    for (const [text, words] of [["T3", "1 match."], ["T1", "12 matches."], ["zzz", "Nothing on the Board matches."]] as const) {
+      await type(text);
+      expect(said.textContent).toBe(words);
+      expect(maybe("Clear the search") !== null).toBe(text === "zzz");
+    }
+    expect(groups()).toEqual([]);
+    await answer({ ...view([both[0]!, track(5, {}, { error: "gone" })]), triage: { pulls: [], error: "broken" } });
+    await waitFor(() => expect(said.textContent).toBe("Nothing on the Board matches. Klyro could not read every track. Klyro could not read the triage's pull requests."));
+    await type("T1");
+    expect(said.textContent).toBe("12 matches. Klyro could not read every track. Klyro could not read the triage's pull requests.");
+    expect(document.querySelector(".now-triage")).toBeNull();
+    expect(line()).toBe(said);
+  });
+
+  it("is there once the answer holds a track or a pull request of the triage", async () => {
+    await show(view([]));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    await answer({ ...view([]), ...pulls(7) });
+    await waitFor(() => expect(field()).toBeTruthy());
+    expect(field().parentElement?.closest(".k-list-detail-list")?.querySelector("input, button, a")).toBe(field());
+    expect([field().maxLength, field().placeholder]).toEqual([200, "Number, pull request or words"]);
+    await type("zzz");
+    expect(screen.queryByText(/^No tracks yet/)).toBeNull();
+  });
+
+  it("gives the heading the focus when the field goes away with the last track", async () => {
+    await show(view([track(1, { ready: [card(2)] })]));
+    await type("T2");
+    await answer(view([]));
+    await waitFor(() => expect(screen.queryByRole("searchbox")).toBeNull());
+    expect(focused()).toBe(boardHeading());
+    expect(screen.getByText(/^No tracks yet/)).toBeTruthy();
+  });
+
+  it("keeps what it could not list, and hides nothing of it", async () => {
+    await show({ ...view([track(1, { ready: [card(2)] })]), sessionsError: "tmux broke" });
+    await type("zzz");
+    expect(screen.getByText("Could not list sessions")).toBeTruthy();
+  });
+
+  it("sends nothing and keeps the text nowhere", async () => {
+    await show(view([track(1, { ready: [card(2)] })]));
+    const kept = () => [location.href, JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), calls.length, entries.length];
+    const before = kept();
+    await type("T2");
+    await type("zzz");
+    expect(kept()).toEqual(before);
+  });
+
+  it("clears on Escape and leaves an open ticket open", async () => {
+    await show(view([track(1, { ready: [card(2)] })]), "/board?ticket=o%2Fr%232");
+    await type("zzz");
+    await act(async () => void fireEvent.keyDown(field(), { key: "Escape" }));
+    expect([field().value, panel() !== null]).toEqual(["", true]);
+    await act(async () => void fireEvent.keyDown(field(), { key: "Escape" }));
+    expect(panel()).not.toBeNull();
+  });
+
+  it("has the focus after Cmd+K and Ctrl+K, with its text selected, and leaves the other keys to the browser", async () => {
+    await show(view([track(1, { ready: [card(2)] })]));
+    await type("T2");
+    for (const init of [{ metaKey: true }, { ctrlKey: true }, { metaKey: true, key: "K" }]) {
+      cardOf(2).focus();
+      field().setSelectionRange(0, 0);
+      expect(key(init)).toBe(true);
+      expect([focused(), field().selectionStart, field().selectionEnd]).toEqual([field(), 0, 2]);
+    }
+    field().setSelectionRange(1, 1);
+    expect(key({ ctrlKey: true }, field())).toBe(false);
+    expect(field().selectionStart).toBe(1);
+    expect(key({ metaKey: true }, field())).toBe(true);
+    expect(field().selectionStart).toBe(0);
+    cardOf(2).focus();
+    for (const init of [{}, { metaKey: true, shiftKey: true }, { ctrlKey: true, shiftKey: true }, { metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }, { metaKey: true, key: "j" }]) {
+      expect(key(init)).toBe(false);
+      expect(focused()).toBe(cardOf(2));
+    }
+    expect(field().getAttribute("aria-keyshortcuts")).toBe("Meta+K Control+K");
+  });
+
+  it("leaves Cmd+K and Ctrl+K alone while a dialog is open, and on a phone while a ticket is", async () => {
+    await show(view([track(1, { ready: [card(2)] })]));
+    await press(cardOf(2));
+    expect(key({ metaKey: true })).toBe(!phone);
+    await press(inPanel().getByRole("button", { name: "Put on hold" }));
+    const { activeElement } = document;
+    for (const init of [{ metaKey: true }, { ctrlKey: true }]) expect(key(init)).toBe(false);
+    expect(focused()).toBe(activeElement);
+  });
+
+  it("opens a match as any card, keeps it open for another text, and gives its card the focus back", async () => {
+    await show(view([track(1, { done: many(3) })]));
+    await type("T101");
+    await press(cardOf(101));
+    expect(inPanel().getByRole("heading", { name: "T101" })).toBeTruthy();
+    fireEvent.change(document.querySelector(".now-search input")!, { target: { value: "zzz" } });
+    expect(inPanel().getByRole("heading", { name: "T101" })).toBeTruthy();
+    fireEvent.change(document.querySelector(".now-search input")!, { target: { value: "T10" } });
+    await closeIt();
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(focused()).toBe(cardOf(101));
+    expect(field().value).toBe("T10");
+    expect(shownCards()).toHaveLength(3);
+  });
+
+  it("searches a new answer, and takes the focus of a card or a button that it takes away", async () => {
+    await show(view([track(1, { ready: many(21) })]));
+    await type("T1");
+    cardOf(100).focus();
+    await answer(view([track(1, { ready: many(21, {}, 101) })]));
+    await waitFor(() => expect(cards(100)).toEqual([]));
+    expect(focused()).toBe(field());
+    button("1 more").focus();
+    await answer(view([track(1, { ready: many(3) })]));
+    await waitFor(() => expect(shownCards()).toHaveLength(3));
+    expect(focused()).toBe(field());
+    await type("T9");
+    button("Clear the search").focus();
+    await answer(view([track(1, { ready: [card(9)] })]));
+    await waitFor(() => expect(shownCards()).toEqual([9]));
+    expect(focused()).toBe(field());
+  });
+
+  it("leaves the focus of a card that goes away as it is without a search", async () => {
+    await show(view([track(1, { ready: [card(2), card(3)] })]));
+    cardOf(2).focus();
+    await answer(view([track(1, { ready: [card(3)] })]));
+    await waitFor(() => expect(cards(2)).toEqual([]));
+    expect(focused()).toBe(document.body);
+  });
+
+  it("shows markup in a title and in the field as text", async () => {
+    const title = "<img src=x onerror=1>";
+    await show(view([track(1, { ready: [card(2, { title }), card(3)] })]));
+    await type("<img");
+    expect(shownCards()).toEqual([2]);
+    expect(cardOf(2).querySelector(".now-ticket-title")?.textContent).toBe(title);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    for (const text of [".*", "(", "\\"]) {
+      await type(text);
+      expect(line().textContent).toBe("Nothing on the Board matches.");
+    }
+  });
+
+  it("keeps the text as the window's width changes", async () => {
+    await show(view([track(1, { ready: [card(2), card(3)] })]));
+    await type("T3");
+    const same = field();
+    await act(async () => setNarrow(!phone));
+    expect(field()).toBe(same);
+    expect(shownCards()).toEqual([3]);
+  });
+
+  if (!phone)
+    it("takes the focus of the open ticket's card once an answer no longer has it", async () => {
+      await show(view([track(1, { ready: [card(2), card(3)] })]));
+      await type("T");
+      await press(cardOf(2));
+      expect(focused()).toBe(cardOf(2));
+      await answer(view([track(1, { working: [card(2)], ready: [card(3)] })]));
+      await waitFor(() => expect(state(2)).toBe("Building"));
+      expect(focused()).toBe(cardOf(2));
+      await answer(view([track(1, { ready: [card(3)] })]));
+      await waitFor(() => expect(cards(2)).toEqual([]));
+      expect(focused()).toBe(field());
+    });
+});

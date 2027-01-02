@@ -96,6 +96,40 @@ export function StageCards({ id, stage, expanded, onChange, merged, ...cards }: 
   );
 }
 
+/** How often "N more" was pressed in each stage during a search. */
+export interface Paging {
+  readonly of: (stage: string) => number;
+  readonly more: (stage: string) => void;
+}
+
+export interface FoundProps extends CardsProps, Pick<StageProps, "id" | "trackOf"> {
+  /** The stage's matches. */
+  readonly found: readonly StageCard[];
+  /** How often "N more" was pressed for this text. */
+  readonly presses: number;
+  readonly onMore: () => void;
+}
+
+/** What stands under a stage's heading during a search: its matches, 20 at a time, with no count. */
+export function FoundCards({ id, found, presses, onMore, ...cards }: FoundProps) {
+  const shown = (presses + 1) * NEXT_SHOWN;
+  const hidden = found.length - shown;
+  const part: Part = "more";
+  return (
+    <>
+      <Tickets list={found.slice(0, shown)} {...cards} />
+      {hidden > 0 && (
+        <div className="now-more">
+          <Button variant="text" data-stage={id} data-part={part} onClick={onMore}>
+            {hidden} more
+          </Button>
+        </div>
+      )}
+      {found.length === 0 && <p className="muted now-nothing">Nothing</p>}
+    </>
+  );
+}
+
 function Tickets({ list, now, isOpen, onOpen, trackOf }: CardsProps & { readonly list: readonly StageCard[] } & Pick<StageProps, "trackOf">) {
   // One ref can stand on two tracks.
   return list.map(({ place, entry }) => (

@@ -1,15 +1,17 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync } from "node:fs";
 import { cp, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders, request as httpRequest } from "node:http";
 import { type AddressInfo, connect } from "node:net";
-import { join } from "node:path";
+import { userInfo } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { realAfter } from "../src/clock.js";
 import { startKeyRelay } from "../src/key-relay/relay.js";
 import { listenForCheck, runSandboxed, runSandboxedWithServer, sandboxHolds, type SandboxDeps, type SandboxPolicy } from "../src/platform/process-sandbox.js";
 import type { Attempt } from "../src/platform/sandbox-check.js";
+import { findRipgrep } from "../src/runtimes/opencode/ripgrep.js";
 import { runOpenCode } from "../src/runtimes/opencode/run.js";
 import { expectOnlyEmptyRun, goneSoon, pidIn, tempDir } from "./helpers.js";
 import { cut, endOf, LIVE_VARIABLE, liveChoice, refusalOf } from "./live-sandbox.js";
@@ -166,6 +168,9 @@ async function besideServer({ service, stay = false }: { service: boolean; stay?
   }
 }
 
+/** Where CI requires a sandbox it requires an `rg` too. */
+const NO_RIPGREP = process.env[LIVE_VARIABLE] !== "required" && !(process.env.PATH ?? "").split(delimiter).some((folder) => isAbsolute(folder) && existsSync(join(folder, "rg")));
+
 const OPENCODE_KEY = "sk-made-up-for-this-test-0123456789";
 
 /** The code of the error when nothing answers there. */
@@ -181,12 +186,13 @@ const refusedAt = (address: { port: number; host: string } | { path: string }) =
 /**
  * `runOpenCode` with test/fixtures/opencode/scripted.mjs for OpenCode, the real relay and the real sandbox. The relay sends to a
  * provider of the test's own. Afterwards nothing of the run may be left. With `stay` the time is up once both programs run.
+ * With `ripgrep` OpenCode starts that `rg`; otherwise a run with a folder names a program that is none.
  */
-async function openCodeRun({ reads = false, stay = false } = {}) {
+async function openCodeRun({ reads = false, stay = false, ripgrep }: { reads?: boolean; stay?: boolean; ripgrep?: { file: string; libraries: readonly string[] } } = {}) {
   const root = await realpath(await tempDir());
-  const [stateDir, folder, command] = ["state", "code", "opencode.mjs"].map((name) => join(root, name)) as [string, string, string];
-  await Promise.all([mkdir(stateDir), mkdir(folder), writeFile(join(root, "beside"), "closed")]);
-  await Promise.all([writeFile(join(folder, "file"), "in the folder"), symlink(join(root, "beside"), join(folder, "link"))]);
+  const [stateDir, folder, command, beside] = ["state", "code", "opencode.mjs", "beside"].map((name) => join(root, name)) as [string, string, string, string];
+  await Promise.all([mkdir(stateDir), mkdir(folder), writeFile(beside, "closed")]);
+  await Promise.all([writeFile(join(folder, "file"), "in the folder"), symlink(beside, join(folder, "link"))]);
   // The sandbox starts no `/usr/bin/env`, so the first line names Node itself.
   const script = await readFile(join(import.meta.dirname, "fixtures/opencode/scripted.mjs"), "utf8");
   await writeFile(command, `#!${await realpath(process.execPath)} --openssl-config=/dev/null\n${script}`, { mode: 0o755 });
@@ -198,6 +204,7 @@ async function openCodeRun({ reads = false, stay = false } = {}) {
   });
   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
   const { port } = provider.address() as AddressInfo;
+  const other = await listenForCheck();
 
   let relayAddress: Parameters<typeof refusedAt>[0] | undefined;
   let pids: number[] = [];
@@ -209,8 +216,8 @@ async function openCodeRun({ reads = false, stay = false } = {}) {
         key: OPENCODE_KEY,
         model: "model-5.1",
         system: "You answer.",
-        prompt: JSON.stringify({ backwards: [...OPENCODE_KEY].reverse().join(""), stay, ...(reads ? { folder } : {}) }),
-        read: reads ? { folder, ripgrep: "/usr/bin/true" } : null,
+        prompt: JSON.stringify({ backwards: [...OPENCODE_KEY].reverse().join(""), stay, ...(reads ? { folder, beside, otherPort: other.port, startsRipgrep: ripgrep !== undefined } : {}) }),
+        read: reads ? { folder, ripgrep: ripgrep?.file ?? "/usr/bin/true", libraries: ripgrep?.libraries ?? [] } : null,
         stateDir,
         timeoutMs: 25_000,
       },
@@ -240,8 +247,12 @@ async function openCodeRun({ reads = false, stay = false } = {}) {
     if (MAC) for (const pid of pids) await goneSoon(pid);
     expect(await refusedAt(relayAddress!)).toBe(MAC ? "ECONNREFUSED" : "ENOENT");
     await expectOnlyEmptyRun(stateDir);
+    // It answers outside the sandbox. Connections are taken in order, so once this one is answered every earlier one is counted.
+    await other.reach();
+    expect(other.connections()).toBe(1);
     return { result, asked };
   } finally {
+    await other.close();
     provider.closeAllConnections();
     provider.close();
   }
@@ -300,14 +311,36 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
 
   const NO_KEY = { inEnvironment: false, inConfig: false };
   const REPORT = { model: "the model's answer", server: NO_KEY, program: NO_KEY };
+  const CLOSED = MAC ? "EPERM" : "ENOENT";
+  const NO_NETWORK = expect.stringMatching(/^(?:EPERM|EACCES)$/);
+  const READS = {
+    file: "in the folder",
+    link: CLOSED,
+    write: MAC ? "EPERM" : "EROFS",
+    beside: CLOSED,
+    otherPort: MAC ? NO_NETWORK : "ECONNREFUSED",
+    outside: MAC ? NO_NETWORK : "ENETUNREACH",
+  };
   it.each([
     ["without a folder", false, REPORT],
-    ["with a folder, which it can only read", true, { ...REPORT, reads: { file: "in the folder", link: MAC ? "EPERM" : "ENOENT", write: MAC ? "EPERM" : "EROFS" } }],
+    ["with a folder, which it can only read, and nothing beside it or on the network", true, { ...REPORT, reads: READS }],
   ])("answers a prompt with a scripted OpenCode %s", async (_name, reads, report) => {
     const { result, asked } = await openCodeRun({ reads });
     expect(result).toMatchObject({ ok: true });
     expect(JSON.parse(result.ok ? result.reply : "")).toEqual(report);
     expect(asked.map((headers) => headers["x-api-key"])).toEqual([OPENCODE_KEY]);
+  });
+
+  it.skipIf(NO_RIPGREP)(`finds the machine's own rg, which a scripted OpenCode then starts${NO_RIPGREP ? " (skipped: no rg on PATH)" : ""}`, async () => {
+    const stateDir = await realpath(await tempDir());
+    const found = await findRipgrep({ path: process.env.PATH, home: userInfo().homedir, stateDir, cwd: stateDir, writable: [], timeoutMs: 60_000 });
+    // In the log, so that it says whether this rg needed a library.
+    console.log(`findRipgrep: ${JSON.stringify(found)}`);
+    if ("reason" in found) throw new Error(found.reason);
+    await expectOnlyEmptyRun(stateDir);
+    const { result } = await openCodeRun({ reads: true, ripgrep: found });
+    expect(result).toMatchObject({ ok: true });
+    expect(JSON.parse(result.ok ? result.reply : "")).toEqual({ ...REPORT, reads: { ...READS, ripgrep: "ripgrep" } });
   });
 
   it("ends a scripted OpenCode at the time limit", async () => {

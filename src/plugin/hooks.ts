@@ -34,7 +34,7 @@ export interface SessionStartInput {
 export interface SessionStartOptions {
   readonly away?: boolean;
   readonly kind?: "claude-code" | "codex";
-  /** Whether a worker's shell has placeholders of secrets. */
+  /** Whether a worker's shell has placeholders of secrets, or its environment a broker command. */
   readonly secrets?: boolean;
 }
 

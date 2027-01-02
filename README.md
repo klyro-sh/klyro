@@ -342,7 +342,7 @@ The app has these places:
   You sign what gives workers more with your passkey.
   Only on the localhost page.
   A worker on Claude Code with a track gets the secrets of its environment while `sessions.network.egressProxy` is on: it sees each secret's name, hosts and header, and a placeholder for its value.
-  A worker runs a broker command with `klyro worker run`; until Klyro lists them for it, name the command and its arguments in the ticket.
+  `klyro worker secrets` lists a worker's secrets and broker commands for it, and it runs a command with `klyro worker run`.
 - **System**: Five tabs.
   - **Health**: the setup checks with their fixes, and what slows work down across your tracks.
   - **Updates**: what an update would bring, and the button that installs it.

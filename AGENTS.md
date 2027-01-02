@@ -124,7 +124,7 @@ flowchart LR
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
-- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): the checks of one broker command, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
+- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): which broker commands a session has, the checks of one, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
 - `src/cli.ts`: The commander program.
 - `src/codehost/`: The `CodeHost` interface every pull request read and write goes through, and what stands behind it.
   Outside `src/github`, no `.ts` or `.tsx` file in `src/` or `web/src` names github.com except the texts that test lists (test/github-host-boundary.test.ts checks it).
@@ -432,7 +432,9 @@ flowchart LR
     - `index.ts`: the runtime: the search for the program, its version, the key from the secret store, the probe and the check of the isolation.
     - `launch.ts`: what OpenCode is started with, used by `run.ts` and run by no real OpenCode.
     - `preview.ts`: the version whose source it is written from, and the text that no real OpenCode has run it.
+    - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs; nothing uses the search yet.
     - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
+    - `sandbox-missing.ts`: the text of a run whose sandbox program is missing, for `run.ts` and `ripgrep.ts`; it imports nothing.
     - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
   - `probes.ts`: the probes and their cache.
   - `session-needs.ts`: what a runtime's sessions need beside its probe, for doctor and the setup wizard.
@@ -482,7 +484,7 @@ flowchart LR
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
   - `within-time.ts`: the total time limit of a download.
-  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets.
+  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets and its broker commands.
 - `src/settings.ts`: The settings service the CLI and the page share (lock and `settings.log`).
 - `src/setup/`: The `./zuke setup` wizard.
   It is a build target, not a `klyro` command.
@@ -586,6 +588,8 @@ flowchart LR
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
+    - `SearchField.tsx`: the Board's search field, its keys and the line that says how much it found.
+    - `search.ts`: decides what the Board's search finds and in what order, without React.
     - `stages.ts`: decides the Board's stages.
   - `src/views/settings/CodeHostSignIn.tsx`: the row of the sign-in to GitHub in General, and the read of its status.
   - `src/views/studio/`: the page that approves or returns a draft of a track.

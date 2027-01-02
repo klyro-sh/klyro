@@ -557,12 +557,13 @@ describe("loadSbom", () => {
 
 describe("klyro check scan with an SBOM", () => {
   /** The command in a worktree whose branch changes `package-lock.json`. `events` holds what was printed, the failure and each SBOM run, in order. */
-  async function command(setup: World & { json?: boolean; noTool?: boolean; gitleaks?: boolean; storeFails?: boolean; before?: (stateDir: string) => Promise<unknown> } = {}) {
+  async function command(setup: World & { json?: boolean; noTool?: boolean; gitleaks?: boolean; semgrep?: string; required?: readonly string[]; storeFails?: boolean; before?: (stateDir: string) => Promise<unknown> } = {}) {
     const paths = await tempPaths();
     const worktree = join(paths.stateDir, "worktrees", "o", "r", "2");
     const admin = join(paths.stateDir, "repos", "o", "r", ".git", "worktrees", "2");
     await writeFiles("/", { [join(admin, "gitdir")]: `${worktree}/.git\n`, [join(admin, "commondir")]: "../..\n", [join(worktree, ".git")]: `gitdir: ${admin}\n` });
     await setup.before?.(paths.stateDir);
+    if (setup.required !== undefined) await writeFiles("/", { [paths.configFile]: JSON.stringify({ qualityGate: { requiredScanners: setup.required } }) });
     const events: string[] = [];
     let commit = "";
     const calls: Call[] = [];
@@ -583,6 +584,7 @@ describe("klyro check scan with an SBOM", () => {
     const run: Runner = async (program, args, options) => {
       if (program === "git") return result(await git(args));
       if (program === "gitleaks" && setup.gitleaks === true) return result({ stdout: "[]" });
+      if (program === "semgrep" && setup.semgrep !== undefined) return result({ stdout: setup.semgrep });
       if (program !== "cve-lite" || setup.noTool === true) return result({ code: 127 });
       if (args.includes("--json") && args[0] !== "--version") return result({ stdout: JSON.stringify({ packageCount: 1, diagnostics: [], findings: [] }) });
       if (args.includes("--sbom")) events.push("sbom run");
@@ -619,6 +621,18 @@ describe("klyro check scan with an SBOM", () => {
     expect(blocking).toBeGreaterThan(-1);
     expect(events.slice(blocking + 1)).toEqual(["failed", "sbom run", "sbom run", "SBOM of aaaaaaa: 1 lockfile, 1 package\n", "SBOM of ccccccc: 1 lockfile, 1 package\n"]);
     expect((await readdir(join(stateDir, "sboms", "o__r"))).sort()).toEqual([`${HEAD}.json`, `${BASE}.json`]);
+  });
+
+  it("says that no disposition settles a file semgrep could not parse, only where semgrep is required", async () => {
+    const semgrep = JSON.stringify({ results: [], errors: [{ level: "warn", type: "Syntax error", path: LOCK, message: "Syntax error at line 1" }] });
+    const strict = await command({ gitleaks: true, semgrep, required: ["gitleaks", "semgrep"] });
+    expect(strict.output).toContain(`BLOCKING: semgrep could not parse ${LOCK}; it is required (qualityGate.requiredScanners), so no disposition settles it`);
+    expect(strict.output).not.toContain("record each in the security report");
+    expect(strict.failed).toBe(true);
+    const usual = await command({ gitleaks: true, semgrep, required: ["gitleaks"] });
+    expect(usual.output).toContain("BLOCKING: 1 high or critical finding; fix and scan again, or record each in the security report.");
+    expect(usual.output).not.toContain("no disposition settles it");
+    expect(usual.failed).toBe(true);
   });
 
   it("prints none of its lines with --json", async () => {

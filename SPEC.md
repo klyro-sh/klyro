@@ -781,10 +781,19 @@ In a folder of the run alone it starts the key relay, outside the sandbox, and t
 Afterwards it closes the relay and removes the folder.
 One time limit counts from the call to the answer.
 OpenCode may read only its config file and the one folder, and write only the run's own folders.
+With a folder to read, the sandbox also opens the program `rg` and the libraries the caller names for it.
 The owner's API key goes to the relay alone; the relay's token stands only in the config file, and the password of OpenCode's server only in the run's environment.
 Klyro refuses the run when a managed configuration of OpenCode exists (`/Library/Application Support/opencode` and `ai.opencode.managed.plist` in `/Library/Managed Preferences` or the user's folder there on macOS, `/etc/opencode` on Linux), or when it cannot tell, since nothing turns such a configuration off.
 It reads none of them.
 An error is in Klyro's own words: it can name a path or the reason of the system, and never holds a secret, a prompt or OpenCode's standard error.
+
+`src/runtimes/opencode/ripgrep.ts` finds the `rg` for a run with a folder to read; nothing uses it yet.
+OpenCode's own copy lies in a folder the run can write, and the sandbox on macOS starts nothing from there.
+Klyro takes the first `rg` on `PATH` outside the folders a session can write, and none that a link leads to through such a folder.
+It runs `rg --version` only in the sandbox Klyro supplies, without a network and with an empty folder of its own.
+On macOS, when the system's loader says there that a library is missing, Klyro opens that library too and tries again, for at most 10 libraries and within one time limit.
+It refuses a library that is not named by an absolute path, does not exist or lies in a folder a session can write.
+An `rg` that does not start this way is refused with a reason that quotes nothing it printed but the path of a library.
 
 ## GitHub model
 
@@ -1936,7 +1945,7 @@ Then the pull request is read fresh, never from the clerk's cached read, and ref
 The clerk does nothing with the two results yet.
 
 - **Scan (code only).**
-  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), cve-lite over the JavaScript and Python ones among them (see **CVE Lite** below), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` finding for each file it read only in part (see **Record** below).
+  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), cve-lite over the JavaScript and Python ones among them (see **CVE Lite** below), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` or `not-parsed` finding for each file it read only in part or not at all (see **Record** below).
   Klyro's own code then looks for the values of the secret store (see **Stored secrets** below).
   Each scanner runs through the Runner with a timeout.
   The scan accepts only a worktree of Klyro's own clone (see **Git** below).
@@ -2155,7 +2164,9 @@ The clerk does nothing with the two results yet.
   semgrep gives each rule 180 seconds per file (`--timeout 180`; its own 5 seconds fails large files on a busy machine), within the run's 10 minutes, and gives up on a file after one rule ran out of time (`--timeout-threshold 1`), since that already fails the scan.
   A file semgrep read only in part (a `PartialParsing` warning: its parser does not know a syntax in it) still counts as scanned, but becomes one high `partial-parse` finding for that file, on changed lines or not, which needs a disposition like any other.
   The lines semgrep names are not all it may have missed, and a changed line can put the error on another line, so whoever settles it reads all the PR's changes to the file for what the scan would have caught.
-  A partial parse of a file semgrep does not name fails the scan.
+  A file it could not parse at all (a `Syntax error` warning that names the file) becomes one high `not-parsed` finding in the same way, so the other files keep their results.
+  Where semgrep is in `qualityGate.requiredScanners`, no disposition settles a `not-parsed` finding, and the gate stays closed.
+  A parse error of a file semgrep does not name fails the scan, and so does one it gives as an error and not as a warning.
   This does not cover code semgrep's parser misreads without reporting an error; the security review is the check there.
   Sessions never set these statuses by hand: the guard refuses `gh api …/statuses/` and the same call through curl, wget or httpie.
   `klyro check report --kind proof --file <result.json>` records a `klyro prove` result as the `klyro/proof` status instead; see Proof.
@@ -3238,7 +3249,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands), built: the run, `klyro worker run` |
-| klyro-sh/klyro#1196 | [Broker commands](#broker-commands): the list of a worker's own commands, its line in the start text, and the playbook's words |
+| klyro-sh/klyro#1196 | [Broker commands](#broker-commands), built: the list of a worker's own commands, its line in the start text, and the playbook's words |
 | klyro-sh/klyro#973 | [Redaction and leak detection](#redaction-and-leak-detection), built: the scan of a pull request |
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
 | klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection), built: the texts sessions hand to Klyro's commands, and a session's screen in `klyro session peek` and the web app's peek |
@@ -3409,11 +3420,15 @@ This is built.
 - **The variables** are in the lines that Claude Code runs before each command ("The lines" in [The egress proxy](#the-egress-proxy)), so only a sandboxed command has them, and a Klyro command, which runs outside the sandbox, never does.
   A placeholder takes the place of a value that the owner's own shell has under that name.
   When the environments cannot be read, the lines stand without placeholders, and the session's commands keep their network.
-- **The start text** of a worker that got a placeholder has one line more, which names `klyro worker secrets`.
+- **The start text** of a worker that got a placeholder, or whose environment has a [broker command](#broker-commands) that counts, has one line more, which names `klyro worker secrets`.
+  For a worker with a good egress file that got no placeholder the hook reads the environments for this line alone, and the lines of its shell do not change.
+  When that read fails, the worker starts without the line and with the rest of its text.
 - **`klyro worker secrets`** lists each secret with its variable and placeholder, the header and prefix it goes in, and its hosts, and says which hosts the session's own list closes and which secrets do not count now.
+  After them it lists the [broker commands](#broker-commands) that the worker can run with `klyro worker run`, as "How a worker learns of them" there says.
+  It prints `This session has no secrets.` only when there is neither.
   `--json` prints the same as data.
   It runs only in a worker's session, from its worktree's top folder, and takes no name of a session, track or environment.
-  A bad egress file and environments that cannot be read are errors, never "no secrets", and the first names only what is wrong with the file.
+  A bad egress file and environments that cannot be read are errors, never "no secrets" or "no broker commands", and the first names only what is wrong with the file.
 - **After a change by the owner,** the command shows the new state at once, and the shell at the session's next start, compaction or restore.
 - **The playbooks** tell a worker to send the variable as it is, to ask its manager about a secret that is missing or refused, never to turn a certificate check off, and never to use a key it finds.
   They tell a manager to check the need and the host first, and never to ask for a value.
@@ -3874,7 +3889,7 @@ It follows "Credentials as processes" ("[Session sandbox](#session-sandbox)").
 The entry is built: what the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it (`src/environments/`).
 So is the run, `klyro worker run <name> [argument...]`
 (`src/broker.ts`), which "How it runs" below describes.
-Until klyro-sh/klyro#1196 tells a worker which commands it has, the owner names the command and its arguments to the manager or in the ticket.
+`klyro worker secrets` tells a worker which commands it has, which "How a worker learns of them" describes.
 The Environments page shows the commands and asks for their signature (see "[Web UI](#web-ui)").
 
 A broker command in an environment has a name, as a secret has, and:
@@ -3901,6 +3916,15 @@ A place has one of these kinds, each a pattern over the whole text the worker gi
 
 - **Who may run it.**
   It belongs to an environment, and only a worker with that environment may run it.
+- **How a worker learns of them.**
+  `klyro worker secrets` prints each command that counts, sorted by name: the call with its places, what each place takes in words, and the program with its arguments as signed, where a place is its prefix with its kind in angle brackets.
+  Of a command that does not count it prints the name alone, and that it is not usable.
+  - The list and the run share one lookup (`src/broker.ts`), from the session's record and egress file to the environment, so the list names no command that a run refuses for the environment.
+    Where a run refuses because Klyro's folders are not the default ones, or because the session has no egress file, no track or no environment that counts and that it started with, the list has no commands.
+  - It reads no value, and does not say whether a command's secret has one: the run says that.
+  - In `--json`, `commands` has each command's `name`, `program`, `args`, the kinds of its `places` and the names of its `secrets`, and `commandsNotUsable` the names of the others.
+  - A command that the owner adds or changes is in the list and runs at once, while the worker's environment is the one it started with.
+  - The worker's playbook says how to run one, that its output is data, and to ask the manager for another; the manager's says to check the need of a program, its arguments and its secret before the owner is asked.
 - **What the worker supplies.**
   The command's name, and arguments of the kinds the signed entry allows, which are none by default.
   Nothing else: its standard input is empty.
@@ -4412,13 +4436,30 @@ Only what needs the operating system or another tool (installing a scanner, `log
     A press on a count shows its first 20 cards under it, "N more" the next 20, and a second press closes them.
     What is opened stays open while new answers come, and is kept nowhere.
     The focus stays on the pressed button; when that goes, it moves to the count or the other button of its stage, else to the page's heading.
+  - **The search.**
+    A field at the top of the list, "Find a ticket", takes a number, a pull request, an address or words, once the answer holds a track or a pull request of the triage.
+    It works in the browser on the answer of `GET /now` the page has: it sends no request, uses no model, and keeps its text nowhere but in the open page.
+    The text is split into words and compared ignoring case, and a card matches when every word does.
+    A word matches in the title or in the track's name as the page shows it.
+    `978` and `#978` also match the start of the number of the issue or of the pull request the card shows, `klyro#978` and `klyro-sh/klyro#978` the same in that repository, and `APP-12` the start of a Linear key, whose digits count as the issue's number, but as one of no repository.
+    The address of an issue or a pull request on GitHub, or of an issue on Linear, matches that one alone, whatever follows the number or key (`addressedId` in `src/refs.ts`); on GitHub `/issues/978` and `/pull/978` find the same.
+    A match is exact when a word names the whole number, ref, key or address.
+    During a search each stage shows its matches as cards, also those that stand behind its count, the exact ones first; no count, no "Last merged" line and no "Show fewer" is there.
+    It shows 20, and "N more" the next 20; another text starts again at 20.
+    Only tracks with a match show, those with an exact one first, each with all four stages.
+    The triage's pull requests are found by title, number, ref and address, and by "Triage" as their track; their block shows only with a match, after the tracks with an exact match when one of its own is exact, else last.
+    A line under the field, a status for a screen reader, says "1 match." or "12 matches.", or "Nothing on the Board matches." with a button "Clear the search"; it adds that Klyro could not read every track, or the triage's pull requests, while that is so.
+    Escape in the field clears it, and with the text gone the Board is as it was, with what was opened still open.
+    Cmd+K and Ctrl+K give the field the focus and select its text, but not while a dialog is open, and Ctrl+K not from a text field, where it deletes to the end of the line on a Mac.
+    An open ticket stays open whether it matches or not.
+    When a new answer takes away a card or a button of the search that has the focus, the focus goes to the field.
   - **A row** is headed by the track's short name, a link to its issue.
     Under it stand "Paused", its manager's state, Open terminal while the manager runs, and a menu, Options.
     The manager's state says what it does and for how long ("manager waiting for an answer 5 min"), here and on a phone, never the question, the prompt's or the error's text.
     From 56rem of the list's own width on, the columns stand side by side; below that the track stands above its stages, and they wrap.
     Every row shows the headings of its stages, and a line divides the track's own part from them.
     An empty track, a paused one and one that could not be read are the same kind of block, and no colour tells one track from another.
-  - **On a phone** (up to 720px) a picker, "Track", comes first: "All tracks", where it starts, or one track.
+  - **On a phone** (up to 720px) a picker, "Track", comes first under the search field: "All tracks", where it starts, or one track.
     It is kept nowhere, stays while a ticket opens and closes, and goes back to "All tracks" when the picked track leaves the answer.
     Under it stands what Klyro could not read, with the track's name under "All tracks", and with one picked the link "Open its issue".
     Then come the stages over the tracks shown together, each headed by its name and the number of its cards; one with no card and no count is left out, and with none left the page says "No tickets.", but not when nothing is known of a track shown.
@@ -4437,6 +4478,8 @@ Only what needs the operating system or another tool (installing a scanner, `log
     The last merge is the newest of the tracks shown, left out when the events of one could not be read.
     With "All tracks" and more than one track, the track's name stands after a card's state ("Building, PortalRedesign").
     Under the stages stand the picked track's options, or, with "All tracks", the triage's pull requests (below), then a line for each track that is paused or whose manager is missing or not at work ("Portal: paused, no manager running"), then the jobs' sentence and its two buttons, "Start ready tickets" and "Check and merge pull requests", and under a line "Add a track"; none of them is in the head.
+    The search field stands above the picker, and goes away with the list while a ticket is open.
+    A search looks in all tracks, whatever is picked: the picker and everything under the stages but the triage's matches go away, only stages with a match show, those with an exact one first, and the number in a heading is that of its matches; the pick comes back after it.
     When a control outside a stage goes away with the focus, the focus moves to the picker, or to the page's heading when there is none.
   - **The triage's pull requests** stand in a block of their own, "Triage", after the last track, with the line "Klyro's own fixes, on no track".
     Its cards fill the width beside each other where a track has its stages, and all of them show; it has no menu.
@@ -7206,7 +7249,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   It replaces the record when there is no valid one, when the record's reset has passed, when `at` is more than 1 hour old or lies in the future, or when its percentage is not lower than the record's; so a session that was idle and repeats an old, lower number changes nothing while others work.
   The same percentage with a reset within one minute of the record's writes nothing while `at` is at most 5 minutes old.
   A missing, unreadable or invalid file, one with an unknown field, and a record whose reset has passed read as no weekly usage.
-- Klyro's own short-lived folders: `run/<name>-<random>/`, one per use, owner-only like `run/` itself, for Local Pi (`pi`), the working folder of Claude Code's ask (`claude-ask`), a draft's secret check (`draft-check`), the signers file of the release check (`release`), the packages of `klyro verify`, the place of the index it gives git and the manifest it downloads (`verify`) and Codex: the working folder of an ask (`codex-ask`), the files of the ask's check (`codex-probe`), of the check before a helper run (`codex-check`) and of the check of a session's profile (`codex-session`), and the Codex home of a run on a local model (`codex-local`), and for OpenCode: one for a run and one for each call that reads its version (`opencode`).
+- Klyro's own short-lived folders: `run/<name>-<random>/`, one per use, owner-only like `run/` itself, for Local Pi (`pi`), the working folder of Claude Code's ask (`claude-ask`), a draft's secret check (`draft-check`), the signers file of the release check (`release`), the packages of `klyro verify`, the place of the index it gives git and the manifest it downloads (`verify`) and Codex: the working folder of an ask (`codex-ask`), the files of the ask's check (`codex-probe`), of the check before a helper run (`codex-check`) and of the check of a session's profile (`codex-session`), and the Codex home of a run on a local model (`codex-local`), and for OpenCode: one for a run, one for each call that reads its version and one for a search for `rg` (`opencode`).
   Each is removed when its use ends; one a killed Klyro left stays.
   What needs one fails when `run` is no real folder or cannot be written, and never uses the temp folder instead.
   The one exception is the second folder of the check before a helper run, which is in `/tmp` because the check must see that the profile refuses the temp folder.
@@ -7448,7 +7491,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It runs only in a worker's session, from its worktree's top folder; without a ref it reads the session's own ticket, and with one any ticket the tracker's sign-in can read.
   It prints other people's text by the same rules.
   It leaves the brief out and names `klyro brief show`, which refuses a brief that changed after its review; without an end marker, everything from the start marker on is left out.
-  `klyro worker secrets` lists the session's own secrets, and reads the session's egress file and the owner's environments, never a value ([Placeholders](#placeholders)).
+  `klyro worker secrets` lists the session's own secrets and broker commands, and reads the session's egress file and the owner's environments, never a value ([Placeholders](#placeholders), [Broker commands](#broker-commands)).
   `klyro worker run <name> [argument...]` runs a program that the owner signed, with a stored secret in its environment, and prints its output without the values Klyro knows ([Broker commands](#broker-commands)).
   `klyro worker follow-up --title <text> --body-file <file>` opens an issue for work the worker leaves out, in the repo and the tracker of the ticket on its session's record; no option names another repo, a track or a label.
   Before it signs in it checks the title and the file, read as `klyro change open` reads its body file: it refuses an empty one, text that looks like a token or key, and a file with an HTML comment that starts with `klyro:` or `/klyro:`, as the owner's login opens the issue and a mark in it would read as the owner's.

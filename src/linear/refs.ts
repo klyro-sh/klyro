@@ -7,6 +7,16 @@ export const LINEAR_HOSTS: readonly string[] = ["linear.app"];
 /** A workspace's URL name. Not only digits: a folder of digits below a repo's is a GitHub ticket's (`ticketAtPath`). */
 export const WORKSPACE = /^(?!\d+$)[a-z0-9-]+$/;
 
+/** An issue's own address, with or without its title and whatever else follows its id. */
+const ISSUE_URL = /^https:\/\/linear\.app\/([a-z0-9-]+)\/issue\/([a-z][a-z0-9]*-[1-9]\d*)(?:[/?#].*)?$/i;
+
+/** The workspace and the id of the issue whose address this is, in the case a key has them. */
+export function linearAddressed(text: string): { workspace: string; id: string } | undefined {
+  const [, workspace = "", id = ""] = ISSUE_URL.exec(text) ?? [];
+  const name = workspace.toLowerCase();
+  return WORKSPACE.test(name) ? { workspace: name, id: id.toUpperCase() } : undefined;
+}
+
 /** What a Linear ticket's key holds. */
 interface LinearRefParts {
   readonly workspace: string;
