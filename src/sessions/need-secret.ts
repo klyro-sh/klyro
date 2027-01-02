@@ -17,12 +17,10 @@ import { LINE_END } from "../text.js";
 import { secretRequest } from "./need-secret-text.js";
 import { covers, type ReadySources, type SecretWanted, secretReadiness } from "./secret-readiness.js";
 
-/**
- * `klyro worker need-secret` (SPEC.md "Asking for a secret"): a worker asks the
- * owner for a secret, by name, host and reason, as a decision in the inbox. A
- * request gives nothing: only the value the owner stores and the entry they
- * sign do. This file reads names and hosts alone, never a value.
- */
+// `klyro worker need-secret` (SPEC.md "Asking for a secret"): a worker asks the
+// owner for a secret, by name, host and reason, as a decision in the inbox. A
+// request gives nothing: only the value the owner stores and the entry they
+// sign do. This file reads names and hosts alone, never a value.
 
 /** The most requests of one ticket, whatever became of them. */
 const MAX_REQUESTS = 5;

@@ -10,7 +10,7 @@ import { DEFAULT_ALLOWED_DOMAINS } from "./sandbox.js";
 import { covers, repoOf, type SecretReadiness, type SecretWanted } from "./secret-readiness.js";
 import { reaches } from "./session-secrets.js";
 
-/** The texts of a worker's request for a secret: its question, its evidence and what each answer does. All but the worker's reason are Klyro's own. */
+// The texts of a worker's request for a secret: its question, its evidence and what each answer does. All but the worker's reason are Klyro's own.
 
 const MAX_QUESTION = 300;
 const MAX_EFFECT = 2000;

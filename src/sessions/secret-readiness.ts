@@ -5,7 +5,7 @@ import { type TicketRef, ticketRepo } from "../refs.js";
 import type { OutgoingCheckDeps } from "../secret-store/outgoing.js";
 import { reaches } from "./session-secrets.js";
 
-/** When a secret is ready for the workers of a ticket (SPEC.md "Asking for a secret"). */
+// When a secret is ready for the workers of a ticket (SPEC.md "Asking for a secret").
 
 /** The repo of a ticket, as a binding names it. */
 export const repoOf = (ticket: TicketRef): string => parseRepoName(ticketRepo(ticket));
