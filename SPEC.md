@@ -1930,7 +1930,8 @@ A finding whose step is the manager's goes to the track's manager as one event, 
   A signal that got worse and is explained again can give another event.
   The event changes no ticket and allows no merge, approval, looser check or answer to a decision; the manager's playbook has it check first that the step fits.
 - **What it keeps.**
-  `lookout.json` (see "Data and state") holds the asks of the last 24 hours and, per signal, the state it is about, the tries, the finding and when the manager was told of it.
+  `lookout.json` (see "Data and state") holds the times of the asks and, per signal, the state it is about, the tries, the finding and when the manager was told of it.
+  A run that asks drops the times of asks more than 24 hours away; a run that only tells a manager leaves the times as they are, and the limit never counts an old one.
   Only a run that asks or tells a manager writes it, and drops the entries of signals that are no longer raised.
   No session may edit it.
 - **Failures.**
