@@ -78,6 +78,7 @@ Its own features run as a track in this repository: a Klyro manager writes the b
   Klyro runs on your own Mac or Linux box.
   Nothing is hosted, and no other service calls it.
   It is cheap to leave running: waiting and checking happen in plain code, not in model calls.
+  One exception is off until you turn it on: the lookout (`lookout.enabled`), which asks a model why a ticket is slow, at most 4 times in 24 hours.
 - **Your decisions.**
   No agent merges, approves its own work or answers for you.
   Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
@@ -439,7 +440,7 @@ What it guards against is a session that follows instructions injected through c
 - **Credentials stay out of reach.**
   Deny rules cover SSH, cloud and code host credentials, Klyro's config, decisions and passkeys.
   A few named commands, such as `klyro worker push`, run outside the sandbox with their own sign-in, so the model never sees a token.
-  On macOS a worker on Codex, a preview, starts only when a check finds the GitHub sign-in in the Keychain out of its reach; the check has limits and was never run with a real Codex ([Let a worker run on Codex](docs/runtimes/codex.md#let-a-worker-run-on-it)).
+  On macOS a worker on Codex, a preview, starts only when a check finds the GitHub sign-in in the Keychain out of its reach; the check has limits, and has passed on a real Codex once, on one Mac ([Let a worker run on Codex](docs/runtimes/codex.md#let-a-worker-run-on-it)).
 - **A guard on every session.**
   Hooks refuse merges, approvals, force-pushes, pushes to the default branch, hand-set commit statuses, downloads piped into a shell, and printing the code host's token.
 - **Only the clerk merges,** and only what is green, approved by someone other than its author, and settled.

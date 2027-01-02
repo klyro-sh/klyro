@@ -686,14 +686,14 @@ describe("klyro daily and the memory digest", () => {
     };
     const first = await daily();
     expect(k.io.fails).toBe(0);
-    expect(first).toHaveLength(7);
+    expect(first).toHaveLength(8);
     expect(first[5]).toBe("memory digest: no repo memory");
     expect((await daily())[5]).toBe("memory digest: already checked today");
 
     k.clock.advance(24 * HOUR);
     await writeFile(k.stateFile, "{ nope");
     const failing = await daily();
-    expect(failing).toHaveLength(7);
+    expect(failing).toHaveLength(8);
     expect(failing[0]).toMatch(/^snapshot: /);
     expect(failing[3]).toMatch(/^updates: /);
     expect(failing[5]).toBe(`failed: memory digest: ${k.stateFile} cannot be read; fix it or move it away`);

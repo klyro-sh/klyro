@@ -75,10 +75,10 @@ describe("buildSessionSettings", () => {
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
   });
 
-  it("keeps every role's Edit tool from the clerk's signals", () => {
+  it("keeps every role's Edit tool from the clerk's signals and what the lookout found", () => {
     for (const role of ["manager", "worker", "triage", "track-author"] as const) {
       const settings = buildSessionSettings({ ...base, role, sandbox: true, failIfUnavailable: true });
-      expect((settings.permissions as { deny: string[] }).deny, role).toContain("Edit(//Users/me/.local/state/klyro/signals.json)");
+      for (const file of ["signals.json", "lookout.json"]) expect((settings.permissions as { deny: string[] }).deny, role).toContain(`Edit(//Users/me/.local/state/klyro/${file})`);
     }
   });
 

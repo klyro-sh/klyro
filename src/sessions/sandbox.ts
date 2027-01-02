@@ -331,6 +331,7 @@ export const AUTHOR_CLOSED_STATE: readonly string[] = [
   "janitor.log",
   "job-failures.json",
   "last-owner-prompt",
+  "lookout.json",
   "main-failures.json",
   "memory-digest.json",
   "overlaps.json",
@@ -514,6 +515,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/signals.json`)),
     // The weekly usage that sessions report is written only by their status line command.
     ...states.map((d) => edit(`${d}/weekly-usage.json`)),
+    // What the lookout found, and what bounds its asks, changes only through its own run.
+    ...states.map((d) => edit(`${d}/lookout.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
     ...states.map((d) => edit(`${d}/memory/**`)),
     // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
