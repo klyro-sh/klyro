@@ -406,6 +406,7 @@
       "Read(//klyro-test/state/janitor.log)",
       "Read(//klyro-test/state/job-failures.json)",
       "Read(//klyro-test/state/last-owner-prompt)",
+      "Read(//klyro-test/state/lookout.json)",
       "Read(//klyro-test/state/main-failures.json)",
       "Read(//klyro-test/state/memory-digest.json)",
       "Read(//klyro-test/state/overlaps.json)",

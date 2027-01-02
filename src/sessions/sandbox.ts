@@ -331,6 +331,7 @@ export const AUTHOR_CLOSED_STATE: readonly string[] = [
   "janitor.log",
   "job-failures.json",
   "last-owner-prompt",
+  "lookout.json",
   "main-failures.json",
   "memory-digest.json",
   "overlaps.json",
