@@ -7428,7 +7428,7 @@
           "at"
         ],
         "additionalProperties": false,
-        "description": "A broker command. Nothing runs one yet"
+        "description": "A broker command: a program that a worker with the environment runs outside its sandbox with `klyro worker run`"
       },
       "EnvironmentSecret": {
         "type": "object",

@@ -272,7 +272,7 @@ const REFUSED_PROGRAMS: readonly string[] = [
 const VERSION = /^[-.]?[0-9][0-9.]*$/;
 
 /** Whether a program is one Klyro never runs with a secret, by the last part of its path alone. */
-function refusedProgram(program: string): boolean {
+export function refusedProgram(program: string): boolean {
   const last = basename(program).toLowerCase();
   const after = (name: string) => (last.startsWith(name) ? last.slice(name.length) : undefined);
   return (

@@ -86,6 +86,36 @@ describe("the forms of a stored value", () => {
   });
 });
 
+describe("a text cleaned line by line", () => {
+  const stored = new StoredValues(new Map([["one", V], ["two", W]]));
+
+  it("leaves out the line that holds a value, in each form, and keeps the others", () => {
+    for (const spelling of spellings(V)) expect(stored.cleanLines(`first\n${spelling}\nlast`)).toBe(`first\n${LEFT_OUT}\nlast`);
+    expect(stored.cleanLines("first\nlast")).toBe("first\nlast");
+  });
+
+  it("leaves out all of a text in which a value spans lines, so that no line holds it", () => {
+    const parts = wrapped(b64(V), 10);
+    expect(parts.some((part) => stored.holds(part))).toBe(false);
+    expect(stored.cleanLines(["first", ...parts, "last"].join("\n"))).toBe(LEFT_OUT);
+  });
+
+  it("leaves out the line whose value lies in the text before alone", () => {
+    expect(stored.cleanLines("first\nrest\nlast", `first\n${W}\nlast`)).toBe(`first\n${LEFT_OUT}\nlast`);
+  });
+
+  it("leaves out all of a text when a value spans lines of the text before alone", () => {
+    const parts = wrapped(b64(V), 10);
+    expect(stored.cleanLines(["first", ...parts.map(() => "rest")].join("\n"), ["first", ...parts].join("\n"))).toBe(LEFT_OUT);
+  });
+
+  it("reads the text before beside the text, not as what comes ahead of it", () => {
+    const [start, end] = [W.slice(0, 9), W.slice(9)];
+    expect(stored.holds(start + end)).toBe(true);
+    expect(stored.cleanLines(end, start)).toBe(end);
+  });
+});
+
 describe("a private key inside a stored value", () => {
   const pem = (key: KeyObject) => key.export({ type: "pkcs8", format: "pem" }).toString();
   const ec = () => pem(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);

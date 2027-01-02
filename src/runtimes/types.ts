@@ -96,7 +96,7 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
 
 /** The weekly usage of a runtime's account; both times are epoch milliseconds. */
 export interface WeeklyUsage {
-  /** 0 to 100, as the runtime reports it. */
+  /** 0 or more, as the runtime reports it: one above 100 is not cut. */
   readonly usedPercent: number;
   /** When the week ends and the count starts again. */
   readonly resetsAt: number;

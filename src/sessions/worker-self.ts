@@ -10,7 +10,7 @@ import { nodeSafeFileSystem, readVerified, type SafeFileSystem } from "./safe-re
  * run outside its sandbox and act for its ticket (`klyro worker report`,
  * `klyro change open`, `klyro change edit`, `klyro change ready`,
  * `klyro change rerun`, `klyro change comment`, `klyro change reply`,
- * `klyro change resolve`, `klyro worker follow-up`): the session's record,
+ * `klyro change resolve`, `klyro worker follow-up`, `klyro worker run`): the session's record,
  * never the command line, says which ticket, worktree and branch are the
  * worker's.
  * Nothing here calls the network.
@@ -31,6 +31,8 @@ export interface WorkerSelfDeps {
 export interface WorkerSelf {
   readonly session: string;
   readonly ref: TicketRef;
+  /** The track it was started on, as the record has it and not parsed, so a bad one fails only the command that needs it; missing when it has none. */
+  readonly track?: string;
   readonly worktree: NonNullable<SessionRecord["worktree"]>;
 }
 
@@ -64,7 +66,7 @@ export async function workerSelf(deps: WorkerSelfDeps, command: string): Promise
   // A file is read from the worktree's top folder, so the command must run there too:
   // from a subfolder a plain name would name another file than the worker meant.
   if (root !== here) throw new Refusal(`${command} runs from this worker's worktree, in its top folder`);
-  return { session, ref, worktree };
+  return { session, ref, ...(record.track !== undefined ? { track: record.track } : {}), worktree };
 }
 
 function inside(root: string, path: string): boolean {
