@@ -2,7 +2,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type Build, discoverTargets, type TargetBuilder } from "@zuke/core";
+import { type Build, discoverTargets, type ProcessOutput, ProcessTasks, type TargetBuilder, type TargetFn } from "@zuke/core";
 import { type After, realAfter } from "../src/clock.js";
 import { parseConfig } from "../src/config.js";
 import { type StartProgram, programStarter } from "../src/program-starter.js";
@@ -508,6 +508,15 @@ describe("a signal to the trial", () => {
 });
 
 describe("the target authorTrial", () => {
+  if (received.build === undefined) throw new Error("build.ts gave run no build");
+  // One build for every test: its targets are compared by identity.
+  const targets = discoverTargets(new received.build());
+  const target = (name: string): TargetBuilder => {
+    const found = targets.get(name);
+    if (found === undefined) throw new Error(`build.ts has no target ${name}`);
+    return found;
+  };
+
   it("starts the trial's program and passes with exit code 0", async () => {
     const start = vi.fn(async () => 0);
     await runAuthorTrial(start);
@@ -518,14 +527,21 @@ describe("the target authorTrial", () => {
     await expect(runAuthorTrial(async () => code)).rejects.toThrow(`authorTrial failed (exit ${code})`);
   });
 
+  it("runs that as its body, so it fails when the program does", async () => {
+    const run = vi.spyOn(ProcessTasks, "run");
+    try {
+      const body = async () => target("authorTrial").fn_?.({} as Parameters<TargetFn>[0]);
+      run.mockResolvedValue({ code: 0 } as ProcessOutput);
+      await body();
+      expect(run).toHaveBeenCalledOnce();
+      run.mockResolvedValue({ code: 1 } as ProcessOutput);
+      await expect(body()).rejects.toThrow("authorTrial failed (exit 1)");
+    } finally {
+      run.mockRestore();
+    }
+  });
+
   it("depends on compile, and the full check does not reach it", () => {
-    if (received.build === undefined) throw new Error("build.ts gave run no build");
-    const targets = discoverTargets(new received.build());
-    const target = (name: string): TargetBuilder => {
-      const found = targets.get(name);
-      if (found === undefined) throw new Error(`build.ts has no target ${name}`);
-      return found;
-    };
     /** Everything a target runs first, over every step. */
     const reached = (from: TargetBuilder, seen = new Set<TargetBuilder>()): Set<TargetBuilder> => {
       for (const next of from.dependsOn_) if (!seen.has(next)) reached(next, seen.add(next));
