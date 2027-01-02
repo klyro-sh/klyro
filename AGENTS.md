@@ -124,7 +124,7 @@ flowchart LR
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
-- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): the checks of one broker command, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
+- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): which broker commands a session has, the checks of one, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
 - `src/cli.ts`: The commander program.
 - `src/codehost/`: The `CodeHost` interface every pull request read and write goes through, and what stands behind it.
   Outside `src/github`, no `.ts` or `.tsx` file in `src/` or `web/src` names github.com except the texts that test lists (test/github-host-boundary.test.ts checks it).
@@ -472,7 +472,7 @@ flowchart LR
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
   - `within-time.ts`: the total time limit of a download.
-  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets.
+  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets and its broker commands.
 - `src/settings.ts`: The settings service the CLI and the page share (lock and `settings.log`).
 - `src/setup/`: The `./zuke setup` wizard.
   It is a build target, not a `klyro` command.
