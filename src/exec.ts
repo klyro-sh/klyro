@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 
+/** The exit code of a run that was stopped at its time limit. */
+export const TIMED_OUT = 124;
+
 export interface RunResult {
-  /** Exit code; 127 when the program was not found, 124 when it timed out. */
+  /** Exit code; 127 when the program was not found, `TIMED_OUT` (124) when it timed out. */
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
@@ -61,7 +64,7 @@ export const runProcess: Runner = (program, args, options = {}) =>
           return;
         }
         if (error.killed) {
-          resolve({ code: 124, stdout, stderr: `${program}: timed out after ${options.timeoutMs ?? 30_000} ms` });
+          resolve({ code: TIMED_OUT, stdout, stderr: `${program}: timed out after ${options.timeoutMs ?? 30_000} ms` });
           return;
         }
         // Without an exit code, the program did not start or a signal ended it.

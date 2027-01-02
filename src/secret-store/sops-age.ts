@@ -2,13 +2,13 @@ import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import type { Runner, RunResult } from "../exec.js";
+import { type Runner, type RunResult, TIMED_OUT } from "../exec.js";
 import { flushToDisk, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { type Env, resolvePaths } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { DEFAULT_TEMP_ROOTS, PROGRAM_FOLDERS, safeCommand, safePath, sessionWritableRoots } from "../runtime-command.js";
-import { AGE_PRIVATE_KEY, cannotTell, type Keychain, KEYCHAIN_TIMEOUT_MS, openKeychain } from "./keychain.js";
+import { AGE_PRIVATE_KEY, cannotTell, type Keychain, openKeychain } from "./keychain.js";
 import { checkSecretName, checkSecretValue, isSecretValue, type KeyRotation, SECRET_NAME, type SecretStore } from "./store.js";
 
 /**
@@ -41,8 +41,8 @@ const CANDIDATE_FILE = ".secrets.next.sops.json";
 const RUN_FOLDER = ".secret-run-";
 /** The first release that encrypts from standard input and has SOPS_AGE_KEY_CMD. */
 const MIN_SOPS = "3.10.0";
-/** What a run that was stopped at its time limit ends with (src/exec.ts). */
-const TIMED_OUT = 124;
+/** The limit of each run of `sops` and `age-keygen`: SOPS asks the keychain for the key, which may ask the owner to unlock it. */
+const PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const LOCK_WAIT_MS = 5 * 60_000;
 
 /** An X25519 recipient, in bech32's own letters: another `1` in it would make SOPS start an age plugin of that name. */
@@ -330,7 +330,7 @@ export class SopsAgeStore implements SecretStore {
       if (asked.has(real)) continue;
       asked.add(real);
       const { code, stdout } = await this.isolated(file, ["--disable-version-check", "--version"], folders.path);
-      if (code === TIMED_OUT) throw new Refusal(`${file} did not say its version within ${KEYCHAIN_TIMEOUT_MS / 60_000} minutes. Try again, or install SOPS ${MIN_SOPS} or newer; nothing was changed`);
+      if (code === TIMED_OUT) throw new Refusal(`${file} did not say its version within ${PROGRAM_TIMEOUT_MS / 60_000} minutes. Try again, or install SOPS ${MIN_SOPS} or newer; nothing was changed`);
       if (code === 0 && isRecentSops(stdout)) return file;
       old ??= file;
     }
@@ -357,7 +357,7 @@ export class SopsAgeStore implements SecretStore {
       return await this.deps.run(program, args, {
         cwd: folder,
         env: { ...this.baseEnv(path), HOME: folder, XDG_CONFIG_HOME: folder, ...(options.keyCommand !== undefined ? { SOPS_AGE_KEY_CMD: options.keyCommand } : {}) },
-        timeoutMs: KEYCHAIN_TIMEOUT_MS,
+        timeoutMs: PROGRAM_TIMEOUT_MS,
         ...(options.input !== undefined ? { input: options.input } : {}),
       });
     } finally {
