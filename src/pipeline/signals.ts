@@ -251,7 +251,7 @@ function blockerSignals(before: readonly Signal[], facts: SignalFacts, placed: R
 }
 
 /** A signal is one per kind and ticket, and per pull request for the kinds about one. */
-function identity({ kind, ticket, pr = "" }: Pick<Signal, "kind" | "ticket" | "pr">): string {
+export function identity({ kind, ticket, pr = "" }: Pick<Signal, "kind" | "ticket" | "pr">): string {
   return JSON.stringify([kind, ticket.toLowerCase(), pr.toLowerCase()]);
 }
 

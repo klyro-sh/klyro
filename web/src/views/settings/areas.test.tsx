@@ -73,6 +73,7 @@ describe("settings areas", () => {
       "releaseReminder.repo",
       "releaseReminder.afterDays",
       "releaseReminder.versionPullRequest",
+      "lookout.enabled",
       "watchdog.autoFix",
       "watchdog.thresholdMinutes",
       "watchdog.capPerHour",
