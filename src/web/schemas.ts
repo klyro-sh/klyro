@@ -276,8 +276,8 @@ export const summarySchema = z
   .strictObject({
     at: iso,
     needsYou: z.array(need).describe("The needsYou items of GET /now"),
-    slow: z.array(summarySlow).describe("The raised signals, the one that was raised or got worse last first; at most 5"),
-    slowMore: z.number().int().describe("How many raised signals are not in slow"),
+    slow: z.array(summarySlow).describe("The raised signals, the one that was raised or got worse last first, without those of usage-running-out; at most 5"),
+    slowMore: z.number().int().describe("How many raised signals are not in slow, without those of usage-running-out"),
     slowUnread: z.literal(true).optional().describe("The record of signals is there and cannot be used"),
     tracks: z.array(summaryTrack),
     sessionsError: z.string().optional().describe("Why the sessions could not be listed; no ticket is then in the group stuck"),

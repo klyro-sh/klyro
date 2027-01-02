@@ -340,7 +340,7 @@ export interface SummaryView {
   readonly at: string;
   readonly needsYou: readonly NeedItem[];
   readonly slow: readonly SummarySlow[];
-  /** How many raised signals are not in `slow`. */
+  /** How many raised signals are not in `slow`, without those of `usage-running-out`, which the summary never names. */
   readonly slowMore: number;
   /** The record of signals is there and cannot be used. */
   readonly slowUnread?: true;

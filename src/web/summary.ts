@@ -48,7 +48,8 @@ export function summaryOf(
   const asking = new Set(view.needsYou.flatMap(({ ticket }) => (ticket === undefined ? [] : [ticket.toLowerCase()])));
   const groupOf = (card: TicketCard, status: OpenStatus): SummaryGroupId =>
     asking.has(card.ref.toLowerCase()) ? "needs-you" : groupByState(card, status, view.sessionsError === undefined);
-  const raised = newestSignals(signals);
+  // How much of the owner's plan is used leaves the machine only on System > Health, with `remote.full` on.
+  const raised = newestSignals(signals).filter(({ kind }) => kind !== "usage-running-out");
   return {
     at: view.at,
     needsYou: view.needsYou,
