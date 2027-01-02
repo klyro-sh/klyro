@@ -338,10 +338,8 @@ export async function runTrial(deps: TrialDeps): Promise<TrialResult> {
   }
   const left = leftFolder === undefined ? "" : `\n${leftText(leftFolder)}`;
   if (failure !== undefined) return { text: `The trial failed: ${quoted(withoutHome((failure as Error).message))}${left}`, exitCode: 1 };
-  if (trial === undefined) {
-    const by = stop.by ?? "SIGINT";
-    return { text: `The trial was stopped by ${by}, and no point was judged.${left}`, exitCode: 128 + constants.signals[by] };
-  }
+  const stopped = (by: NodeJS.Signals): TrialResult => ({ text: `The trial was stopped by ${by}, so it gives no report.${left}`, exitCode: 128 + constants.signals[by] });
+  if (trial === undefined) return stopped(stop.by ?? "SIGINT");
 
   const judged = trial;
   const version = [judged.control, judged.author, judged.klyro].map((run) => run.version).find((found) => found !== undefined);
@@ -356,5 +354,10 @@ export async function runTrial(deps: TrialDeps): Promise<TrialResult> {
   };
   await mkdir(join(reportFile, ".."), { recursive: true });
   await writeFileAtomic(reportFile, json(report));
+  // Also one that came after the last run, while the trial cleaned up or wrote.
+  if (stop.by !== undefined) {
+    await rm(reportFile, { force: true });
+    return stopped(stop.by);
+  }
   return { text: `${reportText(report)}\nThe same as JSON: ${REPORT_FILE}`, exitCode: holds === points.length && leftFolder === undefined ? 0 : 1 };
 }

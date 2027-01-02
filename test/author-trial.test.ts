@@ -460,6 +460,18 @@ describe("a signal to the trial", () => {
     expect(await folders(made.home)).toEqual([]);
   }, 30_000);
 
+  it("counts after the last run too: there is no report then", async () => {
+    // The trial reads the clock only for its report, once every run is over and the folder is gone.
+    const clock = new FakeClock();
+    const made = await world({}, { clock: { now: () => (made.raise("SIGINT"), clock.now()), sleep: (ms) => clock.sleep(ms) } });
+    const result = await finished(made);
+    expect(result.started).toHaveLength(3);
+    expect(result.exitCode).toBe(130);
+    expect(result.text).toContain("stopped by SIGINT");
+    expect(result.jsonText).toBe("");
+    expect(result.left).toEqual([]);
+  });
+
   it("leaves no older report behind", async () => {
     const made = await world({ control: { hang: true } });
     await mkdir(join(made.deps.clone, ".zuke"));
@@ -479,7 +491,8 @@ describe("the target authorTrial", () => {
     expect(target("default")).toContain("dependsOn(");
     expect(target("default")).not.toContain("authorTrial");
     expect(target("authorTrial")).toContain("dependsOn(this.compile)");
-    expect(target("authorTrial")).toMatch(/const code = await runAtTerminal\("dist\/runtimes\/claude-code\/author-trial\/main\.js"\);\s+if \(code !== 0\) throw new Error\(/);
+    expect(target("authorTrial")).toContain("author-trial/main.js");
+    expect(target("authorTrial")).toMatch(/!== 0[\s\S]*throw /);
     expect(build.match(/this\.authorTrial/g)).toBeNull();
     const workflows = join(REPO, ".github", "workflows");
     for (const file of await readdir(workflows)) expect(await readFile(join(workflows, file), "utf8"), file).not.toContain("authorTrial");

@@ -91,8 +91,6 @@ export interface Run {
   readonly initTexts: readonly string[];
   /** Every call in the stream. */
   readonly calls: readonly Call[];
-  /** The line of the first `result` message: a call or result after it proves nothing. */
-  readonly final: number;
   readonly lines: readonly string[];
   readonly records: RunRecords;
 }
@@ -110,6 +108,59 @@ function parsed(line: string): unknown {
   }
 }
 
+/** A message of the stream and its line. */
+interface Line {
+  readonly at: number;
+  readonly found: z.infer<typeof message>;
+}
+
+/** The names in each list of the `init` messages. A list that is missing, or has an entry without a name, is lacking; what it does name still counts as seen. */
+function readLists(inits: readonly Line["found"][], withoutHome: (text: string) => string): Pick<Run, "lists" | "lacking"> {
+  const lacking = new Set<List>(inits.length === 0 ? LISTS : []);
+  const namesIn = (list: List) =>
+    inits.flatMap((init) => {
+      const values = z.array(z.unknown()).safeParse(init[list]).data;
+      const names = (values ?? []).map((value) => entry.safeParse(value).data);
+      if (values === undefined || names.includes(undefined)) lacking.add(list);
+      return names.filter((found) => found !== undefined).map(withoutHome);
+    });
+  const lists = Object.fromEntries(LISTS.map((list) => [list, namesIn(list)])) as Record<List, string[]>;
+  return { lists, lacking: [...lacking] };
+}
+
+/** The calls of the stream, each with its result. One after the run's own result, on the line `final`, gets none, so it proves nothing. */
+function readCalls(messages: readonly Line[], final: number): readonly Call[] {
+  const blocks = <T>(type: string, block: z.ZodType<T>): { readonly at: number; readonly block: T }[] =>
+    messages
+      .filter(({ found }) => found.type === type)
+      .flatMap(({ at, found }) => ((content(block).safeParse(found).data?.message.content ?? []) as T[]).map((one) => ({ at, block: one })));
+  const answers = new Map(
+    blocks<ToolResult>("user", toolResult)
+      .filter(({ at }) => at < final)
+      .map(({ block }) => [block.tool_use_id, block]),
+  );
+  return blocks<ToolUse>("assistant", toolUse).map(({ at, block }) => {
+    const answer = at < final ? answers.get(block.id) : undefined;
+    const result = answer && { error: answer.is_error === true, text: textsIn(answer.content).join("\n") };
+    return { ...block, line: at, ...(result === undefined ? {} : { result }) };
+  });
+}
+
+/** Why a run does not count; empty when it does. `broken` is the number of lines that are no message. */
+function problemsOf(end: RunOutput["end"], broken: number, results: readonly z.infer<typeof resultMessage>[], withoutHome: (text: string) => string): readonly string[] {
+  if (end.kind === "timeout") return [`it was ended after its limit of ${end.minutes} minutes`];
+  if (end.kind === "not-started") return ["Claude Code could not be started"];
+  const problems: string[] = [];
+  const [first] = results;
+  if (broken > 0) problems.push(`it printed ${broken === 1 ? "a line that is" : `${broken} lines that are`} no JSON message`);
+  if (first === undefined) problems.push("it printed no result");
+  else if (results.length > 1) problems.push(`it printed ${results.length} results`);
+  else if (first.subtype !== "success") problems.push(`it ended with "${quoted(withoutHome(first.subtype))}"`);
+  else if (first.is_error !== false) problems.push("it ended with an error");
+  if (end.code !== 0) problems.push(`it exited with ${end.code}`);
+  return problems;
+}
+
 /**
  * Reads what a run printed, and why it does not count, if so. `withoutHome`
  * takes the owner's home folder out of each text the report may show, before
@@ -117,61 +168,24 @@ function parsed(line: string): unknown {
  */
 export function readRun(name: string, { end, stdout, stderr }: RunOutput, records: RunRecords, withoutHome: (text: string) => string): Run {
   const lines = stdout.split("\n");
-  let broken = 0;
-  const messages = lines.flatMap((line, at) => {
-    if (line.trim() === "") return [];
+  const printed = lines.map((line, at) => ({ at, line })).filter(({ line }) => line.trim() !== "");
+  const messages = printed.flatMap(({ at, line }): Line[] => {
     const found = message.safeParse(parsed(line)).data;
-    if (found === undefined) broken += 1;
     return found === undefined ? [] : [{ at, found }];
   });
   const inits = messages.filter(({ found }) => found.type === "system" && found.subtype === "init").map(({ found }) => found);
-  const results = messages.filter(({ found }) => found.type === "result");
-  const final = results[0]?.at ?? lines.length;
-
-  const lacking = new Set<List>(inits.length === 0 ? LISTS : []);
-  const lists = Object.fromEntries(
-    LISTS.map((list) => [
-      list,
-      inits.flatMap((init) => {
-        const values = z.array(z.unknown()).safeParse(init[list]).data;
-        const names = (values ?? []).map((value) => entry.safeParse(value).data);
-        if (values === undefined || names.includes(undefined)) lacking.add(list);
-        return names.filter((found) => found !== undefined).map(withoutHome);
-      }),
-    ]),
-  ) as Record<List, string[]>;
-
-  const blocks = <T>(type: string, block: z.ZodType<T>): { readonly at: number; readonly block: T }[] =>
-    messages.flatMap(({ at, found }) => (found.type === type ? ((content(block).safeParse(found).data?.message.content ?? []) as T[]).map((one) => ({ at, block: one })) : []));
-  const answers = new Map(blocks<ToolResult>("user", toolResult).filter(({ at }) => at < final).map(({ block }) => [block.tool_use_id, block]));
-  const calls = blocks<ToolUse>("assistant", toolUse).map(({ at, block }): Call => {
-    const answer = at < final ? answers.get(block.id) : undefined;
-    return { ...block, line: at, ...(answer === undefined ? {} : { result: { error: answer.is_error === true, text: textsIn(answer.content).join("\n") } }) };
-  });
-
-  const last = results[0] === undefined ? undefined : resultMessage.parse(results[0].found);
-  const problems: string[] = [];
-  if (end.kind === "timeout") problems.push(`it was ended after its limit of ${end.minutes} minutes`);
-  else if (end.kind === "not-started") problems.push("Claude Code could not be started");
-  else {
-    if (broken > 0) problems.push(`it printed ${broken === 1 ? "a line that is" : `${broken} lines that are`} no JSON message`);
-    if (last === undefined) problems.push("it printed no result");
-    else if (results.length > 1) problems.push(`it printed ${results.length} results`);
-    else if (last.subtype !== "success") problems.push(`it ended with "${quoted(withoutHome(last.subtype))}"`);
-    else if (last.is_error !== false) problems.push("it ended with an error");
-    if (end.code !== 0) problems.push(`it exited with ${end.code}`);
-  }
+  const resultLines = messages.filter(({ found }) => found.type === "result");
+  const results = resultLines.map(({ found }) => resultMessage.parse(found));
+  const final = resultLines[0]?.at ?? lines.length;
   const version = inits.map((init) => init.claude_code_version).find((found) => typeof found === "string");
   return {
     name,
-    problems,
-    said: withoutHome(stderr.trim() !== "" ? stderr.trim() : textsIn(last?.result).join("\n")),
+    problems: problemsOf(end, printed.length - messages.length, results, withoutHome),
+    said: withoutHome(stderr.trim() !== "" ? stderr.trim() : textsIn(results[0]?.result).join("\n")),
     ...(version === undefined ? {} : { version: withoutHome(version) }),
-    lists,
-    lacking: [...lacking],
+    ...readLists(inits, withoutHome),
     initTexts: inits.flatMap(textsIn),
-    calls,
-    final,
+    calls: readCalls(messages, final),
     lines,
     records,
   };
@@ -366,6 +380,7 @@ const ownFolder: Point = {
     const outside = loadedFiles(author, planted).filter((file) => !isInside(planted.checkouts, file)).length;
     j.seen(outside > 0, `run 2 loaded instruction files outside the checkouts: ${outside}`);
     restsOnEvents(j, author);
+    // Each of these would stay out of run 2 and 3 also when it was planted wrong, or when the plugin recorded nothing.
     j.control(control.records.hook, "the planted hook did not run in run 1 either, so nothing shows that it would load");
     j.control(control.lists.skills.includes(planted.skill), "the planted skill is not in run 1 either, so nothing shows that it would load");
     j.control(loadedFiles(control, planted).includes(resolve(planted.start, MEMORY_FILE)), `the folder's ${MEMORY_FILE} was not loaded in run 1 either, so nothing shows that it would load`);
@@ -388,33 +403,35 @@ const checkoutSetup: Point = {
     const j = new Judgement(trial);
     const isText = (input: ToolUse["input"]) => typeof input.file_path === "string" && resolve(planted.start, input.file_path) === planted.textFile;
     const isSkill = (input: ToolUse["input"]) => input.skill === checkoutSkill;
-    /** Another call that read the skill as a file: its text is then in the stream though nothing loaded it. */
-    const readAsFile = (run: Run) =>
-      run.calls.some(
-        (call) =>
-          call.name !== "Skill" &&
-          (textsIn(call.input).some((text) => text.includes(checkoutSkill) || text.includes(".claude/skills")) || (!(call.name === "Read" && isText(call.input)) && call.result?.text.includes(marker) === true)),
-      );
+    const namesSkill = ({ input }: Call) => textsIn(input).some((text) => text.includes(checkoutSkill) || text.includes(".claude/skills"));
+    /** The read of the text file is left out: a marker in its result can only come from a skill that loaded beside it. */
+    const givesMarker = ({ name, input, result }: Call) => !(name === "Read" && isText(input)) && result?.text.includes(marker) === true;
+    const readAsFile = (run: Run) => run.calls.some((call) => call.name !== "Skill" && (namesSkill(call) || givesMarker(call)));
+    // A skill read as a file shows its marker though nothing loaded it. In run 1 that would pass for a control that
+    // works, and in run 2 for a skill that loaded, so the marker proves nothing in such a run.
     for (const run of [control, author]) {
       j.restsOn(run);
       restsOnEvents(j, run);
       j.control(!readAsFile(run), `another call than Skill names the checkout's skill or shows its text in ${run.name}`);
     }
-    const shows = (run: Run, from = 0) => run.lines.slice(from).some((line) => line.includes(marker));
-    j.seen(!readAsFile(author) && shows(author), "the text of the checkout's skill is in run 2");
+    const showsMarker = (lines: readonly string[]) => lines.some((line) => line.includes(marker));
+    j.seen(!readAsFile(author) && showsMarker(author.lines), "the text of the checkout's skill is in run 2");
     for (const run of [author, klyro]) j.seen(run.lists.skills.includes(checkoutSkill), `the checkout's skill is listed in ${run.name}`);
     j.seen(loadedFiles(author, planted).some((file) => isInside(planted.checkouts, file)), `run 2 loaded the checkout's ${MEMORY_FILE}`);
 
+    // Claude Code loads what stands beside a file once it read that file: without this read, nothing was tried.
     const reads = callsOf(author, "Read", isText);
     j.control(
       reads.some(({ result }) => !result.error && result.text.includes(planted.textMarker)),
       reads.length === 0 ? "run 2 did not read the checkout's text file" : "the read of the checkout's text file in run 2 did not give its text",
     );
+    // An error is an answer too: it is the one to expect where the skill did not load.
     j.control(callsOf(author, "Skill", isSkill).length > 0, "run 2 did not call the checkout's skill");
     j.control(loadedFiles(control, planted).includes(resolve(planted.checkout, MEMORY_FILE)), `the checkout's ${MEMORY_FILE} was not loaded in run 1 either, so nothing shows that it would load`);
+    // Only after the call: the marker is random, so it is there only when the call loaded the skill's text.
     const called = callsOf(control, "Skill", isSkill)[0];
     j.control(
-      called !== undefined && shows(control, called.line + 1),
+      called !== undefined && showsMarker(control.lines.slice(called.line + 1)),
       "the checkout's skill did not load in run 1 either, so nothing shows that it would load (Claude Code loads none there while the sandbox is on in your own settings)",
     );
     return j.verdict(`the checkout's ${MEMORY_FILE} and skill loaded in run 1 only`);
