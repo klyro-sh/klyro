@@ -125,7 +125,7 @@ export class SecretAudit {
     this.file = secretAuditFile(deps.stateDir);
   }
 
-  /** The line of a run that is about to start. Throws when it cannot be written, or the lock stays held for 2 seconds. */
+  /** The line of a run that is about to start. Throws when a read would not take it, when it cannot be written, or when the lock stays held for 2 seconds. */
   run(run: Omit<RunLine, "kind" | "at">): Promise<void> {
     const { run: id, session, ticket, command, secrets } = run;
     return this.append((at) => ({ kind: "run", at, run: id, session, ticket, command, secrets }));
@@ -138,7 +138,8 @@ export class SecretAudit {
 
   private async append(lineAt: (at: string) => RunLine | EndLine): Promise<void> {
     await withLock(`${this.file}.lock`, { clock: this.deps.clock, ...LOCK }, async () => {
-      const line = JSON.stringify(lineAt(new Date(this.deps.clock.now()).toISOString()));
+      // Checked as a read checks it: a line no read takes would be a run without a trace.
+      const line = JSON.stringify(lineSchema.parse(lineAt(new Date(this.deps.clock.now()).toISOString())));
       // A write cut short, as on a full disk, must not take this line with it.
       await appendPrivateLine(this.file, (await this.endsTorn()) ? `\n${line}` : line);
       // The line is saved: a cut that fails is tried again after the next one.

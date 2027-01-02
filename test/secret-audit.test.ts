@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, chmod, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkCommand } from "../src/environments/store.js";
 import { type AuditCut, type AuditOutcome, KEPT_AUDIT_BYTES, MAX_AUDIT_BYTES, readSecretAudit, SecretAudit, secretAuditFile } from "../src/egress/audit.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { world } from "./secret-store-world.js";
@@ -85,6 +86,36 @@ describe("the log", () => {
     await add();
     await add();
     expect(await read()).toMatchObject({ runs: [{}, {}, {}], unreadable: 1 });
+  });
+
+  it("writes and reads back the longest and shortest run an environment's command allows", async () => {
+    const { audit, read } = await setup();
+    const long = `a${"b".repeat(62)}`;
+    const secrets = ["a", ...Array.from({ length: 9 }, (_, i) => `${"s".repeat(62)}${i}`)];
+    const runs = [
+      { run: randomUUID(), session: SESSION, ticket: "klyro-sh/klyro#329", command: "a", secrets: ["a"] },
+      { run: randomUUID(), session: SESSION, ticket: "Klyro-SH/Some.Repo_x#1", command: long, secrets },
+      { run: randomUUID(), session: "s".repeat(200), ticket: "linear:acme:acme/app:APP-123", command: long, secrets },
+    ];
+    for (const one of runs) {
+      const variables = one.secrets.map((secret, i) => ({ variable: `VALUE_${i}`, secret }));
+      expect(() => checkCommand({ environment: "staging", command: one.command, program: "/usr/bin/psql", args: [], variables, at: AT })).not.toThrow();
+      await audit.run(one);
+    }
+    expect(await read()).toEqual({ runs: runs.map((one) => ({ at: AT, ...one })), unreadable: 0 });
+  });
+
+  it.each([
+    ["a command's name of another form", { command: "Run It" }],
+    ["no secret", { secrets: [] }],
+    ["a secret's name of another form", { secrets: ["db-url", "DB_URL"] }],
+    ["a ticket that is none", { ticket: "klyro" }],
+    ["a session's name of another form", { session: "../other" }],
+  ])("writes no run that a read would not take: %s", async (_, over) => {
+    const { audit, add, lines } = await setup();
+    await add();
+    await expect(audit.run({ run: randomUUID(), session: SESSION, ticket: "klyro-sh/klyro#329", command: "migrate", secrets: ["db-url"], ...over })).rejects.toThrow();
+    expect(await lines()).toHaveLength(1);
   });
 
   it("takes no line of another form", async () => {

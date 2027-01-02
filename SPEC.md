@@ -4071,6 +4071,7 @@ Misused placeholders have a record of their own ("Misuse" in [Injection](#inject
     There is one at most, as the first line.
 - **A run of a broker command** gets its `run` line once its secrets were read and right before Klyro's last look at the program's file, and its `end` line once the program is over and nothing of its group is left, or once the command gives up before the start.
   Each waits at most 2 seconds for the lock.
+  A line is checked before it is written as a read checks it, so no run starts whose line `klyro secret audit` could not print.
   Without the `run` line nothing starts; a lost `end` line changes nothing for the worker.
   A call that is refused before its `run` line leaves no line, since no program got a secret.
 - **The size.**
