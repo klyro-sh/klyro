@@ -22,6 +22,11 @@ export function missingCapabilities(role: SessionRole, runtime: Pick<AgentRuntim
   return RUNTIME_CAPABILITIES.filter((capability) => needed.has(capability) && !runtime.capabilities.has(capability));
 }
 
+/** Whether a role's sessions are started confined (`LaunchInput.confined`), which a restore checks too: a track author's alone, since untrusted text may steer it. */
+export function confinedRole(role: SessionRole): boolean {
+  return role === "track-author";
+}
+
 /** Why a role does not start on a runtime that lacks `missing`. */
 export function capabilityRefusal(role: SessionRole, runtime: Pick<AgentRuntime, "id">, missing: readonly RuntimeCapability[]): string {
   return `${role} cannot run on runtime ${runtime.id}: it lacks ${missing.join(", ")}`;

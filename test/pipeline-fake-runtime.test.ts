@@ -505,7 +505,7 @@ describe("the fake agents", () => {
     const w = await world();
     const file = join(w.stateDir, "..", "settings.json");
     const runtime = fakeRuntime();
-    const launch = runtime.launchArgs({ name: "s", model: null, effort: null, settingsFile: file, pluginDir: null, appendSystemPrompt: null });
+    const launch = runtime.launchArgs({ name: "s", model: null, effort: null, settingsFile: file, pluginDir: null, appendSystemPrompt: null, confined: false });
     const start = (args: readonly string[]) => w.agents.newSession({ name: "s", cwd: w.stateDir, command: [...args, ...runtime.promptArgs("hi")] });
     await expect(start(launch.filter((arg) => !arg.includes(file)))).rejects.toThrow("without a settings file");
     await expect(start(launch)).rejects.toThrow(/ENOENT/);
