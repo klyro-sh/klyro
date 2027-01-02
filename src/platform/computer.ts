@@ -101,9 +101,9 @@ async function isPressed(run: Runner): Promise<boolean | undefined> {
 
 async function isMemoryLow(system: ComputerSystem): Promise<boolean | undefined> {
   const text = await system.meminfo();
-  const kilobytes = (field: string) => Number(new RegExp(`^${field}:\\s+(\\d+) kB$`, "m").exec(text)?.[1] ?? Number.NaN);
-  const total = kilobytes("MemTotal");
-  const available = kilobytes("MemAvailable");
+  const kilobytes = (line: RegExp) => Number(line.exec(text)?.[1] ?? Number.NaN);
+  const total = kilobytes(/^MemTotal:\s+(\d+) kB$/m);
+  const available = kilobytes(/^MemAvailable:\s+(\d+) kB$/m);
   if (Number.isNaN(available) || !(total > 0)) return undefined;
   return available * 100 < total * MIN_MEMORY_PERCENT;
 }
