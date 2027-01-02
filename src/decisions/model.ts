@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isRepoName } from "../patterns.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
+import { asksAboutSection } from "./section-question-id.js";
 
 /**
  * A question for the owner, posted by a session (or the clerk) instead of
@@ -213,7 +214,7 @@ export const decisionSchema = z.strictObject({
     .optional(),
   /** Set when the asker acted on the answer; the answer cannot change after it. */
   acted: z.strictObject({ chosen: z.string(), at: z.iso.datetime() }).optional(),
-  /** `by` is set when Klyro's clerk took back its own question, not the owner: one to close a finished track, which it may then ask again, or one about a held finding. */
+  /** `by` is set when Klyro's clerk took back its own question, not the owner: one to close a finished track or about a changed approved section, which it may then ask again, or one about a held finding. */
   withdrawn: z.strictObject({ reason: z.string(), at: z.iso.datetime(), by: z.literal("clerk").optional() }).optional(),
 });
 
@@ -293,6 +294,8 @@ export function needsSignature(decision: Pick<Decision, "posted">, requireSignat
   if (isRepoTrustDecision(decision)) return true;
   // The clerk's held-finding question posts an accept on GitHub from the owner's login: always signed too.
   if (isClerkFindingQuestion(decision)) return true;
+  // A yes to a changed section widens what a worker may build: only the owner's signature gives it.
+  if (isSectionQuestion(decision)) return true;
   return decision.posted.askFirst !== undefined && requireSignature;
 }
 
@@ -319,6 +322,11 @@ export function isClerkFindingQuestion(decision: Pick<Decision, "posted">): bool
 /** Whether the clerk asked this decision: may a finished track be closed (src/pipeline/finished-track.ts)? `Inbox.post` keeps the prefix for the clerk. */
 export function isClerkCloseQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("close-track-");
+}
+
+/** Whether Klyro's runner asked this decision, about a changed approved section. */
+export function isSectionQuestion(decision: Pick<Decision, "posted">): boolean {
+  return asksAboutSection(decision.posted);
 }
 
 /**

@@ -199,7 +199,7 @@ describe("the passkey notice", () => {
   it("names exactly the rows that need one while none is registered", async () => {
     await openUnsigned();
     expect(part().querySelectorAll("p.notice")).toHaveLength(1);
-    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, MERGES, SIGNED_MERGES, GATED_MERGES, REPO].map((key) => settingLabel(key)));
+    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, "releaseReminder.versionPullRequest", FIXES, MERGES, SIGNED_MERGES, GATED_MERGES, REPO].map((key) => settingLabel(key)));
     expect(named()?.slice(0, 3)).toEqual(["Disposable ignored files", "What updates follow", "Auto update"]);
     for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice()).toContain(text);
   });

@@ -24,6 +24,7 @@ import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
+import { statusLineCommand } from "../src/runtimes/claude-code/settings.js";
 import { CLAUDE_CODE_SCREEN, peekText } from "../src/runtimes/claude-code/screen.js";
 import type { ScreenReader, SessionPrepareInput } from "../src/runtimes/types.js";
 import { type KnownRuntime, RUNTIME_CAPABILITIES } from "../src/runtimes/index.js";
@@ -702,11 +703,11 @@ describe("SessionService", () => {
     await off.svc.startWorker(ticket, { prompt: "go" });
     const file = join(off.stateDir, "sessions", W, "settings.json");
     expect(off.tmux.sessions.get(W)?.options.command.slice(-4)).toEqual(["--settings", file, "--", "go"]);
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, deniedMcpServers: DENIED_MCP, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, remoteControlAtStartup: false });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, statusLine: { type: "command", command: statusLineCommand() }, deniedMcpServers: DENIED_MCP, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, remoteControlAtStartup: false });
 
     const least = await service({ sessions: { sandbox: { enabled: false }, worker: { autoCompactPercent: null, remoteControl: "owner" } } }, { sandbox });
     await least.svc.startWorker(ticket, { prompt: "go" });
-    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, deniedMcpServers: DENIED_MCP, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } });
+    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, statusLine: { type: "command", command: statusLineCommand() }, deniedMcpServers: DENIED_MCP, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } });
   });
 
   describe("role settings", () => {

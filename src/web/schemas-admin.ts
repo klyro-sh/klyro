@@ -32,6 +32,7 @@ import {
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
+  type SbomsView,
   SIGNAL_ROWS,
   STALL_FIX_ACTIONS,
   STALL_FIX_CAUSES,
@@ -45,7 +46,7 @@ import { SIGNAL_KINDS } from "../pipeline/signal-kinds.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**
- * Bodies and answers of the admin routes (Health, Improve, Activity, and the All
+ * Bodies and answers of the admin routes (Health, Improve, Activity, SBOMs, and the All
  * settings, Passkey and Remote access sections of Settings). None of these
  * routes is served over Tailscale unless `remote.full` is on, and the
  * local-always ones never are.
@@ -269,6 +270,34 @@ export const activityViewSchema = z
     devicesUnread: z.literal(true).optional().meta({ description: "The devices' labels could not be read." }),
   })
   .meta({ id: "ActivityView" });
+
+const sbomLockfile = z
+  .union([
+    z.strictObject({
+      file: z.string(),
+      packages: z.number().int().nonnegative().meta({ description: "How many packages it has." }),
+      incomplete: z.array(z.string()).optional().meta({ description: "There when the tool could not look at all of it: its reasons, which may be none." }),
+    }),
+    z.strictObject({ file: z.string(), problem: z.string().meta({ description: "Why it has no SBOM." }) }),
+  ])
+  .meta({ id: "SbomLockfile" });
+const sbomRepo = z
+  .union([
+    z.strictObject({
+      repo: z.string(),
+      state: z.literal("made"),
+      branch: z.string(),
+      commit: z.string(),
+      at: iso,
+      lockfiles: z.array(sbomLockfile).meta({ description: "In the SBOM's order: a download names one by its place, from 0." }),
+      leftOut: z.array(z.string()).meta({ description: "The lockfiles that are not in it." }),
+      leftOutMore: z.number().int().positive().optional().meta({ description: "How many more there are than leftOut names." }),
+    }),
+    z.strictObject({ repo: z.string(), state: z.enum(["none", "unread"]).meta({ description: "There is no SBOM yet, or its files could not be read." }) }),
+  ])
+  .meta({ id: "SbomRepo" });
+export const sbomsViewSchema = z.strictObject({ repos: z.array(sbomRepo) }).meta({ id: "SbomsView" });
+export const sbomDocumentSchema = z.record(z.string(), z.unknown()).meta({ id: "SbomDocument", description: "The CycloneDX or SPDX document as it is stored." });
 
 const loggedChange = z
   .strictObject({
@@ -595,6 +624,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof memoryRetireChallengeSchema>, MemoryRetireChallenge>>,
   Assert<Matches<z.infer<typeof memoryRulingResultSchema>, MemoryRulingResult>>,
   Assert<Matches<z.infer<typeof activityViewSchema>, ActivityView>>,
+  Assert<Matches<z.infer<typeof sbomsViewSchema>, SbomsView>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof runtimesViewSchema>, RuntimesView>>,
   Assert<Matches<z.infer<typeof codeHostViewSchema>, CodeHostView>>,

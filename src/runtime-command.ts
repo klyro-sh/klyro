@@ -3,6 +3,7 @@ import { access, readlink, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { isInside } from "./paths-inside.js";
+import { isProtectedPath } from "./sessions/protected-paths.js";
 import { DEFAULT_WRITABLE } from "./sessions/sandbox.js";
 
 /**
@@ -37,12 +38,12 @@ export async function sessionWritableRoots({ cwd, stateDir, home, tempRoots, wri
 }
 
 /** `PATH` without the entries that are empty, relative, not a folder, or in a root by their own path, their real one or a link on the way. */
-export async function safePath(path: string | undefined, roots: readonly string[]): Promise<string> {
+export async function safePath(path: string | undefined, roots: readonly string[], platform: NodeJS.Platform = process.platform): Promise<string> {
   const kept: string[] = [];
   for (const entry of (path ?? "").split(delimiter)) {
     if (!isAbsolute(entry)) continue;
     const isFolder = await stat(entry).then((s) => s.isDirectory(), () => false);
-    if (isFolder && (await placeInRoots(entry, roots)) === undefined) kept.push(entry);
+    if (isFolder && (await placeInRoots(entry, roots, platform)) === undefined) kept.push(entry);
   }
   return kept.join(delimiter);
 }
@@ -53,7 +54,7 @@ export async function safePath(path: string | undefined, roots: readonly string[
  * absolute path itself; a relative path is refused as one. It is given as found, not by its real path, since some
  * CLIs read their own name. `id` is the runtime's, for the refusal.
  */
-export async function safeCommand(command: string, path: string, roots: readonly string[], id: string): Promise<{ readonly file: string } | { readonly reason: string }> {
+export async function safeCommand(command: string, path: string, roots: readonly string[], id: string, platform: NodeJS.Platform = process.platform): Promise<{ readonly file: string } | { readonly reason: string }> {
   if (!isAbsolute(command) && command.includes("/")) return { reason: `${command} is a relative path; set runtimes.${id}.command to an absolute path` };
   const notFound = { reason: `${command} is not on PATH outside the folders a session can write; set runtimes.${id}.command to its full path` };
   let file: string | undefined;
@@ -69,7 +70,7 @@ export async function safeCommand(command: string, path: string, roots: readonly
   }
   if (file === undefined) return notFound;
   // Before the look at the file itself, so a planted path is named as one whatever is there now.
-  const planted = await placeInRoots(file, roots);
+  const planted = await placeInRoots(file, roots, platform);
   if (planted !== undefined && isAbsolute(command) && planted === resolve(command)) {
     return { reason: `${command} is in a folder a session can write; set runtimes.${id}.command to a path outside them` };
   }
@@ -81,11 +82,13 @@ export async function safeCommand(command: string, path: string, roots: readonly
 /**
  * The path as named, its real one, or a place a link on the way leads through,
  * that is inside a root; undefined when none is. Of the places on the way it
- * names the last, which is the link itself and not a folder above it.
+ * names the last, which is the link itself and not a folder above it. Folders
+ * compare by the rule of `isProtectedPath`; `isInside` keeps what it alone
+ * takes as inside, such as a path in a root that the rule shortens.
  */
-async function placeInRoots(path: string, roots: readonly string[]): Promise<string | undefined> {
+async function placeInRoots(path: string, roots: readonly string[], platform: NodeJS.Platform = process.platform): Promise<string | undefined> {
   const places = [resolve(path), await realpath(path).catch(() => resolve(path)), ...(await placesPassed(path)).reverse()];
-  return places.find((place) => roots.some((root) => isInside(root, place)));
+  return places.find((place) => isProtectedPath(place, roots, platform) || roots.some((root) => isInside(root, place)));
 }
 
 /** The most links followed in one path, as Linux does; a longer chain does not start anyway. */

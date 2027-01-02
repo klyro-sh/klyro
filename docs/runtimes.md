@@ -12,6 +12,7 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 | Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies; a kind with hooks is also listed in `src/runtimes/hook-adapters.ts` | `src/runtimes/claude-code/hooks.ts` | No |
 | Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
 | Transcripts | `transcripts`: finds the session records and reads their token use; a source may also report compactions (`reportsCompactions`) and what a model's tokens weigh against each other (`tokenWeights`), and without them the token cost report shows both as unknown | `src/runtimes/claude-code/transcripts.ts`, `src/runtimes/claude-code/token-weights.ts`, `src/runtimes/codex/transcripts.ts` | Yes; required with `transcripts-with-usage` |
+| Weekly usage | `weeklyUsage`: how much of the account's weekly usage is spent, when it resets and when a session last said so, or `undefined` when that is not known | `src/runtimes/claude-code/status-line.ts` | Yes |
 | Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
 | Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents, without the agents its input's `leaveOut` names (they run on another runtime, through `klyro helper`) | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
 | Session setup | `sessionEnv`: the variables its sessions need beside Klyro's own; `prepareSession`: writes what a session reads at its start (see [Prepare a session](#prepare-a-session)) | None; Codex's are in `src/runtimes/codex/session-file.ts` | Yes, both |
@@ -106,7 +107,8 @@ These files outside `src/runtimes/` still import from `src/runtimes/claude-code/
 
 - `src/config.ts`: the config entry's settings, permission modes and defaults, and the exported effort levels and helper models, are Claude Code's.
 - `src/helper.ts`: `klyro helper` builds the helper plugin in Claude Code's plugin format.
-- `src/commands/briefs.ts`: `klyro hook session-start` prepares the shell of Claude Code's Bash tool, unless the call is Codex's.
+- `src/commands/briefs.ts`: `klyro hook session-start` prepares the shell of Claude Code's Bash tool, unless the call is Codex's, and `klyro hook status-line` is Claude Code's status line command, which does nothing for another kind.
+- `src/plugin/fast-hooks.ts`: runs that same status line command without loading the whole CLI.
 - `src/plugin/hooks.ts`: the start context uses Claude Code's rules appendix and size limit, or Codex's appendix with the whole playbook and no limit.
 - `src/sessions/activity.ts`: older activity records hold Claude Code's notification types.
 - `src/sessions/restore.ts`: older activity records hold Claude Code's reasons for a session the owner ended.
