@@ -13146,10 +13146,14 @@
               "approved-not-merged",
               "conflicted-often",
               "holds-up-many",
-              "many-review-rounds"
+              "many-review-rounds",
+              "low-memory",
+              "low-disk",
+              "overloaded"
             ]
           },
           "ticket": {
+            "description": "The ticket it is about; none for a signal about the computer Klyro runs on.",
             "type": "string"
           },
           "title": {
@@ -13183,7 +13187,6 @@
         },
         "required": [
           "kind",
-          "ticket",
           "count",
           "since",
           "text"

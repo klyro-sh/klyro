@@ -238,7 +238,7 @@ export class AdminService {
       const title = await titleOf(s);
       return {
         kind: s.kind,
-        ticket: s.ticket,
+        ...(s.ticket !== undefined ? { ticket: s.ticket } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(s.track !== undefined ? { track: s.track } : {}),
         ...(s.pr !== undefined ? { pr: s.pr } : {}),

@@ -2,8 +2,10 @@ import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { secretStore } from "../src/context.js";
 import { runProcess } from "../src/exec.js";
 import { SECRET_OWNER_ONLY } from "../src/owner-only.js";
+import { resolvePaths } from "../src/paths.js";
 import { CREDENTIAL_TOOL_REASON, guardBash } from "../src/plugin/hooks.js";
 import { openKeychain, quotedWord } from "../src/secret-store/keychain.js";
 import { createSecretStores, secretStoreFor } from "../src/secret-store/registry.js";
@@ -145,7 +147,7 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
         await w.fake.install(safe, Object.values(named).filter((n) => n !== name));
         if (how === "link") await symlink(join(planted, name), join(safe, name));
         const { error } = await w.klyro(["set", "a"], V, { env: { PATH: [planted, safe].join(delimiter) } });
-        expect(error, `${name} ${how}`).toMatch(new RegExp(`^${name} was not found on PATH outside the folders a session can write\\. Install`));
+        expect(error, `${name} ${how}`).toMatch(new RegExp(`^${name} was not found in the usual system folders or on PATH, outside the folders a session can write\\. Install`));
         expect(error).not.toContain("runtimes.");
         expect(w.fake.calls.map((c) => c.program)).not.toContain(join(planted, name));
         expect(w.fake.calls.every((c) => !c.program.endsWith(`/${name}`))).toBe(true);
@@ -344,10 +346,174 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
   });
 });
 
+describe.each<Platform>(["darwin", "linux"])("where the store finds its programs on %s", (platform) => {
+  const NAMES = ["sops", "age-keygen", ...(platform === "linux" ? ["secret-tool"] : [])];
+  type World = Awaited<ReturnType<typeof world>>;
+  const pathOf = (...folders: readonly string[]) => ({ env: { PATH: folders.join(delimiter) } });
+  /** The files that ran, without the system's own `security`. */
+  const ran = (w: World) => [...new Set(w.fake.calls.map((c) => c.program))].filter((p) => p !== "/usr/bin/security").sort();
+  const all = (folder: string) => NAMES.map((name) => join(folder, name)).sort();
+  /** The `sops` of each folder says its own version; undefined lets it time out. */
+  const versions = (w: World, of: Readonly<Record<string, string | undefined>>) => {
+    w.fake.answer = (name, args, _input, program) => {
+      if (name !== "sops" || !args.includes("--version")) return undefined;
+      const folder = program.slice(w.root.length + 1, -"/sops".length);
+      if (!(folder in of)) throw new Error(`no version for ${program}`);
+      const version = of[folder];
+      return version === undefined ? { code: 124 } : { stdout: version };
+    };
+  };
+  const asked = (w: World) => w.fake.calls.filter((c) => c.args.includes("--version")).map((c) => c.program.slice(w.root.length + 1));
+
+  it("takes those of Klyro's folders, whatever the order of the caller's PATH", async () => {
+    for (const order of [["bin", "usr"], ["usr", "bin"], ["bin"]]) {
+      const w = await world({ platform, programFolders: ["usr"] });
+      const usr = join(w.root, "usr");
+      await w.fake.install(usr);
+      expect((await w.klyro(["set", "a"], V, pathOf(...order.map((f) => join(w.root, f))))).error).toBeUndefined();
+      expect(ran(w)).toEqual(all(usr));
+      const commands = w.fake.calls.flatMap((c) => c.env.SOPS_AGE_KEY_CMD ?? []);
+      expect(commands.length).toBeGreaterThan(0);
+      expect(commands.every((c) => c.includes(platform === "linux" ? join(usr, "secret-tool") : "/usr/bin/security"))).toBe(true);
+    }
+  });
+
+  it("takes each one that is in none of them from the caller's PATH", async () => {
+    for (const name of NAMES) {
+      const w = await world({ platform, programFolders: ["usr"] });
+      const usr = join(w.root, "usr");
+      await w.fake.install(usr, NAMES.filter((n) => n !== name));
+      expect((await w.klyro(["set", "a"], V)).error).toBeUndefined();
+      expect(ran(w)).toEqual(NAMES.map((n) => join(n === name ? w.bin : usr, n)).sort());
+    }
+  });
+
+  it("passes over an old sops and one without a version, for a recent one later in the order", async () => {
+    for (const old of ["sops 3.9.4\n", "no version\n", ""]) {
+      const w = await world({ platform, programFolders: ["one", "two"] });
+      for (const folder of ["one", "two"]) await w.fake.install(join(w.root, folder));
+      versions(w, { one: old, two: "sops 3.10.0\n" });
+      expect((await w.klyro(["set", "a"], V)).error).toBeUndefined();
+      expect(asked(w)).toEqual(["one/sops", "two/sops"]);
+      expect(ran(w)).toEqual([...all(join(w.root, "one")), join(w.root, "two/sops")].sort());
+      expect(w.fake.calls.filter((c) => c.program === join(w.root, "one/sops"))).toHaveLength(1);
+    }
+  });
+
+  it("refuses when all are old, with the path of the first, and stores and reads nothing", async () => {
+    const w = await world({ platform, programFolders: ["usr"] });
+    await w.klyro(["set", "a"], V);
+    const before = await bytes(w.file);
+    await w.fake.install(join(w.root, "usr"));
+    versions(w, { usr: "sops 3.9.4\n", bin: "sops 3.8.0\n" });
+    const text = `${join(w.root, "usr/sops")} is older than 3.10.0, or does not say its version. Install SOPS 3.10.0 or newer, such as with \`brew upgrade sops\`, and try again; nothing was changed`;
+    w.fake.calls.length = 0;
+    expect((await w.klyro(["set", "b"], V2)).error).toBe(text);
+    await expect(w.store().read("a")).rejects.toThrow(text);
+    expect(w.fake.calls.every((c) => c.args.includes("--version"))).toBe(true);
+    expect(await bytes(w.file)).toBe(before);
+  });
+
+  it("ends the search at a sops that does not answer in time, and starts no other one", async () => {
+    const w = await world({ platform, programFolders: ["old", "usr"] });
+    for (const folder of ["old", "usr"]) await w.fake.install(join(w.root, folder));
+    versions(w, { old: "sops 3.9.4\n", usr: undefined });
+    expect((await w.klyro(["set", "a"], V)).error).toBe(`${join(w.root, "usr/sops")} did not say its version within 2 minutes. Try again, or install SOPS 3.10.0 or newer; nothing was changed`);
+    expect(ran(w)).toEqual([join(w.root, "old/sops"), join(w.root, "usr/sops")]);
+    expect(await w.config()).toEqual([]);
+  });
+
+  it("asks the same file once, also through a link", async () => {
+    const w = await world({ platform, programFolders: ["one", "two"] });
+    await w.fake.install(join(w.root, "one"));
+    await mkdir(join(w.root, "two"));
+    await symlink(join(w.root, "one/sops"), join(w.root, "two/sops"));
+    versions(w, { one: "sops 3.9.4\n", two: "sops 3.9.4\n", bin: "sops 3.10.0\n" });
+    expect((await w.klyro(["set", "a"], V)).error).toBeUndefined();
+    expect(asked(w)).toEqual(["one/sops", "bin/sops"]);
+  });
+
+  it("uses Klyro's own folders when nothing else is named", async () => {
+    const w = await world({ platform });
+    const secretMachine = { stdin: stdinOf(V), platform, home: w.home, tempRoots: [] };
+    expect((await w.klyro(["set", "a"], V, { secretMachine })).error).toBeUndefined();
+    const there = await Promise.all(["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"].map(async (f) => ((await stat(f).catch(() => undefined))?.isDirectory() === true ? [f] : [])));
+    const calls = w.fake.calls.filter((c) => c.program.endsWith("/sops"));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call.env.PATH).toBe([...there.flat(), w.bin].join(delimiter));
+  });
+
+  it("keeps out the worktrees of the default state folder when the caller names another", async () => {
+    const w = await world({ platform });
+    const state = resolvePaths({}, w.home).stateDir;
+    expect(state).not.toBe(w.paths.stateDir);
+    const planted = join(state, "worktrees", "o", "r", "1", "bin");
+    await w.fake.install(planted);
+    expect((await w.klyro(["set", "a"], V, pathOf(planted, w.bin))).error).toBeUndefined();
+    expect(ran(w)).toEqual(all(w.bin));
+  });
+
+  it("keeps out the writable folders of the default config when the caller names another", async () => {
+    const w = await world({ platform });
+    const real = resolvePaths({}, w.home);
+    await mkdir(real.configDir, { recursive: true });
+    await writeFile(real.configFile, JSON.stringify({ sessions: { sandbox: { writable: ["~/cache"] } } }));
+    expect((await w.klyro(["set", "a"], V, { paths: real })).error).toBeUndefined();
+    await mkdir(w.paths.configDir, { recursive: true });
+    await symlink(join(real.configDir, "secrets.sops.json"), w.file);
+    const planted = join(w.home, "cache", "bin");
+    await w.fake.install(planted);
+    w.fake.calls.length = 0;
+    const store = secretStore({ ...pathOf(planted, w.bin), paths: w.paths, run: w.fake.run, clock: new FakeClock() }, { platform, home: w.home, tempRoots: [], programFolders: [] });
+    expect(await store.read("a")).toBe(V);
+    expect(ran(w)).toEqual(all(w.bin).filter((p) => !p.endsWith("age-keygen")));
+    w.fake.calls.length = 0;
+    await writeFile(real.configFile, "{");
+    await expect(store.read("a")).rejects.toThrow(real.configFile);
+    expect(w.fake.calls).toEqual([]);
+  });
+
+  it("does not search one of its own folders that a session can write", async () => {
+    const w = await world({ platform, programFolders: ["usr", "two"] });
+    for (const folder of ["usr", "two"]) await w.fake.install(join(w.root, folder));
+    await mkdir(w.paths.configDir, { recursive: true });
+    await writeFile(w.paths.configFile, JSON.stringify({ sessions: { sandbox: { writable: [join(w.root, "usr")] } } }));
+    expect((await w.klyro(["set", "a"], V)).error).toBeUndefined();
+    expect(ran(w)).toEqual(all(join(w.root, "two")));
+  });
+
+  it("passes over a program behind a link through a folder a session can write", async () => {
+    for (const name of NAMES) {
+      const w = await world({ platform, programFolders: ["one", "two"] });
+      const at = (...parts: readonly string[]) => join(w.root, ...parts);
+      await w.fake.install(at("one"), NAMES.filter((n) => n !== name));
+      await w.fake.install(at("two"));
+      await w.fake.install(at("good"));
+      // Both ends are safe; only the link on the way is not.
+      await mkdir(join(w.paths.stateDir, "worktrees"), { recursive: true });
+      await symlink(at("good", name), join(w.paths.stateDir, "worktrees", name));
+      await symlink(join(w.paths.stateDir, "worktrees", name), at("one", name));
+      expect((await w.klyro(["set", "a"], V)).error, name).toBeUndefined();
+      expect(ran(w), name).toEqual(NAMES.map((n) => at(n === name ? "two" : "one", n)).sort());
+    }
+  });
+
+  it("gives each program the joined list as its PATH, without repeats", async () => {
+    const w = await world({ platform, programFolders: ["missing", "writable", "usr", "two"] });
+    const at = (name: string) => join(w.root, name);
+    for (const folder of ["writable", "usr", "other"]) await w.fake.install(at(folder));
+    await mkdir(at("two"));
+    await mkdir(w.paths.configDir, { recursive: true });
+    await writeFile(w.paths.configFile, JSON.stringify({ sessions: { sandbox: { writable: [at("writable")] } } }));
+    expect((await w.klyro(["set", "a"], V, pathOf(w.bin, at("two"), at("writable"), "relative", "", at("gone"), at("other"), w.bin, at("usr")))).error).toBeUndefined();
+    expect(new Set(w.fake.calls.map((c) => c.env.PATH))).toEqual(new Set([[at("usr"), at("two"), w.bin, at("other")].join(delimiter)]));
+  });
+});
+
 describe("the keychain of each system", () => {
   it("refuses on macOS without a login keychain", async () => {
     const w = await world({ home: "a" });
-    const other = new SopsAgeStore({ configDir: w.paths.configDir, stateDir: w.paths.stateDir, env: { PATH: w.bin }, run: w.fake.run, clock: new FakeClock(), platform: "darwin", home: join(w.root, "none"), writable: async () => [], tempRoots: [] });
+    const other = new SopsAgeStore({ configDir: w.paths.configDir, stateDir: w.paths.stateDir, env: { PATH: w.bin }, run: w.fake.run, clock: new FakeClock(), platform: "darwin", home: join(w.root, "none"), writable: async () => [], tempRoots: [], programFolders: [] });
     await expect(other.write("a", V)).rejects.toThrow("login keychain");
     expect([await w.config(), w.fake.made]).toEqual([[], 0]);
   });
@@ -504,7 +670,7 @@ describe("what klyro secret takes", () => {
 
   it("reaches the store through the registry", async () => {
     const w = await world();
-    const stores = createSecretStores({ configDir: w.paths.configDir, stateDir: w.paths.stateDir, env: { PATH: w.bin }, run: w.fake.run, clock: new FakeClock(), platform: "darwin", home: w.home, writable: async () => [], tempRoots: [] });
+    const stores = createSecretStores({ configDir: w.paths.configDir, stateDir: w.paths.stateDir, env: { PATH: w.bin }, run: w.fake.run, clock: new FakeClock(), platform: "darwin", home: w.home, writable: async () => [], tempRoots: [], programFolders: [] });
     expect(secretStoreFor(stores)).toBe(stores["sops-age"]);
     expect(await secretStoreFor(stores, "sops-age").list()).toEqual([]);
   });

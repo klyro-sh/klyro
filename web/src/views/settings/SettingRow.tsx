@@ -5,6 +5,7 @@ import { settingHref } from "./areas";
 import type { SettingResult } from "./bar-state";
 import { type Edit, useJoined, useResult } from "./drafts";
 import { OnMac } from "./on-mac";
+import { useCountedChange } from "./SettingBlock";
 import { invalid } from "./validate";
 
 export { invalid };
@@ -61,25 +62,26 @@ export function confirmed(key: string, value: string, scope?: string): boolean {
   return window.confirm(ask.text);
 }
 
-/** A line the owner sees without a press: `warn` stands out, and `error` says that something is wrong. */
+/** A line the owner sees without a press: `warn` stands out, `error` says that something is wrong, and `changed` that the saved value is not the default. */
 export interface Line {
   readonly key: string;
   readonly text: ReactNode;
   readonly warn?: boolean;
   readonly error?: boolean;
+  readonly changed?: boolean;
 }
 
 /** The lines a value gives a row, in their order. */
 function linesOf({ chosen, changed, looser, note }: { chosen?: string | undefined; changed: boolean; looser?: string | undefined; note?: string | undefined }): Line[] {
   return [
     ...(chosen !== undefined ? [{ key: "chosen", text: chosen }] : []),
-    ...(changed ? [{ key: "changed", text: "Changed from the default." }] : []),
+    ...(changed ? [{ key: "changed", text: "Changed from the default.", changed: true }] : []),
     ...(looser !== undefined ? [{ key: "looser", text: looser, warn: true }] : []),
     ...(note !== undefined ? [{ key: "note", text: note }] : []),
   ];
 }
 
-const lineClass = ({ warn, error }: Line) => `setting-line${warn === true ? " setting-looser" : ""}${error === true ? " setting-error" : ""}`;
+const lineClass = ({ warn, error, changed }: Line) => `setting-line${warn === true ? " setting-looser" : ""}${error === true ? " setting-error" : ""}${changed === true ? " setting-changed" : ""}`;
 
 /** A row's text and the ids of its sentence, if it has one, and its lines, which describe its control. */
 export function rowText(id: string, name: ReactNode, sentence: ReactNode, lines: readonly Line[]): { readonly text: ReactNode; readonly describedBy: string } {
@@ -202,7 +204,9 @@ export function SettingRow({ setting, name, shape, saved, fallback, draft, error
   const silent = busy || result === wrote;
   const resultClass = result?.error ? "status error" : "status";
   const applies = help.takesEffect === "now" ? undefined : TAKES_EFFECT[help.takesEffect];
-  const lines = linesOf({ chosen, changed: fallback !== undefined && base !== fallback, looser, note });
+  const changed = fallback !== undefined && base !== fallback;
+  useCountedChange(changed);
+  const lines = linesOf({ chosen, changed, looser, note });
   const { text, describedBy } = rowText(id, name ?? help.title, splitHelp(help.what)[0], lines);
   return (
     <div ref={row} className={`setting-row setting-row-${shape}`} data-setting={setting} data-scope={scope}>
@@ -285,6 +289,7 @@ export function ShownSettingRow({ setting, name, value, choice, changed, note, h
   const id = useId();
   const help = helpOf(setting);
   const label = settingLabel(setting);
+  useCountedChange(changed);
   const lines = linesOf({ chosen: choice === undefined ? undefined : optionText(help, choice), changed, note });
   const { text, describedBy } = rowText(id, name ?? help.title, splitHelp(help.what)[0], [...lines, { key: "how", text: how }]);
   const short = typeof value === "string" && value.length <= SHORT_VALUE;

@@ -12,9 +12,10 @@ export interface ShownOnly {
   readonly when?: (field: ConfigField) => boolean;
 }
 
-/** A heading in a section, the keys under it, and which of them are only shown. */
+/** A block in a section: its heading, the line that says what it is for, its keys, and which of them are only shown. */
 export interface SettingGroup {
   readonly title: string;
+  readonly about: string;
   readonly keys: readonly string[];
   readonly shown?: Readonly<Record<string, ShownOnly>>;
 }
@@ -24,26 +25,27 @@ export const RUNTIMES_GROUP = "Runtimes";
 
 /** The Safety section's keys, in the groups it shows them in. */
 export const SAFETY_GROUPS = [
-  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow", "sessions.network.egressProxy"] },
-  { title: RUNTIMES_GROUP, keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
+  { title: "Sandbox", about: "What sessions may read, and which folders and hosts a worker's commands may use.", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow", "sessions.network.egressProxy"] },
+  { title: RUNTIMES_GROUP, about: "The AI programs Klyro runs, and how each one starts.", keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
   {
     title: "What Klyro asks you first",
+    about: "What waits for your answer, and what may go ahead without it.",
     keys: ["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.upheldFindings", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust"],
   },
-  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
+  { title: "Before a merge", about: "What a pull request must pass, and which files make Klyro ask you.", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
 ] as const satisfies readonly SettingGroup[];
 
 /** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own, and what the daily triage does with logged friction. */
 export const HOUSEKEEPING_GROUPS = [
-  { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb", "janitor.findingDays"] },
-  { title: "Memory digest", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
-  { title: "Snapshots", keys: ["snapshots.dir", "snapshots.keepDays"] },
-  { title: "Updates", keys: ["updates.channel", "updates.auto", "updates.intervalMinutes"] },
-  { title: "Release reminder", keys: ["releaseReminder.repo", "releaseReminder.afterDays", "releaseReminder.versionPullRequest"] },
-  { title: "Lookout", keys: ["lookout.enabled"] },
-  { title: "Stalled sessions", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
-  { title: "GitHub reads", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
-  { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.repo"] },
+  { title: "Janitor", about: "Cleans up what finished tickets leave behind.", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb", "janitor.findingDays"] },
+  { title: "Memory digest", about: "A regular look at what sessions noted.", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
+  { title: "Snapshots", about: "Copies of Klyro's state, and how long they are kept.", keys: ["snapshots.dir", "snapshots.keepDays"] },
+  { title: "Updates", about: "How Klyro itself stays up to date.", keys: ["updates.channel", "updates.auto", "updates.intervalMinutes"] },
+  { title: "Release reminder", about: "When Klyro reminds you that a release is due.", keys: ["releaseReminder.repo", "releaseReminder.afterDays", "releaseReminder.versionPullRequest"] },
+  { title: "Lookout", about: "Asks a model for the likely cause of a new or worse signal on System > Health.", keys: ["lookout.enabled"] },
+  { title: "Stalled sessions", about: "What Klyro does when a session stops making progress.", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
+  { title: "GitHub reads", about: "How Klyro stays within your GitHub limit.", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
+  { title: "Daily triage", about: "The daily session that works on logged problems with Klyro, and the weekly scorecard.", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.repo"] },
 ] as const satisfies readonly SettingGroup[];
 
 const holds = (fields: readonly ConfigField[], key: string, value: string): boolean => fields.some((f) => f.key === key && f.value === value);
@@ -69,15 +71,15 @@ const PROVIDERS_SHOWN = {
 
 /** The groups of Access, below its cards: remote access, and the two pages' own port and sign-in. */
 export const ACCESS_GROUPS = [
-  { title: "Remote access", keys: ["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort"], shown: REMOTE_SHOWN },
-  { title: "This Mac", keys: ["inbox.port", "identity.signIn"] },
+  { title: "Remote access", about: "How Klyro is served over Tailscale.", keys: ["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort"], shown: REMOTE_SHOWN },
+  { title: "This Mac", about: "The port of the page on Klyro's Mac, and the passkey sign-in of that page and the Tailscale page.", keys: ["inbox.port", "identity.signIn"] },
 ] as const satisfies readonly SettingGroup[];
 
 /** The groups of General built on the config view, below its other rows. */
 export const GENERAL_GROUPS = [
-  { title: "Runner", keys: ["runner.intervalMinutes"] },
-  { title: "Providers", keys: ["providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts"], shown: PROVIDERS_SHOWN },
-  { title: "Push notifications", keys: ["push.decisions", "push.merges", "push.questions", "push.failedChecks", "push.quietHours"] },
+  { title: "Runner", about: "How often Klyro looks for tickets to start.", keys: ["runner.intervalMinutes"] },
+  { title: "Providers", about: "Where your tickets and your code live.", keys: ["providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts"], shown: PROVIDERS_SHOWN },
+  { title: "Push notifications", about: "What sends a push to your phone, and when it stays quiet.", keys: ["push.decisions", "push.merges", "push.questions", "push.failedChecks", "push.quietHours"] },
 ] as const satisfies readonly SettingGroup[];
 
 const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);

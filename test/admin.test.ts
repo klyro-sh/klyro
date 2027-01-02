@@ -488,6 +488,15 @@ describe("Health", () => {
       ]);
     });
 
+    it("show one about the computer with no ticket, title, track or pull request", async () => {
+      const s = await serve();
+      const now = s.clock.now();
+      await keep(s, [{ kind: "overloaded", process: "node", count: 4, level: 3, since: now - 4 * HOUR, raisedAt: now - HOUR }]);
+      expect((await read(s)).signals).toEqual([
+        { kind: "overloaded", count: 4, since: new Date(now - 4 * HOUR).toISOString(), text: "This computer has been overloaded for at least 4 hours; node uses the most CPU time" },
+      ]);
+    });
+
     it("are the 100 with the newest change", async () => {
       const s = await serve();
       const now = s.clock.now();

@@ -51,7 +51,8 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   `network.strictAllowlist: true` (honoured from `--settings`) refuses every
  *   other host instead of prompting, in every permission mode. What an empty
  *   `allowedDomains` does with it, which a track author gets, the
- *   documentation does not say; klyro-sh/klyro#1162 tries it.
+ *   documentation does not say; `./zuke authorTrial` tries it once
+ *   klyro-sh/klyro#1281 added that point.
  *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
  *   on a local port, but also connect to every port on localhost, Klyro's own
  *   page among them.
@@ -124,7 +125,8 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *
  * A track author also gets three flags (CONFINED_TOOLS in argv.ts) and four
  * keys here. The documentation says of them, and leaves open what
- * klyro-sh/klyro#1162 tries on a real Claude Code:
+ * `./zuke authorTrial` (author-trial/trial.ts, klyro-sh/klyro#1162) tries on a
+ * real Claude Code when the owner runs it:
  *
  * - `--tools` names the built-in tools the session gets. It does not affect MCP
  *   tools, which `mcp__*` denies, and a list without `EndConversation` does not

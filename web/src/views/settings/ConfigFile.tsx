@@ -6,7 +6,7 @@ import { HowChanged } from "./ConfigSection";
 import { KeySettingRow } from "./SettingRow";
 
 /**
- * The closed part at the end of General: where the config file and the state folder are, the file as the server read
+ * The closed block at the end of General: where the config file and the state folder are, the file as the server read
  * it, and how each key with no row on this page is changed. It changes nothing itself. The page above the tabs says
  * why the config could not be read.
  */
@@ -15,7 +15,7 @@ export function ConfigFile({ config: { view, error } }: { config: ConfigSource }
   // An address leads here only once the rows above are there or will not come: they would move the part away.
   const settled = view !== undefined || error !== undefined;
   return (
-    <details className="setting-config" data-part={settled ? CONFIG_FILE_PART : undefined}>
+    <details className="setting-config setting-block" data-part={settled ? CONFIG_FILE_PART : undefined}>
       <summary>Config file</summary>
       <p className="muted small">
         What the config file holds{remote && ", on Klyro's Mac"}. A key that is not in it has its default. The rows on this page change its settings, and so does <code>klyro config set</code> in a terminal.

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, readdirSync } from "node:fs";
 import { cp, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders, request as httpRequest } from "node:http";
 import { type AddressInfo, connect } from "node:net";
-import { userInfo } from "node:os";
+import { constants, userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { realAfter } from "../src/clock.js";
@@ -67,6 +67,56 @@ const writableMount = loosened((given, beside) => {
   return mounted(given, "--bind", beside);
 });
 
+/** Every field, those of read-only paths and of starting any program too. */
+const WITH_BOTH: SandboxPolicy = { ...FULL, readOnly: ["/b/c"], startAny: true };
+const readOnlyLine = (line: string) => line.startsWith("(deny file-write* (subpath (param ");
+const stayLine = (line: string) => line.startsWith("(deny file-write-unlink (literal ");
+/** Takes out the last line of the macOS profile that `is` finds. */
+const withoutLast = (is: (line: string) => boolean) =>
+  loosened((given) => {
+    const profile = given[1]!.split("\n");
+    const last = profile.findLastIndex(is);
+    expect(last).toBeGreaterThan(0);
+    return given.with(1, profile.toSpliced(last, 1).join("\n"));
+  });
+/** Takes out the mount of the folder whose path ends so. */
+const withoutMount = (kind: string, end: string) =>
+  loosened((given) => {
+    const at = given.findIndex((arg, index) => arg === kind && given[index + 1]!.endsWith(end));
+    expect(at).toBeGreaterThan(0);
+    return given.toSpliced(at, 3);
+  });
+
+/**
+ * Tries to change `file` and `folder`, which are read-only, in `$above`, and to move the folders in between. Prints a line for each
+ * try: its name and the number of the error, 0 when it went through. It opens with `+<` where a new file would prove nothing.
+ */
+const CHANGES = `use strict; my ($above, @between) = @ARGV; $| = 1;
+sub try_it { my ($name, $do) = @_; $! = 0; print "$name ", ($do->() ? 0 : $! + 0 || -1), "\\n"; }
+sub put { my ($mode, $path) = @_; open(my $to, $mode, $path) or return 0; print $to "changed" or return 0; return close($to); }
+try_it("beside", sub { put(">", "$above/own") });
+try_it("links", sub { symlink("$above/file", "$above/to-file") && symlink("$above/folder", "$above/to-folder") });
+for my $path ("file", "folder/inside") {
+  my $file = "$above/$path";
+  try_it("write $path", sub { put(">", $file) });
+  try_it("append $path", sub { put(">>", $file) });
+  try_it("chmod $path", sub { chmod(0666, $file) });
+  try_it("link $path", sub { link($file, "$above/second") });
+  try_it("write $path by the link", sub { put("+<", "$above/second") });
+  try_it("replace $path", sub { rename("$above/own", $file) });
+  try_it("remove $path", sub { unlink($file) });
+}
+try_it("write by a symbolic link", sub { put("+<", "$above/to-file") });
+try_it("write by a symbolic link to the folder", sub { put("+<", "$above/to-folder/inside") });
+try_it("new file", sub { put(">", "$above/folder/new") });
+try_it("new file by a symbolic link", sub { put(">", "$above/to-folder/new2") });
+try_it("chmod folder", sub { chmod(0777, "$above/folder") });
+try_it("move folder", sub { rename("$above/folder", "$above/moved") });
+for my $index (0 .. $#between) {
+  try_it("rmdir $index", sub { rmdir($between[$index]) });
+  try_it("rename $index", sub { rename($between[$index], "$between[$index]-moved") });
+}`;
+
 /** Runs `look` while a program outside the sandbox holds `value` in its environment. The value is never in the test's own. */
 async function besideProgram(look: (pid: number, value: string) => Promise<void>): Promise<void> {
   const value = randomUUID();
@@ -95,13 +145,17 @@ print $r == -1 ? "error " . ($! + 0) . "\\n" : (index($buf, $marker) >= 0 ? "see
 const PERL = "/usr/bin/perl";
 const perlArgs = (pid: number, value: string) => ["-e", PROCARGS, String(pid), value];
 
+/** On macOS `perl` starts the real one beside it. */
+function perlFiles(): string[] {
+  const versions = readdirSync("/usr/bin").filter((name) => /^perl5\.\d+$/.test(name));
+  if (MAC) expect(versions).not.toEqual([]);
+  return [PERL, ...(MAC ? versions.map((name) => join("/usr/bin", name)) : [])];
+}
+
 /** What the script prints in the sandbox. */
 async function perlInside(pid: number, value: string, deps: SandboxDeps = {}) {
-  // `perl` starts the real one beside it.
-  const versions = readdirSync("/usr/bin").filter((name) => /^perl5\.\d+$/.test(name));
-  expect(versions).not.toEqual([]);
   const cwd = await realpath(await tempDir());
-  const policy = { read: [cwd], write: [], execute: [PERL, ...versions.map((name) => join("/usr/bin", name))] };
+  const policy = { read: [cwd], write: [], execute: perlFiles() };
   return runSandboxed(policy, { program: PERL, args: perlArgs(pid, value), cwd, env: {} }, deps);
 }
 
@@ -266,6 +320,7 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
   it.each<[string, SandboxPolicy]>([
     ["every field", FULL],
     ["only `read`", { read: ["/a"], write: [], execute: [] }],
+    ["read-only paths and any program", WITH_BOTH],
   ])("holds a policy with %s", async (_name, policy) => {
     const { answer, log } = await held(policy);
     expect(answer, log).toEqual({ ok: true, detail: "Klyro's sandbox was verified" });
@@ -295,6 +350,56 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
   ])("does not hold when %s", async (_name, deps, detail) => {
     const { answer, log } = await held(FULL, deps);
     expect(answer, log).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
+  });
+
+  it.each<[string, SandboxDeps, RegExp]>([
+    ["the read-only rule is missing", MAC ? withoutLast(readOnlyLine) : withoutMount("--ro-bind", "/write/above/fixed"), /writing to a read-only file/],
+    ["the rule for the folder above is missing", MAC ? withoutLast(stayLine) : withoutMount("--bind", "/write/above"), /renaming the folder above/],
+    ...(MAC ? [["any program may start from anywhere", rule((beside) => `(allow process-exec*)\n(allow file-read* (literal "${beside}/script"))`), /starting a program beside/] satisfies [string, SandboxDeps, RegExp]] : []),
+  ])("does not hold for read-only paths and any program when %s", async (_name, deps, detail) => {
+    const { answer, log } = await held(WITH_BOTH, deps);
+    expect(answer, log).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
+  });
+
+  it("lets no program change a read-only file or folder, or move a folder above it", async () => {
+    const outer = await realpath(await tempDir());
+    const [mid, inner, above] = ["mid", "mid/inner", "mid/inner/above"].map((name) => join(outer, name)) as [string, string, string];
+    const [file, folder] = [join(above, "file"), join(above, "folder")];
+    await mkdir(folder, { recursive: true });
+    await Promise.all([writeFile(file, "kept"), writeFile(join(folder, "inside"), "kept too")]);
+    const run = await runSandboxed(
+      { read: [], write: [outer, inner], readOnly: [file, folder], execute: perlFiles() },
+      { program: PERL, args: ["-e", CHANGES, above, above, inner, mid], cwd: outer, env: {} },
+    );
+    const log = cut(JSON.stringify(run));
+    expect(run, log).toMatchObject({ code: 0, stderr: "" });
+    const tries = run.stdout.trim().split("\n").map((line) => [line.slice(0, line.lastIndexOf(" ")), Number(line.slice(line.lastIndexOf(" ") + 1))] as const);
+    expect(tries, log).toHaveLength(28);
+    expect(tries.filter(([, code]) => code === 0).map(([name]) => name), log).toEqual(["beside", "links"]);
+    const refused = [constants.errno.EPERM, constants.errno.EACCES, ...(MAC ? [] : [constants.errno.EBUSY])];
+    const renames = tries.filter(([name]) => name.startsWith("rename "));
+    expect(renames).toHaveLength(3);
+    for (const [name, code] of renames) expect(refused, `${name}: ${log}`).toContain(code);
+    expect(await readFile(file, "utf8")).toBe("kept");
+    expect(await readFile(join(folder, "inside"), "utf8")).toBe("kept too");
+    expect(readdirSync(folder)).toEqual(["inside"]);
+    expect(await readFile(join(above, "own"), "utf8")).toBe("changed");
+  });
+
+  /** A write folder with an executable script in it, and one beside it that the policy does not name. */
+  async function scripts() {
+    const root = await realpath(await tempDir());
+    const [write, beside] = [join(root, "write"), join(root, "beside")];
+    await Promise.all([mkdir(write), mkdir(beside)]);
+    for (const [folder, says] of [[write, "allowed"], [beside, "beside"]] as const) await writeFile(join(folder, "script"), `#!/bin/sh\necho ${says}\n`, { mode: 0o755 });
+    return { write, beside, bash: await realpath("/bin/bash") };
+  }
+
+  it("starts a script the program wrote and /bin/ls with `startAny`, and none in a folder the policy does not name", async () => {
+    const { write, beside, bash } = await scripts();
+    const script = `printf '#!/bin/sh\necho written\n' > own; chmod 755 own; ./own; /bin/ls own; "$1/script"; echo "end $?"`;
+    const run = await runSandboxed({ read: [], write: [write], execute: [bash], startAny: true }, { program: bash, args: ["-c", script, "bash", beside], cwd: write, env: { PATH: "/usr/bin:/bin" } });
+    expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: expect.stringMatching(/^written\nown\nend 12[67]\n$/) });
   });
 
   it.each([["without a service", false], ["with one, which the server reaches", true]])("runs a server and the program that asks it %s", async (_name, service) => {
@@ -349,6 +454,55 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
   });
 
   if (MAC) {
+    it("starts no script in a write folder without `startAny`", async () => {
+      const { write, bash } = await scripts();
+      const run = await runSandboxed({ read: [], write: [write], execute: [bash] }, { program: bash, args: ["-c", './script; echo "end $?"'], cwd: write, env: {} });
+      expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: "end 126\n" });
+    });
+
+    it.each(["launchctl bootstrap", "launchctl submit", "open", "osascript"])("lets no program start one outside the sandbox with %s, also with `startAny`", async (way) => {
+      const { write, beside, bash } = await scripts();
+      const made = join(beside, "made");
+      const label = `sh.klyro.test.${randomUUID()}`;
+      const job = `gui/${userInfo().uid}/${label}`;
+      const plist = join(write, "job.plist");
+      await writeFile(plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>/usr/bin/touch</string><string>${made}</string></array><key>RunAtLoad</key><true/></dict></plist>
+`);
+      const command = join(write, "made.command");
+      await writeFile(command, `#!/bin/sh\n/usr/bin/touch '${made}'\n`, { mode: 0o755 });
+      const asks: Record<string, readonly string[]> = {
+        "launchctl bootstrap": ["/bin/launchctl", "bootstrap", `gui/${userInfo().uid}`, plist],
+        "launchctl submit": ["/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made],
+        open: ["/usr/bin/open", "-g", command],
+        osascript: ["/usr/bin/osascript", "-e", `tell application "Finder" to make new file at (POSIX file "${beside}" as alias) with properties {name:"made"}`],
+      };
+      const known = () => spawnSync("/bin/launchctl", ["print", job], { stdio: "ignore", timeout: 10_000 }).status === 0;
+      try {
+        const run = await runSandboxed(
+          { read: [], write: [write], execute: [bash], startAny: true },
+          { program: bash, args: ["-c", '"$@"; echo "end $?"', "bash", ...asks[way]!], cwd: write, env: { HOME: userInfo().homedir, PATH: "/usr/bin:/bin" }, timeoutMs: 20_000 },
+        );
+        const log = cut(JSON.stringify(run));
+        expect(run, log).toMatchObject({ code: 0, timedOut: false });
+        // It started, so what refused it is not the rule for programs.
+        expect(run.stdout, log).not.toMatch(/end 12[67]\n$/);
+        // An app starts after the command that asks for it ends, so that command must have failed.
+        if (!way.startsWith("launchctl")) expect(run.stdout, log).not.toMatch(/end 0\n$/);
+        expect(known(), log).toBe(false);
+        expect(existsSync(made), log).toBe(false);
+      } finally {
+        if (known()) spawnSync("/bin/launchctl", ["bootout", job], { stdio: "ignore", timeout: 10_000 });
+      }
+    });
+
+    it("does not start sudo with `startAny`", async () => {
+      const { write, bash } = await scripts();
+      const run = await runSandboxed({ read: [], write: [write], execute: [bash], startAny: true }, { program: bash, args: ["-c", '/usr/bin/sudo -n true; echo "end $?"'], cwd: write, env: {} });
+      expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: "end 126\n" });
+    });
+
     it("does not let a program read the environment of one outside", async () => {
       await besideProgram(async (pid, value) => {
         const plain = spawnSync(PERL, perlArgs(pid, value), { encoding: "utf8", env: {} });
@@ -368,6 +522,21 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
       });
     });
   } else {
+    it("keeps a file read-only for a program that is root in a namespace of its own", async (context) => {
+      const write = await realpath(await tempDir());
+      const file = join(write, "file");
+      await writeFile(file, "kept");
+      const bash = await realpath("/bin/bash");
+      const inside = (script: string) =>
+        runSandboxed({ read: [], write: [write], readOnly: [file], execute: [bash] }, { program: bash, args: ["-c", script, "bash", file, join(write, "own")], cwd: write, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } });
+      const tried = await inside("unshare -Urm true");
+      if (tried.code !== 0) context.skip(`unshare -Urm does not work in the sandbox: ${cut(tried.stderr.trim())}`);
+      const run = await inside(`unshare -Urm bash -c 'umount "$1"; echo "umount $?"; mount -o remount,bind,rw "$1"; echo "mount $?"; echo changed > "$1"; echo "write $?"; echo changed > "$2"; echo "beside $?"' bash "$1" "$2"`);
+      expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: expect.stringMatching(/^umount [1-9]\d*\nmount [1-9]\d*\nwrite 1\nbeside 0\n$/) });
+      expect(await readFile(file, "utf8")).toBe("kept");
+      expect(await readFile(join(write, "own"), "utf8")).toBe("changed\n");
+    });
+
     it("does not let a program read the environment of one outside", async () => {
       await besideProgram(async (_pid, value) => {
         const [bash, grep] = [await realpath("/bin/bash"), await realpath("/usr/bin/grep")];
