@@ -128,6 +128,7 @@ export const CRYPTO_INVENTORY = [
       "src/quality/ci-proof.ts",
       "src/quality/prove-queue.ts",
       "src/release-git.ts", // A separator between the files git prints that no file's text can match: no key, no secret.
+      "src/runtimes/claude-code/author-trial/trial.ts",
       "src/runtimes/claude-code/plugin.ts",
       "src/runtimes/codex/sandbox.ts",
       "src/runtimes/opencode/run.ts",
