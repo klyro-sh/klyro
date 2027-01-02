@@ -44,19 +44,30 @@ const MENTION = /(?:^|\s)@/;
 const CONTROL = /[^\P{Cc}\t\n\r]/u;
 
 const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
-/** An emoji or a flag, also one of several code points: two cells as a whole. */
-const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\ufe0f]/u;
-/** East Asian text, punctuation and full-width forms, by block. Private-use characters, whose width is the font's, count as wide too. */
+/** One emoji or flag as Unicode lists them, also of several code points: two cells as a whole. */
+const LISTED_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v"); // No literal: the build targets a language version without the flag.
+/**
+ * Every code point that can take two cells: emoji, symbols that became wide in
+ * a later Unicode, and East Asian text, punctuation and full-width forms, by
+ * block. Private-use characters, whose width is the font's, count too.
+ */
 const WIDE =
-  /[\u1100-\u11ff\u2329\u232a\u2e80-\ua4cf\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uffef\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1d300}-\u{1d37f}\u{1f000}-\u{1faff}\u{20000}-\u{3fffd}\p{Co}]/u;
-/** What takes no cell of its own: combining marks and joiners. */
-const NO_CELL = /[\p{Mn}\p{Me}\p{Cf}]/gu;
+  /[\p{Extended_Pictographic}\p{Regional_Indicator}\u1100-\u11ff\u2329\u232a\u2600-\u27bf\u2e80-\ua4cf\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uffef\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1d300}-\u{1d37f}\u{1f000}-\u{1faff}\u{20000}-\u{3fffd}\p{Co}]/u;
+/** What takes no cell of its own: combining marks and joiners, but for the selector that makes a character an emoji, and so wider. */
+const NO_CELL = /(?!\ufe0f)[\p{Mn}\p{Me}\p{Cf}]/u;
 
-/** The terminal cells a grapheme takes. Where that is uncertain it is the larger number: text then seems further right, which can only lead to typing nothing. */
+/**
+ * The terminal cells a grapheme takes. Where that is uncertain it is the larger
+ * number: text then seems further right, which can only lead to typing nothing.
+ * So a cluster that is no listed emoji counts each of its code points, since a
+ * terminal may draw them apart.
+ */
 function cellsOf(grapheme: string): number {
-  if (grapheme >= " " && grapheme <= "~" && grapheme.length === 1) return 1;
-  if (EMOJI.test(grapheme) || WIDE.test(grapheme)) return 2;
-  return Math.max(1, [...grapheme.replace(NO_CELL, "")].length);
+  if (grapheme.length === 1 && grapheme >= " " && grapheme <= "~") return 1;
+  if (LISTED_EMOJI.test(grapheme)) return 2;
+  let cells = 0;
+  for (const point of grapheme) if (!NO_CELL.test(point)) cells += WIDE.test(point) ? 2 : 1;
+  return Math.max(1, cells);
 }
 
 /** The grapheme that covers the cell `column`, or undefined when the row ends before it. */

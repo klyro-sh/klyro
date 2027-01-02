@@ -115,6 +115,8 @@ export const TERMINAL_TOP = beside(EMPTY, ["$ ls", "src", "$"]);
 export const TERMINAL = beside(EMPTY, Array.from({ length: 13 }, (_, i) => `line ${i}`));
 /** A side terminal whose prompt stands at column 80, and whose index in its row is inside the box's columns. */
 export const WIDE_BESIDE_TERMINAL = rows(`     ${WIDE.repeat(4)}   $`, "", ...box());
+/** The same beside `text`, which a terminal may draw on up to `cells` cells. */
+export const terminalBeside = (text: string, cells: number) => rows(`     ${text}${" ".repeat(75 - cells)}$`, "", ...box());
 
 // ui/dialog.tsx
 /** A dialog over the session, whose title row ends in `close`, with the box in view below it and `behind` right of the title. */
