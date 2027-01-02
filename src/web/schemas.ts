@@ -412,7 +412,7 @@ const decision = z
       askFirst: z.enum(ASK_FIRST).optional(),
       important: z.boolean(),
       triage: z.literal(true).optional().meta({ description: "Set on the merge question for a pull request of the triage, which is on no track: track is then the pull request's ref." }),
-      secretRequest: z.strictObject({ secret: z.string(), host: z.string() }).optional().meta({ description: "Set on a worker's request for a secret, which the track's manager acts on: the secret's name and the host it is for, never a value. The answer added takes no note, and is refused until the secret is ready." }),
+      secretRequest: z.strictObject({ secret: z.string(), host: z.string() }).optional().meta({ description: "Set on a worker's request for a secret. Klyro's clerk acts on the answer added and the track's manager on decline. It holds the secret's name and the host it is for, never a value. The answer added takes no note, and is refused until the secret is ready." }),
     }),
     blindPick: z
       .discriminatedUnion("state", [

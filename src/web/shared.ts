@@ -553,7 +553,7 @@ export interface DecisionJson {
     readonly important: boolean;
     /** Set on the merge question for a pull request of the triage, which is on no track: `track` is then the pull request's ref. */
     readonly triage?: true;
-    /** Set on a worker's request for a secret, which the track's manager acts on. */
+    /** Set on a worker's request for a secret. The clerk acts on `added`, the track's manager on `decline`. */
     readonly secretRequest?: { readonly secret: string; readonly host: string };
   };
   readonly blindPick?:

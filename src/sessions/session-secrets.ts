@@ -36,6 +36,8 @@ export interface SecretSources {
 /** The part of a worker's egress file, missing when it gets no secrets, and what the owner should know about it. */
 export interface SecretsLookup {
   readonly secrets?: EgressFileSecrets;
+  /** Each secret of `secrets` that has a value, with the hosts of its own entry; `secrets.hosts` joins those of all. */
+  readonly usable?: readonly Pick<EnvironmentSecret, "secret" | "hosts">[];
   readonly notes: readonly string[];
 }
 
@@ -94,8 +96,27 @@ export async function lookUpSecrets(sources: SecretSources, worker: { readonly t
       names: sortedOnce(found.secrets.map(({ secret }) => secret)),
       hosts: sortedOnce(found.secrets.flatMap(({ hosts }) => hosts)),
     },
+    usable: found.secrets.filter(({ secret }) => stored.has(secret)).map(({ secret, hosts }) => ({ secret, hosts })),
     notes: [...refused, ...found.secrets.flatMap(notesOf)],
   };
+}
+
+/** A secret at a host that a start must have, or not happen (`ResumeStart.needs`). */
+export interface NeededSecret {
+  readonly secret: string;
+  readonly host: string;
+}
+
+/** Throws when a start that `lookup` describes and that reaches `hosts` lacks one of `needs`. The text names the needed secret alone. */
+export function refuseWithout(needs: readonly NeededSecret[], { secrets, usable = [], notes }: SecretsLookup, hosts: readonly string[]): void {
+  const allowed = parseAllowlist(hosts);
+  for (const { secret, host } of needs) {
+    const entry = usable.find((e) => e.secret === secret);
+    if (secrets === undefined) throw new SessionError(notes.find((note) => note.startsWith("no secrets")) ?? "its environment gives it no secret now");
+    if (entry === undefined) throw new SessionError(`${secrets.environment} has no entry for ${secret} that counts, or the secret has no value`);
+    if (!reaches(parseAllowlist(entry.hosts), host)) throw new SessionError(`the entry of ${secret} in ${secrets.environment} does not have the host ${host}`);
+    if (!reaches(allowed, host)) throw new SessionError(`${host} is not in sessions.network.allow`);
+  }
 }
 
 type Resolve = (id: string) => KnownRuntime;

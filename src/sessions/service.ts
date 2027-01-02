@@ -42,8 +42,8 @@ import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles, sessionEnvFolders } from "./credential-files.js";
 import { buildSecurityPolicy, ownMcpAddresses, sandboxAtStart, type SandboxSupport, settingsFile, unlistedState } from "./sandbox.js";
-import { plainScreen } from "./screen-redact.js";
-import { lookUpSecrets, NO_SECRETS, onSandboxedCodex, refuseBesideSecrets, type SecretSources, type SecretsLookup, withoutWorkersOutside } from "./session-secrets.js";
+import { lastNonBlank, plainScreen } from "./screen-redact.js";
+import { lookUpSecrets, type NeededSecret, NO_SECRETS, onSandboxedCodex, refuseBesideSecrets, refuseWithout, type SecretSources, type SecretsLookup, withoutWorkersOutside } from "./session-secrets.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
@@ -107,9 +107,25 @@ type InputBoxReading =
   | { readonly found: "menu"; readonly state: SessionState }
   | { readonly found: "menu-in-box" }
   /** `typed`: the reader holds back all the same, since it cannot tell. */
-  | { readonly found: "no-box"; readonly typed: boolean }
-  | { readonly found: "typed" }
-  | { readonly found: "empty" };
+  | { readonly found: "no-box"; readonly typed: boolean; readonly turnEnded: boolean }
+  | { readonly found: "typed"; readonly turnEnded: boolean }
+  | { readonly found: "empty"; readonly turnEnded: boolean };
+
+/** What holds a stop back for each reading of the input box. */
+const BOX_HOLDS = {
+  unreadable: "screen-unreadable",
+  menu: "menu",
+  "menu-in-box": "menu",
+  "no-box": "no-input-box",
+  typed: "typed-text",
+  empty: undefined,
+} as const satisfies Record<InputBoxReading["found"], HoldReason | undefined>;
+
+/** Whether the screen says that the last turn ended at the usage limit or on a lost sign-in. `usageLimit` reads the session's own words too, so a reader with `endedTurn` is not asked. */
+function saysTurnEnded(reader: ScreenReader, screen: string): boolean {
+  const tail = lastNonBlank(screen, 15);
+  return reader.endedTurn === undefined ? reader.usageLimit(tail) : reader.endedTurn(tail) !== undefined;
+}
 
 /** Why `send` types nothing when it checks the box, or undefined on an empty box. Holds neither the typed text nor tmux's error. */
 function sendRefusal(name: string, box: InputBoxReading): string | undefined {
@@ -234,7 +250,15 @@ export interface ResumeStart {
   readonly prompt: string;
   /** Set for a session that uses the egress proxy (`LaunchCurrent.egress`). */
   readonly egress?: EgressUse;
+  /** Secrets the start must have; without one of them it is `prepare-failed`, with nothing written or stopped. */
+  readonly needs?: readonly NeededSecret[];
 }
+
+/** Which session `restart` may stop: one still in the run of API errors that began at this time (epoch milliseconds), or one that can be interrupted (`idleHold`). */
+export type RestartFrom = number | "idle";
+
+/** Why an idle session cannot be interrupted now, in fixed words; `turn-ended`: its screen says that the turn ended at the usage limit or on a lost sign-in. */
+export type IdleHold = Exclude<HoldReason, "idle-recently" | "not-stopped"> | "turn-ended";
 
 export type ResumeOutcome =
   | { readonly kind: "started"; readonly startedAt: string }
@@ -246,7 +270,7 @@ export type ResumeOutcome =
   | { readonly kind: "tmux-failed"; readonly message: string }
   /** It started, but its record still names the old run. */
   | { readonly kind: "record-failed"; readonly message: string }
-  /** `restart` only: the session is no longer stalled on that run of failures; nothing changed. */
+  /** `restart` only: the session is no longer stalled on that run of failures, or no longer idle; nothing was stopped. */
   | { readonly kind: "not-stalled" }
   /** `restart` only: tmux could not end it, or a check before the kill failed; nothing started. */
   | { readonly kind: "kill-failed"; readonly message: string };
@@ -565,8 +589,9 @@ export class SessionService {
     if (state !== "running") return { found: "menu", state };
     if (reader.boxShowsMenu(screen)) return { found: "menu-in-box" };
     const typed = reader.typedText(screen) !== undefined;
-    if (!reader.boxFound(screen)) return { found: "no-box", typed };
-    return { found: typed ? "typed" : "empty" };
+    const turnEnded = saysTurnEnded(reader, screen);
+    if (!reader.boxFound(screen)) return { found: "no-box", typed, turnEnded };
+    return { found: typed ? "typed" : "empty", turnEnded };
   }
 
   /**
@@ -918,27 +943,51 @@ export class SessionService {
     const source = this.transcriptsOf(record);
     const look = await this.idleLongEnough(record, source);
     if (typeof look === "string") return look;
-    // Every shell of this run, however old: `list` stops counting one after BACKGROUND_SHELL_MAX_MS.
-    if (source.openBackgroundShells !== undefined) {
-      const open = await source.openBackgroundShells(look.transcriptPath, Date.parse(record.startedAt)).catch(() => undefined);
-      if (open === undefined) return "shells-unreadable";
-      if (open > 0) return "background-shell";
-    }
-    switch ((await this.readInputBox(record)).found) {
-      case "unreadable":
-        return "screen-unreadable";
-      case "menu":
-      case "menu-in-box":
-        return "menu";
-      case "no-box":
-        return "no-input-box";
-      case "typed":
-        return "typed-text";
-      case "empty":
-        break;
-    }
+    const held = (await this.shellHold(record, source, look.transcriptPath)) ?? BOX_HOLDS[(await this.readInputBox(record)).found];
+    if (held !== undefined) return held;
     const again = await this.idleLongEnough(record, source);
     return typeof again === "string" ? again : undefined;
+  }
+
+  /**
+   * Whether background shells of this run are open, however old: `list` stops counting one after
+   * BACKGROUND_SHELL_MAX_MS. A count that cannot be read is no count of none; a runtime without counts has no shells.
+   */
+  private async shellHold(record: SessionRecord, source: TranscriptSource, transcriptPath: string | undefined): Promise<"shells-unreadable" | "background-shell" | undefined> {
+    if (source.openBackgroundShells === undefined) return undefined;
+    const open = transcriptPath === undefined ? undefined : await source.openBackgroundShells(transcriptPath, Date.parse(record.startedAt)).catch(() => undefined);
+    if (open === undefined) return "shells-unreadable";
+    return open > 0 ? "background-shell" : undefined;
+  }
+
+  /**
+   * Why a session that runs cannot be interrupted now without losing work, or
+   * undefined when it can: its turn has ended and waits on nobody, no
+   * background shell runs, and its input box is there and empty. Everything is
+   * read afresh, the activity once more at the end. A turn that ended at the
+   * usage limit or on a lost sign-in comes before a shell or the box.
+   */
+  async idleHold(record: SessionRecord): Promise<IdleHold | undefined> {
+    const source = this.transcriptsOf(record);
+    const look = await this.idleNow(record, source);
+    if (typeof look === "string") return look;
+    const shells = await this.shellHold(record, source, look.transcriptPath);
+    const box = await this.readInputBox(record);
+    if ("turnEnded" in box && box.turnEnded) return "turn-ended";
+    const held = shells ?? BOX_HOLDS[box.found];
+    if (held !== undefined) return held;
+    const again = await this.idleNow(record, source);
+    return typeof again === "string" ? again : undefined;
+  }
+
+  /** The transcript, where one is known, of a session whose activity, read now, is idle; or what it does instead. */
+  private async idleNow(record: SessionRecord, source: TranscriptSource): Promise<Exclude<IdleHold, "turn-ended"> | { readonly transcriptPath: string | undefined }> {
+    const last = await readActivity(this.deps.stateDir, record.name).catch(() => undefined);
+    if (last === undefined) return "activity-unreadable";
+    const { transcriptPath } = last;
+    const transcriptAt = transcriptPath === undefined ? undefined : await source.lastWorkAt(transcriptPath).catch(() => undefined);
+    const { state } = deriveActivity({ tmux: "running", record: last, ...(transcriptAt === undefined ? {} : { transcriptAt }), startedAt: Date.parse(record.startedAt), now: this.deps.clock.now() });
+    return state === "idle" ? { transcriptPath } : state;
   }
 
   /** The transcript of a session whose activity, read now, has been idle for TRIAGE_FINISHED_MS, or why it does not count as that. */
@@ -1034,12 +1083,14 @@ export class SessionService {
   }
 
   /**
-   * Restarts a running session stalled on an API error with its own
-   * conversation, for the stall watchdog (src/pipeline/watchdog.ts): under the
+   * Restarts a running session with its own conversation: one stalled on an
+   * API error, for the stall watchdog (src/pipeline/watchdog.ts), or an idle
+   * one whose secret the owner added (src/pipeline/secret-answers.ts). Under the
    * sessions lock it checks that the record is the run the scan saw and that
    * the activity record is still the stop-failure of the run of failures
-   * starting at `expectRunAt`, resolves the runtime, renews the session's
-   * egress file and lets the runtime prepare the session, kills the tmux
+   * starting at `from`, or for `idle` that nothing holds the session back
+   * (`idleHold`), which it checks once more right before the kill. It resolves the
+   * runtime, renews the session's egress file and lets the runtime prepare the session, kills the tmux
    * session, waits until tmux no longer lists it, and starts it again as
    * `resume` does. A session whose runtime does not resolve or cannot prepare
    * it, or whose egress proxy does not answer, is not killed, and returns
@@ -1049,7 +1100,7 @@ export class SessionService {
    * lock: `LockTimeoutError` when its wait ends, or another error taking it
    * (before any kill) or releasing it (after one).
    */
-  restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
+  restart(name: string, startedAt: string, from: RestartFrom, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
       let record: SessionRecord | undefined;
       // Nothing is killed before these checks pass, so an error in them is a kill that did not happen.
@@ -1057,7 +1108,7 @@ export class SessionService {
         record = await this.deps.registry.get(name);
         if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
         // Someone may have sent it a message since the scan, or it failed again in a new run.
-        if (!(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
+        if (!(await this.mayRestart(record, from))) return { kind: "not-stalled" };
         if (!(await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };
@@ -1074,7 +1125,7 @@ export class SessionService {
       let first: FirstPrompt;
       try {
         // The preparation and the wait for the proxy can take a while, and the session may have gone on meanwhile.
-        if (prepared && !(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
+        if (from !== "idle" && prepared && !(await this.mayRestart(record, from))) return { kind: "not-stalled" };
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };
       }
@@ -1086,11 +1137,19 @@ export class SessionService {
         return { kind: "prepare-failed", message: (error as Error).message };
       }
       // The old process goes on when it is not killed, so it gets its own canary back.
-      const notKilled = async (message: string): Promise<ResumeOutcome> => {
+      const putBack = async (): Promise<void> => {
         await first.undo?.().catch((error: unknown) => this.warn(`${name}: the record of its check of the hooks could not be put back: ${(error as Error).message}`));
+      };
+      const notKilled = async (message: string): Promise<ResumeOutcome> => {
+        await putBack();
         return { kind: "kill-failed", message };
       };
+      // The last look before the kill: a turn or a typed line that began since would be lost.
       try {
+        if (from === "idle" && !(await this.mayRestart(record, from))) {
+          await putBack();
+          return { kind: "not-stalled" };
+        }
         await this.deps.tmux.kill(name);
       } catch (error) {
         return notKilled((error as Error).message);
@@ -1113,6 +1172,11 @@ export class SessionService {
       await this.deps.clock.sleep(KILL_POLL_MS);
     }
     return true;
+  }
+
+  /** Whether `restart` may still stop the session. */
+  private async mayRestart(record: SessionRecord, from: RestartFrom): Promise<boolean> {
+    return from === "idle" ? (await this.idleHold(record)) === undefined : this.stalledOn(record.name, from);
   }
 
   /** Whether the session's last activity record is still the stop-failure of the run of failures that began at `runAt`. */
@@ -1155,14 +1219,17 @@ export class SessionService {
    * for its proxy; false, with nothing done, for a session without one. Throws
    * with the reason nothing may start, such as another session's secrets.
    */
-  private async renewEgress({ name, role }: SessionRecord, { egress }: ResumeStart): Promise<boolean> {
+  private async renewEgress({ name, role }: SessionRecord, { egress, needs = [] }: ResumeStart): Promise<boolean> {
     const { stateDir, clock } = this.deps;
     const runtimeOf = (id: string) => this.runtimeOf(id);
     if (egress === undefined) {
+      if (needs.length > 0) throw new SessionError("it does not use Klyro's egress proxy, so it can get no secret");
       if (role === "worker") await refuseBesideSecrets(this.deps, name, () => onSandboxedCodex(stateDir, name, runtimeOf));
       return false;
     }
-    const { secrets, notes } = await withoutWorkersOutside(this.deps, name, egress.found, runtimeOf);
+    const found = await withoutWorkersOutside(this.deps, name, egress.found, runtimeOf);
+    const { secrets, notes } = found;
+    refuseWithout(needs, found, egress.hosts);
     const { port } = await renewEgressFile({ stateDir, session: name, hosts: egress.hosts, secrets, clock });
     for (const note of notes) this.warn(`${name}: ${safeText(note)}`);
     if (port !== egress.port) throw new SessionError("its egress file names another port than its settings; start it again");

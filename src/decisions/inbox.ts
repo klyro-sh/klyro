@@ -6,7 +6,7 @@ import { parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { DeviceKeyStore } from "../identity/device-keys.js";
 import { ONE_SHOT_TIMEOUT_MS } from "../one-shot-ask.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isSectionQuestion, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, SECRET_ADDED, SECRET_REQUEST_PREFIX, TRIAGE_QUESTION_PREFIX } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isSectionQuestion, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, SECRET_ADDED, SECRET_REQUEST_PREFIX, TRIAGE_QUESTION_PREFIX, unactedSecretAnswer } from "./model.js";
 import { SECTION_QUESTION_PREFIX } from "./section-question-id.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
@@ -309,6 +309,8 @@ export class Inbox {
             ? trustAnsweredDetail(id, answered, request.chosen)
             : isRepoTrustDecision(answered)
               ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}) for the standing folder-trust approval of ${answered.posted.repoTrust?.repo ?? ""}. Klyro's clerk uses it; nothing to do.`
+              : unactedSecretAnswer(answered)
+                ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk restarts the worker with the secret once it is idle; nothing to do. A held ticket or a paused track makes it wait.`
               : isClerkFindingQuestion(answered) || isClerkCloseQuestion(answered)
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
                 : isSectionQuestion(answered)

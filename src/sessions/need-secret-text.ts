@@ -16,6 +16,9 @@ const MAX_QUESTION = 300;
 const MAX_EFFECT = 2000;
 const MAX_SOURCE = 500;
 
+/** What a worker is told of a secret the owner added that its session does not have yet, here and by `klyro worker waiting decision`. */
+export const RESTART_COMES = "Commit and end your turn; Klyro restarts this session with the secret, or your manager tells you what follows.";
+
 /** What the evidence is made from. */
 export interface Evidence {
   readonly readiness: SecretReadiness;

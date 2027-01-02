@@ -15,6 +15,7 @@ import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
 import { needSecret } from "../sessions/need-secret.js";
+import { RESTART_COMES } from "../sessions/need-secret-text.js";
 import { reportResult } from "../sessions/report.js";
 import { workerSecrets, workerSecretsLines } from "../sessions/worker-secrets.js";
 import { workerSelf } from "../sessions/worker-self.js";
@@ -24,7 +25,7 @@ import type { Ticket } from "../tickets/model.js";
 import { RateLimitedError, TicketNotFoundError } from "../tracker/tracker.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
-import { type Decision, DECISION_ID } from "../decisions/model.js";
+import { type Decision, DECISION_ID, SECRET_ADDED, unactedSecretAnswer } from "../decisions/model.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { readLaunchedWith } from "../sessions/launched-with.js";
@@ -618,6 +619,8 @@ async function checkWaitedDecision(deps: ContextDeps, session: string, own: stri
   if (found === undefined) {
     throw new Refusal("that is not the id of a decision of your track, so Klyro could not wake you; ask your manager for the id with `klyro worker ask`");
   }
+  if (unactedSecretAnswer(found)) throw new Refusal(`the owner added the secret that ${id} asks for. ${RESTART_COMES}`);
+  if (found.posted.secretRequest !== undefined && found.acted?.chosen === SECRET_ADDED) throw new Refusal(`the owner added the secret that ${id} asks for; run \`klyro worker secrets\` to see how to use it`);
   if (found.status !== "open") throw new Refusal(`${id} is already ${found.status}; ask your manager with \`klyro worker ask\` what follows for your ticket`);
   return id;
 }

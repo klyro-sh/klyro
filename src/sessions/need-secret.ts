@@ -3,8 +3,7 @@ import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import type { Inbox, SecretRequestGate } from "../decisions/inbox.js";
-import { type Decision, MAX_REQUEST_HOST, SECRET_REQUEST_PREFIX } from "../decisions/model.js";
-import { readEgressFile } from "../egress/session-file.js";
+import { type Decision, MAX_REQUEST_HOST, SECRET_REQUEST_PREFIX, unactedSecretAnswer } from "../decisions/model.js";
 import { hostProblem } from "../environments/model.js";
 import type { EnvironmentStore, TicketEnvironment } from "../environments/store.js";
 import type { EventBus } from "../events/bus.js";
@@ -14,8 +13,8 @@ import { parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../r
 import type { StoredSecretCheck } from "../secret-store/outgoing.js";
 import { checkSecretName } from "../secret-store/store.js";
 import { LINE_END } from "../text.js";
-import { secretRequest } from "./need-secret-text.js";
-import { covers, type ReadySources, type SecretWanted, secretReadiness } from "./secret-readiness.js";
+import { RESTART_COMES, secretRequest } from "./need-secret-text.js";
+import { egressFileHas, type ReadySources, type SecretWanted, secretReadiness } from "./secret-readiness.js";
 
 // `klyro worker need-secret` (SPEC.md "Asking for a secret"): a worker asks the
 // owner for a secret, by name, host and reason, as a decision in the inbox. A
@@ -66,10 +65,10 @@ export async function needSecret(deps: NeedSecretDeps, typed: Asked): Promise<re
   const asked = checkAsked(typed);
   const { secret, host } = asked;
   const wanted: SecretWanted = { track: await deps.track(), ticket: deps.ticket, secret, host };
-  const readiness = await secretReadiness(deps, wanted);
-  if (readiness.missing.length === 0) return [await readyLine(deps, readiness.found, wanted)];
-
   const id = requestId(wanted);
+  const readiness = await secretReadiness(deps, wanted);
+  if (readiness.missing.length === 0) return [await readyLine(deps, async () => (await deps.inbox()).store.latest(id), readiness.found, wanted)];
+
   const inbox = await deps.inbox();
   const lock = join(deps.stateDir, `secret-request-${hash16(ticketIdentity(deps.ticket))}.lock`);
   return withLock(lock, { clock: deps.clock, waitMs: 60_000, retryMs: 100 }, async () => {
@@ -84,7 +83,7 @@ export async function needSecret(deps: NeedSecretDeps, typed: Asked): Promise<re
     const evidence = { readiness, environments: await deps.environments.snapshot(), network: await deps.network() };
     const { decision } = await inbox.post(secretRequest(id, wanted, asked.why, deps.session, evidence), { secretRequest: true });
     await tellManager(deps, decision, asked);
-    return [id, "Posted for the owner. Your manager acts on the answer.", ...whatNext(id)];
+    return [id, "Posted for the owner. Klyro restarts this session once the secret is added.", ...whatNext(id)];
   });
 }
 
@@ -109,12 +108,10 @@ function checkAsked({ secret, host: typedHost, why }: Asked): Asked {
 }
 
 /** What a worker is told of a secret that is ready. */
-async function readyLine({ stateDir, session }: NeedSecretDeps, found: TicketEnvironment, { secret, host }: SecretWanted): Promise<string> {
-  const file = await readEgressFile(stateDir, session);
-  const own = file.kind === "ok" ? file.secrets : undefined;
-  const has = own !== undefined && found.kind === "environment" && own.environment === found.name && own.names.includes(secret) && covers(own.hosts, host);
-  return has
-    ? `${secret} is ready for ${host}; klyro worker secrets says how to use it.`
+async function readyLine({ stateDir, session }: NeedSecretDeps, asked: () => Promise<Decision | undefined>, found: TicketEnvironment, { secret, host }: SecretWanted): Promise<string> {
+  if (await egressFileHas(stateDir, session, found, { secret, host })) return `${secret} is ready for ${host}; klyro worker secrets says how to use it.`;
+  return unactedSecretAnswer(await asked())
+    ? `${secret} is ready for ${host}. ${RESTART_COMES}`
     : `${secret} is ready for ${host}. This session gets it when it is started again; ask your manager with klyro worker ask.`;
 }
 

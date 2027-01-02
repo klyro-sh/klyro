@@ -246,6 +246,17 @@ describe("a secret that is ready", () => {
     expect(await w.events()).toEqual([]);
   });
 
+  it("is said to come with a restart once the owner added it on the ticket's own request, until the clerk acted", async () => {
+    const w = await world();
+    expect(await w.ask()).toContain("\nPosted for the owner. Klyro restarts this session once the secret is added.\n");
+    await w.ready();
+    expect(await w.ask()).toBe(AGAIN);
+    await answer(w, "added");
+    expect(await w.ask()).toBe(`openai is ready for ${HOST}. Commit and end your turn; Klyro restarts this session with the secret, or your manager tells you what follows.\n`);
+    await w.inbox.store.acted((await w.only()).posted.id, "added");
+    expect(await w.ask()).toBe(AGAIN);
+  });
+
   it("is so too by a wildcard of its entry", async () => {
     const w = await world();
     await w.signed(entry("openai", { hosts: ["*.example.com"], wildcard: true }));
@@ -441,7 +452,8 @@ describe("the answer", () => {
     expect(view).toMatchObject({ settled: true, needsSignature: false });
     const told = (await eventBus(w.deps).read(parseTicketRef(TRACK))).at(-1);
     expect(told).toMatchObject({ type: "decision-answered" });
-    expect(told?.detail).toContain("klyro decision acted");
+    expect(told?.detail).toContain("Klyro's clerk restarts the worker");
+    expect(told?.detail).not.toContain("klyro decision acted");
   });
 
   it("is refused as any other once the request is settled, without a look at the environments", async () => {
