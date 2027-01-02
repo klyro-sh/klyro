@@ -132,6 +132,7 @@ interface Failure {
 }
 const FAILURES: readonly Failure[] = [
   { name: "a request that throws", reason: "unreachable", reply: () => { throw leak(); } },
+  { name: "a redirect, for which fetch throws", reason: "unreachable", reply: () => { throw new TypeError("fetch failed", { cause: leak() }); } },
   { name: "a body that breaks off", reason: "unreachable", reply: broken },
   { name: "401", reason: "refused", reply: json(errorBody("UnauthorizedError"), 401) },
   { name: "404 for the session", reason: "missing", reply: json(errorBody("SessionNotFoundError"), 404) },
@@ -140,7 +141,7 @@ const FAILURES: readonly Failure[] = [
   { name: "404 with a right answer", reason: "bad-answer", reply: json(session(), 404) },
   { name: "409", reason: "conflict", reply: json(errorBody("ConflictError"), 409) },
   { name: "503", reason: "not-ready", reply: json({ code: "service_starting", message: MARKER }, 503) },
-  ...[302, 400, 500, 502].map((status): Failure => ({ name: String(status), reason: "failed", reply: text(MARKER, status) })),
+  ...[400, 500, 502].map((status): Failure => ({ name: String(status), reason: "failed", reply: text(MARKER, status) })),
   { name: "no JSON", reason: "bad-answer", reply: text(MARKER) },
   { name: "no body", reason: "bad-answer", reply: () => new Response(null, { status: 204 }) },
   { name: "a field too few", reason: "bad-answer", reply: json({ data: { id: SESSION, title: MARKER } }) },

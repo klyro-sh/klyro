@@ -19,7 +19,8 @@
  *   stores that, without following links, and the client compares it exactly.
  * - `unreachable` and `stopped` may both come after OpenCode took a prompt. The
  *   caller repeats with the same id, which starts no second prompt while
- *   OpenCode still has the first one.
+ *   OpenCode still has the first one. A redirect is `unreachable` too, since
+ *   `fetch` throws for one here and does not say why.
  * - HTTP 409 for a prompt has more than one cause: the id belongs to another
  *   session or to another kind of entry, or the session is closed.
  */
@@ -74,7 +75,7 @@ const done = <T>(value: T): SessionCallResult<T> => ({ ok: true, value });
 const failure = (reason: SessionCallFailure, error: string): Failure => ({ ok: false, reason, error });
 
 const stopped = () => failure("stopped", "Klyro stopped the request to OpenCode's server before it was done");
-const unreachable = () => failure("unreachable", "OpenCode's server gave no whole answer");
+const unreachable = () => failure("unreachable", "OpenCode's server gave no whole answer, or sent the request elsewhere");
 const badAnswer = (status: number) => failure("bad-answer", `OpenCode's server gave an answer Klyro cannot use (HTTP ${status})`);
 
 /** The failure a status alone decides, or undefined for one whose body counts. */
