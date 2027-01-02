@@ -805,9 +805,10 @@ It refuses a library that is not named by an absolute path, does not exist or li
 An `rg` that does not start this way is refused with a reason that quotes nothing it printed but the path of a library.
 
 `src/runtimes/opencode/session-client.ts` makes the calls to OpenCode's server that a worker's session needs: find or create the session, hand over a prompt, interrupt it, and ask whether it runs or waits for a person.
+Two more calls read what happened in it: `state` says whether its latest run has an end noted and how many tokens the session has used so far, and `endedTurns` lists how its turns ended, with Klyro's own word for the error of a failed one.
 Nothing uses it yet, and no real OpenCode has answered it.
 It sends the server's password to this machine alone and follows no redirect.
-It reads at most 4 MiB of an answer, checks its form, and passes on only a boolean, a number or a reason in Klyro's own words.
+It reads at most 4 MiB of an answer, checks its form, and passes on only booleans, numbers, fixed words, a reason in Klyro's own words, and the id of an ended turn, whose form it checked.
 The server runs beside commands the agent starts, so an answer is a hint and never proof that work was done, and the client cannot answer a permission request.
 
 ## GitHub model

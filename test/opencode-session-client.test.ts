@@ -46,6 +46,17 @@ const send: Call = (client, signal) => client.prompt(SESSION, { id: PROMPT, text
 const interrupt: Call = (client, signal) => client.interrupt(SESSION, signal);
 const running: Call = (client, signal) => client.running(SESSION, signal);
 const waiting: Call = (client, signal) => client.waiting(SESSION, signal);
+const state: Call = (client, signal) => client.state(SESSION, signal);
+const LIMIT = 3;
+const endedTurns: Call = (client, signal) => client.endedTurns(SESSION, LIMIT, signal);
+
+const TOKENS = { input: 1, output: 20, reasoning: 300, cache: { read: 4000, write: 50_000, ...MORE }, ...MORE };
+/** The session as `state` reads it. */
+const status = (times: object = { busy: 20, idle: 10 }, change: object = {}) => ({ data: { id: SESSION, title: MARKER, tokens: TOKENS, ...MORE, time: { created: 1, ...times }, ...change }, ...MORE });
+/** An entry of an ended turn, and a whole answer of them. */
+const turn = (change: object = {}) => ({ id: "msg_End1", type: "idle", outcome: "succeeded", metadata: { note: MARKER }, extra: MARKER, time: { created: 7, ...MORE }, ...change });
+const turns = (...entries: readonly unknown[]) => ({ data: entries, ...MORE });
+const failed = (type: unknown) => turn({ outcome: "failed", error: { type, message: MARKER, response: { body: MARKER } } });
 
 interface Case {
   readonly name: string;
@@ -64,13 +75,29 @@ const CASES: readonly Case[] = [
     name: "waiting", call: waiting, replies: [json(list(SESSION, SESSION)), json(list(SESSION))], value: { permissions: 2, forms: 1 },
     requests: [{ method: "GET", path: `/api/session/${SESSION}/permission` }, { method: "GET", path: `/api/session/${SESSION}/form` }],
   },
+  {
+    name: "state", call: state, replies: [json(status())], value: { open: true, startedAt: 20, tokens: { input: 1, output: 320, cacheRead: 4000, cacheCreation: 50_000 } },
+    requests: [{ method: "GET", path: `/api/session/${SESSION}` }],
+  },
+  {
+    name: "endedTurns", call: endedTurns, replies: [json(turns(failed("provider.auth"), turn({ id: "msg_End0" })))],
+    value: [{ id: "msg_End1", at: 7, outcome: "failed", error: "authentication_failed" }, { id: "msg_End0", at: 7, outcome: "succeeded" }],
+    requests: [{ method: "GET", path: `/api/session/${SESSION}/message?type=idle&order=desc&limit=${LIMIT}` }],
+  },
 ];
 
-describe("the six calls", () => {
+/** The calls whose failures and bodies are tested in full, each with a right answer. */
+const READS: readonly { readonly name: string; readonly call: Call; readonly answer: unknown }[] = [
+  { name: "find", call: find, answer: session() },
+  { name: "state", call: state, answer: status() },
+  { name: "endedTurns", call: endedTurns, answer: turns(turn()) },
+];
+
+describe("the eight calls", () => {
   it.each(CASES)("$name sends exactly this and reads the value", async ({ call, replies, value, requests }) => {
     const { client, calls } = server(...replies);
     const signal = live();
-    expect(await call(client, signal)).toEqual({ ok: true, value });
+    expect(await call(client, signal)).toStrictEqual({ ok: true, value });
     expect(calls).toHaveLength(requests.length);
     for (const [at, { method, path, body }] of requests.entries()) {
       const { body: sent, ...init } = calls[at]!.init;
@@ -116,6 +143,93 @@ describe("the six calls", () => {
   });
 });
 
+describe("state", () => {
+  it.each([
+    { name: "neither time", times: {}, value: { open: false } },
+    { name: "a start alone", times: { busy: 20 }, value: { open: true, startedAt: 20 } },
+    { name: "an end alone", times: { idle: 20 }, value: { open: false } },
+    { name: "an end before the start", times: { busy: 20, idle: 19 }, value: { open: true, startedAt: 20 } },
+    { name: "both at once", times: { busy: 20, idle: 20 }, value: { open: false, startedAt: 20 } },
+    { name: "an end after the start", times: { busy: 20, idle: 21 }, value: { open: false, startedAt: 20 } },
+    { name: "a start at 0", times: { busy: 0 }, value: { open: true, startedAt: 0 } },
+    { name: "the last time a date can hold", times: { busy: 8_640_000_000_000_000 }, value: { open: true, startedAt: 8_640_000_000_000_000 } },
+  ])("reads $name", async ({ times, value }) => {
+    expect(await state(server(json(status(times))).client, live())).toStrictEqual({ ok: true, value: { ...value, tokens: { input: 1, output: 320, cacheRead: 4000, cacheCreation: 50_000 } } });
+  });
+
+  it("takes counts up to the largest safe number, also as the sum for output", async () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const tokens = { input: max, output: max - 1, reasoning: 1, cache: { read: 0, write: max } };
+    expect(await state(server(json(status({}, { tokens }))).client, live())).toStrictEqual({ ok: true, value: { open: false, tokens: { input: max, output: max, cacheRead: 0, cacheCreation: max } } });
+  });
+});
+
+describe("endedTurns", () => {
+  const read = async (...entries: readonly unknown[]) => {
+    const result = await endedTurns(server(json(turns(...entries))).client, live());
+    return result.ok ? result.value : expect.fail(result.error);
+  };
+
+  it("gives the three outcomes in the server's order, and ignores the error of a turn that did not fail", async () => {
+    const entries = [
+      turn({ id: "msg_b", outcome: "interrupted", error: 1 }),
+      turn({ id: "msg_c", outcome: "failed", time: { created: 9 }, error: { type: "provider.rate-limit" } }),
+      turn({ id: "msg_a", error: { type: "provider.auth" } }),
+    ];
+    expect(await read(...entries)).toStrictEqual([
+      { id: "msg_b", at: 7, outcome: "interrupted" },
+      { id: "msg_c", at: 9, outcome: "failed", error: "rate_limit" },
+      { id: "msg_a", at: 7, outcome: "succeeded" },
+    ]);
+  });
+
+  it("gives an empty list when no turn ended", async () => {
+    expect(await read()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["provider.auth", "authentication_failed"],
+    ...["quota", "free-limit", "go-limit", "go-access", "go-active", "budget-limit", "model-budget-limit", "chatgpt-limit", "chatgpt-workspace-limit"].map((type) => [`provider.${type}`, "billing_error"]),
+    ["provider.rate-limit", "rate_limit"],
+    ...["internal", "transport", "timeout"].map((type) => [`provider.${type}`, "server_error"]),
+    ...["unknown", "invalid-output"].map((type) => [`provider.${type}`, "unknown"]),
+    ...["invalid-request", "content-filter", "unsupported-operation"].map((type) => [`provider.${type}`, "invalid_request"]),
+    ["provider.no-route", "model_not_found"],
+    ["output-limit", "max_output_tokens"],
+    ...["unknown", "aborted", "empty-response", "compaction.failed", "permission.rejected", "tool.execution", "made.up", "", "constructor", "__proto__", "toString"].map((type) => [type, "other"]),
+  ])("words the error type %j as %s", async (type, word) => {
+    expect(await read(failed(type))).toStrictEqual([{ id: "msg_End1", at: 7, outcome: "failed", error: word }]);
+  });
+
+  it("words a failed turn without an error as other", async () => {
+    expect(await read(turn({ outcome: "failed" }))).toStrictEqual([{ id: "msg_End1", at: 7, outcome: "failed", error: "other" }]);
+  });
+
+  it.each([1, 200])("takes the limit %d, and as many entries", async (limit) => {
+    const { client, calls } = server(json(turns(...Array.from({ length: limit }, () => turn()))));
+    const result = await client.endedTurns(SESSION, limit, live());
+    expect(result.ok && result.value.length).toBe(limit);
+    expect(new URL(calls[0]!.url).searchParams.get("limit")).toBe(String(limit));
+  });
+});
+
+it("lets no text of the server out of state and endedTurns", async () => {
+  const answers: readonly { call: Call; answer: unknown; ok: boolean }[] = [
+    { call: state, answer: status(), ok: true },
+    { call: state, answer: status({}, { id: MARKER }), ok: false },
+    { call: endedTurns, answer: turns(failed("provider.quota"), failed(MARKER), turn()), ok: true },
+    { call: endedTurns, answer: turns(turn({ type: MARKER })), ok: false },
+    { call: endedTurns, answer: turns(turn({ id: `msg_${MARKER}/` })), ok: false },
+    { call: endedTurns, answer: turns(turn({ outcome: "failed", error: MARKER })), ok: false },
+  ];
+  for (const { call, answer, ok } of answers) {
+    expect(JSON.stringify(answer)).toContain(MARKER);
+    const result = await call(server(json(answer)).client, live());
+    expect(result.ok).toBe(ok);
+    expect(JSON.stringify(result)).not.toContain(MARKER);
+  }
+});
+
 /** An error as a careless `fetch` might word it. */
 const leak = () => new Error(`${MARKER} ${AUTHORIZATION} ${TEXT}`);
 const broken: Reply = () => new Response(new ReadableStream<Uint8Array>({
@@ -130,7 +244,8 @@ interface Failure {
   readonly reply: Reply;
   readonly call?: Call;
 }
-const FAILURES: readonly Failure[] = [
+/** What every call makes the same of. */
+const SHARED: readonly Failure[] = [
   { name: "a request that throws", reason: "unreachable", reply: () => { throw leak(); } },
   { name: "a redirect, for which fetch throws", reason: "unreachable", reply: () => { throw new TypeError("fetch failed", { cause: leak() }); } },
   { name: "a body that breaks off", reason: "unreachable", reply: broken },
@@ -144,6 +259,9 @@ const FAILURES: readonly Failure[] = [
   ...[400, 500, 502].map((status): Failure => ({ name: String(status), reason: "failed", reply: text(MARKER, status) })),
   { name: "no JSON", reason: "bad-answer", reply: text(MARKER) },
   { name: "no body", reason: "bad-answer", reply: () => new Response(null, { status: 204 }) },
+];
+const FAILURES: readonly Failure[] = [
+  ...READS.flatMap(({ name: of, call }) => SHARED.map((row): Failure => ({ ...row, name: `${row.name}, for ${of}`, call }))),
   { name: "a field too few", reason: "bad-answer", reply: json({ data: { id: SESSION, title: MARKER } }) },
   { name: "another session", reason: "bad-answer", reply: json(session({ id: MARKER })) },
   { name: "another session in another folder", reason: "bad-answer", reply: json(session({ id: OTHER, location: { directory: MARKER } })) },
@@ -174,14 +292,14 @@ describe("a failure", () => {
     expect(calls).toEqual([]);
   });
 
-  it("is stopped when the signal aborts during the request, whatever comes of it", async () => {
-    for (const after of [() => { throw leak(); }, json(session()), json({}, 401), json({}, 500)] satisfies Reply[]) {
+  it.each(READS)("is stopped for $name when the signal aborts during the request, whatever comes of it", async ({ call, answer }) => {
+    for (const after of [() => { throw leak(); }, json(answer), json({}, 401), json({}, 500)] satisfies Reply[]) {
       const control = new AbortController();
       const reply: Reply = () => {
         control.abort(leak());
         return after();
       };
-      expect(reasonOf(await find(server(reply).client, control.signal))).toBe("stopped");
+      expect(reasonOf(await call(server(reply).client, control.signal))).toBe("stopped");
     }
   });
 
@@ -222,6 +340,35 @@ describe("an answer without the right form", () => {
     prompt({ id: "msg_Other2" }), prompt({ sessionID: OTHER }),
   ];
   const lists: readonly unknown[] = [{}, [], { data: {} }, { data: [1] }, { data: [{ sessionID: SESSION }] }, { data: [{ id: 1, sessionID: SESSION }] }, { data: [{ id: "a" }] }, { data: [{ id: "a", sessionID: 1 }] }, list(SESSION, OTHER)];
+  /** A copy with one field, named by its path, set to another value or taken out. */
+  const changed = (value: object, path: string, to: unknown): unknown => {
+    const copy = structuredClone(value) as Record<string, unknown>;
+    const names = path.split(".");
+    const last = names.pop()!;
+    let at = copy;
+    for (const name of names) at = at[name] as Record<string, unknown>;
+    at[last] = to;
+    return copy;
+  };
+  const TIMES = [-1, 1.5, 8_640_000_000_000_001];
+  const COUNTS = [-1, 1.5, 2 ** 53];
+  const counts = ["input", "output", "reasoning", "cache.read", "cache.write"].map((name) => `data.tokens.${name}`);
+  const states: readonly unknown[] = [
+    {}, [], null, status().data, status({}, { id: OTHER }),
+    ...["data", "data.id", "data.time", "data.tokens", "data.tokens.cache", ...counts].flatMap((path) => [undefined, null, "1", true].map((to) => changed(status(), path, to))),
+    ...["data.time.busy", "data.time.idle"].flatMap((path) => [null, "1", true, ...TIMES].map((to) => changed(status(), path, to))),
+    ...counts.flatMap((path) => COUNTS.map((to) => changed(status(), path, to))),
+    status({}, { tokens: { ...TOKENS, output: 2 ** 53 - 1, reasoning: 1 } }),
+  ];
+  const entries: readonly unknown[] = [
+    1, null,
+    ...["id", "type", "time", "time.created", "outcome"].flatMap((path) => [undefined, null, 1.5, true].map((to) => changed(turn(), path, to))),
+    ...["1", ...TIMES].map((to) => changed(turn(), "time.created", to)),
+    turn({ type: "assistant" }), turn({ outcome: "stopped" }), turn({ outcome: "constructor" }),
+    ...["msg_a/b", "ses_a", "msg_", "msg_a\n", `msg_${"a".repeat(65)}`].map((id) => turn({ id })),
+    ...[null, 1, "provider.auth", {}, { type: 1 }, { type: null }].map((error) => turn({ outcome: "failed", error })),
+  ];
+  const endings: readonly unknown[] = [{}, [], null, { data: {} }, { data: 1 }, ...entries.flatMap((entry) => [turns(entry), turns(turn(), entry)]), turns(...Array.from({ length: LIMIT + 1 }, () => turn()))];
   const rows: readonly { name: string; call: Call; before?: readonly Reply[]; answers: readonly unknown[] }[] = [
     { name: "find", call: find, answers: sessions },
     { name: "create", call: create, answers: sessions },
@@ -230,6 +377,8 @@ describe("an answer without the right form", () => {
     { name: "running", call: running, answers: [{}, { data: [] }, { data: 1 }, { data: { [SESSION]: {} } }, { data: { [SESSION]: { type: "idle" } } }, { data: { [SESSION]: { type: 1 } } }, { data: { [SESSION]: null } }] },
     { name: "waiting for permissions", call: waiting, answers: lists },
     { name: "waiting for forms", call: waiting, before: [json(list(SESSION))], answers: lists },
+    { name: "state", call: state, answers: states },
+    { name: "endedTurns", call: endedTurns, answers: endings },
   ];
   it.each(rows)("is a bad answer of $name", async ({ call, before = [], answers }) => {
     for (const answer of answers) expect(reasonOf(await call(server(...before, json(answer)).client, live())), JSON.stringify(answer)).toBe("bad-answer");
@@ -253,24 +402,26 @@ describe("the body of an answer", () => {
     return { seen, body };
   }
 
-  it.each([401, 409, 500, 503].flatMap((status) => [{ status, cancelFails: false }, { status, cancelFails: true }]))("is cancelled unread for $status (a cancel that fails: $cancelFails)", async ({ status, cancelFails }) => {
+  const withReads = (statuses: readonly number[]) => READS.flatMap(({ name, call }) => statuses.flatMap((status) => [false, true].map((cancelFails) => ({ name, call, status, cancelFails }))));
+
+  it.each(withReads([401, 409, 500, 503]))("of $name is cancelled unread for $status (a cancel that fails: $cancelFails)", async ({ call, status, cancelFails }) => {
     const { seen, body } = endless(16, cancelFails);
-    reasonOf(await find(server(() => new Response(body, { status })).client, live()));
+    reasonOf(await call(server(() => new Response(body, { status })).client, live()));
     expect(seen).toEqual({ pulls: 0, cancelled: 1 });
   });
 
-  it.each([200, 404].flatMap((status) => [{ status, cancelFails: false }, { status, cancelFails: true }]))("is read up to the limit for $status (a cancel that fails: $cancelFails), whatever content-length says", async ({ status, cancelFails }) => {
+  it.each(withReads([200, 404]))("of $name is read up to the limit for $status (a cancel that fails: $cancelFails), whatever content-length says", async ({ call, status, cancelFails }) => {
     const chunk = 1024 * 1024;
     const { seen, body } = endless(chunk, cancelFails);
     const reply: Reply = () => new Response(body, { status, headers: { "content-length": "10" } });
-    expect(reasonOf(await find(server(reply).client, live()))).toBe("bad-answer");
+    expect(reasonOf(await call(server(reply).client, live()))).toBe("bad-answer");
     expect(seen).toEqual({ pulls: MAX_SESSION_ANSWER_BYTES / chunk + 1, cancelled: 1 });
   });
 
-  it("may be exactly as long as the limit, and no byte longer", async () => {
-    const whole = JSON.stringify(session()).padEnd(MAX_SESSION_ANSWER_BYTES, " ");
-    expect(await find(server(text(whole)).client, live())).toEqual({ ok: true, value: undefined });
-    expect(reasonOf(await find(server(text(`${whole} `)).client, live()))).toBe("bad-answer");
+  it.each(READS)("of $name may be exactly as long as the limit, and no byte longer", async ({ call, answer }) => {
+    const whole = JSON.stringify(answer).padEnd(MAX_SESSION_ANSWER_BYTES, " ");
+    expect((await call(server(text(whole)).client, live())).ok).toBe(true);
+    expect(reasonOf(await call(server(text(`${whole} `)).client, live()))).toBe("bad-answer");
   });
 });
 
@@ -299,8 +450,16 @@ describe("what the client refuses before a request", () => {
       client.interrupt(id, live()),
       client.running(id, live()),
       client.waiting(id, live()),
+      client.state(id, live()),
+      client.endedTurns(id, 1, live()),
     ];
     for (const promise of all) expect(await thrown(promise)).toContain("no id of an OpenCode session");
+    expect(calls).toEqual([]);
+  });
+
+  it.each([0, 201, 1.5, Number.NaN])("rejects the limit %d", async (limit) => {
+    const { client, calls } = server();
+    expect(await thrown(client.endedTurns(SESSION, limit, live()))).toContain("whole number from 1 to 200");
     expect(calls).toEqual([]);
   });
 
