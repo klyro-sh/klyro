@@ -120,7 +120,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
             </p>
             {view.signature.state === "signed" && <p>Signed with your passkey.</p>}
             {d.answer?.note && <p>Note: {d.answer.note}</p>}
-            <p className="muted">{asksAboutSection(p) ? "Klyro's runner acts on it on its next run, within about 15 minutes." : p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
+            <p className="muted">{asksAboutSection(p) ? "Klyro's runner acts on it on its next run, within about 15 minutes." : p.secretRequest !== undefined ? "The track's manager acts on it, and tells the worker." : p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
             <div className="inbox-buttons">
               {!localhostOnly && (
                 <Button
@@ -321,7 +321,7 @@ function Checked({ view }: { view: DecisionViewJson }) {
 function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["facts"] {
   const p = d.posted;
   const facts: Array<{ label: string; value: ReactNode }> = [
-    { label: "Asked by", value: p.session },
+    { label: "Asked by", value: p.secretRequest !== undefined ? `The worker ${p.session}; the track's manager acts on your answer` : p.session },
     { label: "Asked", value: new Date(d.postedAt).toLocaleString() },
     { label: "Meanwhile", value: <DecisionText text={p.meanwhile} /> },
   ];

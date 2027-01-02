@@ -5917,6 +5917,23 @@
                 "description": "Set on the merge question for a pull request of the triage, which is on no track: track is then the pull request's ref.",
                 "type": "boolean",
                 "const": true
+              },
+              "secretRequest": {
+                "description": "Set on a worker's request for a secret, which the track's manager acts on: the secret's name and the host it is for, never a value. The answer added takes no note, and is refused until the secret is ready.",
+                "type": "object",
+                "properties": {
+                  "secret": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "secret",
+                  "host"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

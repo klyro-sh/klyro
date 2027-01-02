@@ -1026,7 +1026,7 @@ On "keep", or when the owner withdraws the question, it asks again only once the
 A new or reopened ticket withdraws an open question and a "close" not acted on yet, and so does removing the track by hand.
 A finished track gets no `ready-low` from the ready floor.
 
-Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `section-changed` (the approved section of a ready ticket that Klyro published changed, and the ticket is held, or the owner's login changed it, which counts as approved; or a draft of the track cannot be read, and the ticket is held; once per ticket and change, see [After publishing](#after-publishing)), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `finding-kept` (the AI review keeps a finding the worker was told to fix on two or more earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question; see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
+Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-requested` (a worker asked the owner for a secret with `klyro worker need-secret`; once per request, see [Asking for a secret](#asking-for-a-secret)), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `section-changed` (the approved section of a ready ticket that Klyro published changed, and the ticket is held, or the owner's login changed it, which counts as approved; or a draft of the track cannot be read, and the ticket is held; once per ticket and change, see [After publishing](#after-publishing)), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `finding-kept` (the AI review keeps a finding the worker was told to fix on two or more earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question; see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
 Each is sent once per cause; one about a PR's head is sent again after a new push.
 On the same head, `changes-requested` is sent again for each newer writer change request (by its review id and `submittedAt`; one an approval exposes does not count), and once per run that sees a review thread opened by a Bot or a writer reviewer (never the clerk's own login), or a thread it saw resolved reopened, whatever GitHub's review decision; its detail names only those thread ids.
 That review activity restarts the `review-stuck` wait.
@@ -3265,7 +3265,7 @@ These rules hold across the whole section.
 **When a change takes effect**
 
 - A removal and a replaced value take effect on the next request, also for a running session.
-- An addition reaches a worker at its next session start, or through a reload if klyro-sh/klyro#332 adds one.
+- An addition reaches a worker at its next session start; nothing reloads a running session.
   A broker command is the exception: each run reads the environments anew, so one that was added, changed or removed counts from the next run, also for a running session.
 
 | Ticket | Implements |
@@ -3299,7 +3299,10 @@ These rules hold across the whole section.
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
 | klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection), built: the texts sessions hand to Klyro's commands, and a session's screen in `klyro session peek` and the web app's peek |
 | klyro-sh/klyro#1198 | [The secret store](#the-secret-store), built: `klyro secret search`, which looks for the stored values in a repository's whole history ("[Quality gate](#quality-gate)", **Stored secrets**) |
-| klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
+| klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret), built: `klyro worker need-secret`, its decision, the rule on the answer, and the playbooks |
+| klyro-sh/klyro#1206 | [Asking for a secret](#asking-for-a-secret): the value typed on the local page, and a form filled in from the request |
+| klyro-sh/klyro#1207 | [Asking for a secret](#asking-for-a-secret): the clerk starts the worker again, tells it, or holds its ticket, without the manager |
+| klyro-sh/klyro#1208 | [Asking for a secret](#asking-for-a-secret): a `klyro worker ask` that asks for a value in words is refused |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
 | klyro-sh/klyro#1200 | The `secret store` and `egress proxy` checks of `klyro doctor`, built: whether [the secret store](#the-secret-store) opens, and whether [the egress proxy](#the-egress-proxy) answers for its sessions, with a certificate limited to their hosts |
@@ -3482,7 +3485,7 @@ This is built.
   It runs only in a worker's session, from its worktree's top folder, and takes no name of a session, track or environment.
   A bad egress file and environments that cannot be read are errors, never "no secrets" or "no broker commands", and the first names only what is wrong with the file.
 - **After a change by the owner,** the command shows the new state at once, and the shell at the session's next start, compaction or restore.
-- **The playbooks** tell a worker to send the variable as it is, to ask its manager about a secret that is missing or refused, never to turn a certificate check off, and never to use a key it finds.
+- **The playbooks** tell a worker to send the variable as it is, to ask the owner for a secret that is missing with `klyro worker need-secret` ([Asking for a secret](#asking-for-a-secret)) and its manager about one that is refused, never to turn a certificate check off, and never to use a key it finds.
   They tell a manager to check the need and the host first, and never to ask for a value.
 - **A brief can name them:** a `secrets:` line has the names of the secrets that the ticket's worker needs ("Brief" in "[GitHub model](#github-model)"), and Klyro checks that the worker would get them (`src/tickets/brief-secrets.ts`).
   - It looks in the environment that a worker on the ticket's parent, a track registered here, would get, and at the names in the secret store, and opens no value.
@@ -4064,7 +4067,7 @@ This is the second line of defence, for a value that got past the rules above.
 - **What a session hands to Klyro** is refused when it holds a stored value, in one of the same forms, before it gets into Klyro's records or another session.
   klyro-sh/klyro#985 built this part (`src/commands/session-texts.ts`).
   - **The commands.**
-    Those whose texts Klyro keeps or types into another session: `friction add` and `handle`, `finding add` and `dismiss`, `remember`, `forget`, `worker ask`, `decision post`, `ask-again`, `ask-finding` and `withdraw`, `overlaps accept`, `track name`, `ticket status`, `config set`, `session start` and `send`, and `ticket close`, whose note also goes into an event.
+    Those whose texts Klyro keeps or types into another session: `friction add` and `handle`, `finding add` and `dismiss`, `remember`, `forget`, `worker ask`, `worker need-secret`, `decision post`, `ask-again`, `ask-finding` and `withdraw`, `overlaps accept`, `track name`, `ticket status`, `config set`, `session start` and `send`, and `ticket close`, whose note also goes into an event.
     The arguments, the options and the file are checked before the command does anything.
     The file also lists every other recorded or `worker` command with the reason it is not checked, and a test fails while a new one is in neither list.
   - **On a hit** nothing is recorded, sent or started.
@@ -4088,10 +4091,30 @@ This is the second line of defence, for a value that got past the rules above.
 
 A worker that lacks a secret asks for it through the decision inbox, by name, host and reason.
 
+Built: `klyro worker need-secret <name> --host <host> --why <text>` (`src/sessions/need-secret.ts`), only in a worker's session with a track.
+
 - The request changes nothing.
-  Its text is shown escaped and as the worker's words, since injected text may have written it.
-- The owner types the value on the local page only, and signs the addition to the environment with the exact host, header and environment in view.
+  The worker gets a secret only through the value the owner stores and the entry the owner signs.
+- The name is one the store takes and not one of Klyro's own (`klyro-push-`), the host one exact name that an entry may hold, of at most 100 characters, and the reason one line of 1 to 300 characters without a backtick or a control character.
+  A refusal names the rule and repeats nothing that was typed.
+- A secret is **ready** when the environment that the ticket's workers get has an entry for it that counts and covers the host, and the secret store lists its name.
+  Then nothing is posted: the command says that `klyro worker secrets` shows how to use it, or that the session gets it when it is started again.
+  When the environments or the store cannot be read, the command fails and posts nothing.
+- A ticket gets one request for a name and a host, ever, and at most five in all.
+  The same command again prints the id of an open one; one that was answered or withdrawn is refused, and the worker asks its manager.
+- The decision names the host whole in its question, and recommends `decline`.
+  Its evidence is Klyro's own: the ticket's environment and which binding gives it, the entry with its hosts, whether the store has a value and which environments use it, and whether the network lets a worker use it.
+  The worker's reason comes last, escaped and quoted as the worker's words, since injected text may have written it.
+- The `secret-requested` event tells the manager to check that the ticket needs the secret at that host, and to withdraw the request when it does not.
+  It does not hold the reason.
+- `Inbox.answer` refuses the answer `added` until the secret is ready, and says what is missing; it takes no note with it.
+  It refuses a note with `decline` that holds a stored value, or that could not be checked.
+  `decline` without a note is always taken.
+  No answer needs a signature, since none gives access.
+- The track's manager acts on the answer: after `added` it has the runner start the worker again in the same worktree, and after `decline` it holds the ticket.
 - The value is never in the decision, the event log or the inbox.
+
+Planned: the owner types the value on the local page, and signs an entry filled in from the request (klyro-sh/klyro#1206); until then they use `klyro secret set` and the Environments page.
 
 ### Audit
 
@@ -4318,6 +4341,10 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 - An `approve-section-` decision asks the owner whether a published ticket may be claimed with its changed section (see "[After publishing](#after-publishing)").
   Klyro's runner posts it under the session name `clerk`, acts on it and takes it back; `Inbox.post` refuses the prefix from a session, in any letter case, and `klyro decision acted` and `klyro decision withdraw` refuse such a decision.
   Its answer always needs a passkey signature, whatever `require_signature` says, and its `decision-answered` event tells the manager to do nothing.
+- A `secret-request-` decision is a worker's request for a secret ([Asking for a secret](#asking-for-a-secret)).
+  Its `secretRequest` field holds the secret's name and the host; the field and the id's prefix need each other, and such a decision has a `ticket`, no `askFirst`, and is not `important`.
+  Only `klyro worker need-secret` posts one: `Inbox.post` refuses the field, and the prefix in any letter case, from everyone else, the clerk included.
+  The track's manager acts on its answer, and may withdraw it.
 - A `merge-triage-` decision is the clerk's merge question for a pull request of the triage, which belongs to no track and no ticket; "Triage pull requests" says when the clerk asks, withdraws and acts on it.
   It carries `triage: true`, which is allowed only with `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, a `pr`, a `track` that is that pull request's own ref, and no `ticket`; an id with the prefix needs the mark, and the mark needs the prefix.
   `Inbox.post` refuses both from a session, the prefix in any letter case.
@@ -6007,7 +6034,7 @@ A window may cross midnight.
 
 - The runner and the clerk run at all hours; away hours change nothing for them.
 - The plugin's PreToolUse hook refuses `AskUserQuestion` in every session, whether the owner is here or away.
-  A worker asks its manager; any other session decides what the evidence decides and posts the rest to the decision inbox.
+  A worker asks its manager, and posts no decision but its request for a secret ([Asking for a secret](#asking-for-a-secret)); any other session decides what the evidence decides and posts the rest to the decision inbox.
   The planned track author is refused the tool too, and asks about its draft in the conversation instead (see [The conversation](#the-conversation)).
   A session that starts while the owner is away is told so in its first context.
 - The UserPromptSubmit hook marks each prompt the owner types.
@@ -7545,6 +7572,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It prints other people's text by the same rules.
   It leaves the brief out and names `klyro brief show`, which refuses a brief that changed after its review; without an end marker, everything from the start marker on is left out.
   `klyro worker secrets` lists the session's own secrets and broker commands, and reads the session's egress file and the owner's environments, never a value ([Placeholders](#placeholders), [Broker commands](#broker-commands)).
+  `klyro worker need-secret <name> --host <host> --why <text>` asks the owner for a secret in the decision inbox, and gives nothing ([Asking for a secret](#asking-for-a-secret)).
   `klyro worker run <name> [argument...]` runs a program that the owner signed, with a stored secret in its environment, and prints its output without the values Klyro knows ([Broker commands](#broker-commands)).
   `klyro worker follow-up --title <text> --body-file <file>` opens an issue for work the worker leaves out, in the repo and the tracker of the ticket on its session's record; no option names another repo, a track or a label.
   Before it signs in it checks the title and the file, read as `klyro change open` reads its body file: it refuses an empty one, text that looks like a token or key, and a file with an HTML comment that starts with `klyro:` or `/klyro:`, as the owner's login opens the issue and a mark in it would read as the owner's.
@@ -7621,7 +7649,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   A command named only in quoted text or a heredoc body is a mention, not a call; when the guard cannot read the call for certain, a mention counts as a call.
   Such a call passes only when it starts with the command, written without a quote or backslash and with nothing before it; when it holds no backtick, `$(`, `${` before a space or `|`, `<(`, `>(` or `=(`, quoted or not; and when outside single quotes it holds only ASCII letters and digits, space, tab, `_ . / : , = @ + % -` and the `\'` that writes a `'` between quoted pieces, with every single quote closed.
   Two more forms count as plain: the `#` of an `owner/repo#n`, and one `2>&1` after a space or tab that ends the call.
-  The commands that take free text (`klyro finding add`, `klyro forget`, `klyro friction`, `klyro remember`, `klyro worker ask` and `klyro worker report`; the guard's list `FREE_TEXT_COMMANDS`) take neither.
+  The commands that take free text (`klyro finding add`, `klyro forget`, `klyro friction`, `klyro remember`, `klyro worker ask`, `klyro worker need-secret` and `klyro worker report`; the guard's list `FREE_TEXT_COMMANDS`) take neither.
   `klyro change open` and `klyro change edit` are not among them: their title is held to the general rule, as the title of `gh pr create` is.
   The rule runs last, on the call and on each command substitution in it, so every other reason wins where it applies, and it has one reason text.
   It holds whether or not the sandbox is on, and for no other role.
