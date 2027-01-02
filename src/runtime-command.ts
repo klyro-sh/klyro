@@ -86,7 +86,7 @@ export async function safeCommand(command: string, path: string, roots: readonly
  * compare by the rule of `isProtectedPath`; `isInside` keeps what it alone
  * takes as inside, such as a path in a root that the rule shortens.
  */
-async function placeInRoots(path: string, roots: readonly string[], platform: NodeJS.Platform = process.platform): Promise<string | undefined> {
+export async function placeInRoots(path: string, roots: readonly string[], platform: NodeJS.Platform = process.platform): Promise<string | undefined> {
   const places = [resolve(path), await realpath(path).catch(() => resolve(path)), ...(await placesPassed(path)).reverse()];
   return places.find((place) => isProtectedPath(place, roots, platform) || roots.some((root) => isInside(root, place)));
 }

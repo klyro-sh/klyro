@@ -38,7 +38,7 @@ The owner is away when they said so (`klyro away on`), or in their away hours af
 
 ## Standing approvals
 
-Without asking, you may create worktrees and branches, commit, push your own branch, open and update PRs, reply to and resolve your PR's review threads, re-run a CI failure unrelated to your change up to 3 times, and, on a real conflict, rebase onto the base branch and force-push with a lease.
+Without asking, you may create worktrees and branches, commit, push your own branch, open and update PRs, reply to and resolve your PR's review threads, re-run an unrelated CI failure up to 3 times, and force-push with a lease after a rebase on a real conflict or your playbook's gitleaks squash.
 
 ## Credentials and the sandbox
 

@@ -16,8 +16,9 @@ const full: LaunchInput = {
   settingsFile: "/s/settings.json",
   pluginDir: "/opt/klyro/plugin",
   appendSystemPrompt: "-- the owner's additions",
+  confined: false,
 };
-const bare: LaunchInput = { name: "klyro-manager-o-r-1", model: null, effort: null, settingsFile: "/s/m.json", pluginDir: null, appendSystemPrompt: null };
+const bare: LaunchInput = { name: "klyro-manager-o-r-1", model: null, effort: null, settingsFile: "/s/m.json", pluginDir: null, appendSystemPrompt: null, confined: false };
 
 describe("claude-code launchArgs and parseLaunchArgs", () => {
   it("builds today's claude array, in its order, with the runtime's own command and permission mode", () => {
@@ -31,11 +32,20 @@ describe("claude-code launchArgs and parseLaunchArgs", () => {
     expect(runtime().launchOptions()).toEqual({ permissionMode: null });
   });
 
+  const CONFINED = ["--tools", "Bash,Read,Edit,Write,Grep,Glob,Skill", "--setting-sources", "", "--strict-mcp-config"];
+  it("puts a confined session's three flags right after its name, and changes nothing else", () => {
+    for (const input of [full, bare]) {
+      const open = runtime().launchArgs(input);
+      expect(runtime().launchArgs({ ...input, confined: true })).toEqual([...open.slice(0, 3), ...CONFINED, ...open.slice(3)]);
+      for (const flag of ["--tools", "--setting-sources", "--strict-mcp-config"]) expect(open).not.toContain(flag);
+    }
+  });
+
   const optional = ["model", "effort", "pluginDir", "appendSystemPrompt"] as const;
   const inputs: LaunchInput[] = [full, bare, ...optional.map((key) => ({ ...full, [key]: null })), ...optional.map((key) => ({ ...bare, [key]: full[key] }))];
   it.each([null, "plan"])("reads back every input it builds, with permission mode %s", (permissionMode) => {
     const cc = runtime({ sessions: { permissionMode } });
-    for (const input of inputs) {
+    for (const input of inputs.flatMap((one) => [one, { ...one, confined: true }])) {
       expect(cc.parseLaunchArgs(cc.launchArgs(input)), JSON.stringify(input)).toEqual({ ...input, program: "claude", options: { permissionMode } });
     }
   });
@@ -55,6 +65,32 @@ describe("claude-code launchArgs and parseLaunchArgs", () => {
     expect(runtime().parseLaunchArgs(argv())).toBeUndefined();
   });
 
+  const confined = () => runtime().launchArgs({ ...full, confined: true });
+  const without = (flag: string, count: number) => () => confined().toSpliced(confined().indexOf(flag), count);
+  const valued = (flag: string, value: string) => () => confined().with(confined().indexOf(flag) + 1, value);
+  const notConfined: Array<[string, () => string[]]> = [
+    ["no --tools", without("--tools", 2)],
+    ["no --setting-sources", without("--setting-sources", 2)],
+    ["no --strict-mcp-config", without("--strict-mcp-config", 1)],
+    ["--tools alone", () => runtime().launchArgs(full).toSpliced(3, 0, ...CONFINED.slice(0, 2))],
+    ["--tools twice", () => confined().toSpliced(3, 0, ...CONFINED.slice(0, 2))],
+    ["--setting-sources twice", () => confined().toSpliced(5, 0, ...CONFINED.slice(2, 4))],
+    ["--strict-mcp-config twice", () => confined().toSpliced(7, 0, "--strict-mcp-config")],
+    ["all three twice", () => confined().toSpliced(3, 0, ...CONFINED)],
+    ["all three before the name", () => runtime().launchArgs(full).toSpliced(1, 0, ...CONFINED)],
+    ["all three after the model", () => runtime().launchArgs(full).toSpliced(5, 0, ...CONFINED)],
+    ["all three at the end", () => [...runtime().launchArgs(full), ...CONFINED]],
+    ["the three in another order", () => runtime().launchArgs(full).toSpliced(3, 0, "--strict-mcp-config", ...CONFINED.slice(0, 4))],
+    ["a tool added to the list", valued("--tools", "Bash,Read,Edit,Write,Grep,Glob,Skill,WebFetch")],
+    ["a tool taken from the list", valued("--tools", "Bash,Read")],
+    ["the default tools", valued("--tools", "default")],
+    ["user as a source", valued("--setting-sources", "user")],
+  ];
+  it.each(notConfined)("refuses a confined command line with %s", (_name, argv) => {
+    expect(runtime().parseLaunchArgs(confined())?.confined).toBe(true);
+    expect(runtime().parseLaunchArgs(argv())).toBeUndefined();
+  });
+
   it("keeps --append-system-prompt's value even when it starts with -", () => {
     expect(runtime().parseLaunchArgs(base())?.appendSystemPrompt).toBe("-- the owner's additions");
   });
@@ -66,8 +102,11 @@ describe("claude-code promptArgs and resumeArgs", () => {
   });
 
   it("appends --resume and the conversation id, and nothing else", () => {
-    const argv = runtime().launchArgs(full);
-    expect(runtime().resumeArgs?.(argv, "1111")).toEqual([...argv, "--resume", "1111"]);
+    for (const confined of [false, true]) {
+      const argv = runtime().launchArgs({ ...full, confined });
+      expect(argv.includes("--strict-mcp-config")).toBe(confined);
+      expect(runtime().resumeArgs?.(argv, "1111")).toEqual([...argv, "--resume", "1111"]);
+    }
   });
 });
 

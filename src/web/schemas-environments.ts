@@ -85,7 +85,7 @@ const commandRow = z
     at: z.string().describe("When it was signed"),
     ...standing,
   })
-  .meta({ id: "EnvironmentCommand", description: "A broker command. Nothing runs one yet" });
+  .meta({ id: "EnvironmentCommand", description: "A broker command: a program that a worker with the environment runs outside its sandbox with `klyro worker run`" });
 const bindingRow = z
   .strictObject({ kind: target, target: z.string(), environment: z.string().nullable().describe("null for none on purpose"), ...standing })
   .meta({ id: "EnvironmentBinding" });
