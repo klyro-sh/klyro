@@ -904,6 +904,12 @@ async function runAtTerminal(program: string): Promise<number> {
   }
 }
 
+/** The body of the target `authorTrial`: an exit code other than 0 fails it, which `ProcessTasks.run` gives back without an error. */
+export async function runAuthorTrial(start: (program: string) => Promise<number> = runAtTerminal): Promise<void> {
+  const code = await start("dist/runtimes/claude-code/author-trial/main.js");
+  if (code !== 0) throw new Error(`authorTrial failed (exit ${code}): not every point holds, or the trial did not run to its end; its own output says which`);
+}
+
 /**
  * Klyro's whole build. The ./zuke launcher installs the exact dependencies in
  * package-lock.json (npm ci) before the build starts, and only again when the
@@ -1428,8 +1434,7 @@ class KlyroBuild extends Build {
     .description("Try a track author's launch on the real Claude Code, with disposable files (only the owner, in a terminal on macOS)")
     .dependsOn(this.compile)
     .executes(async () => {
-      const code = await runAtTerminal("dist/runtimes/claude-code/author-trial/main.js");
-      if (code !== 0) throw new Error(`authorTrial failed (exit ${code}): not every point holds, or the trial did not run to its end; its own output says which`);
+      await runAuthorTrial();
     });
 
   /**

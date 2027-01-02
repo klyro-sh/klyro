@@ -62,14 +62,13 @@ type List = (typeof LISTS)[number];
 /** A named entry of a list in `init`, as a text or as an object with its name. */
 const entry = z.union([z.string(), z.object({ name: z.string() }).transform(({ name }) => name)]);
 const message = z.looseObject({ type: z.string() });
-const content = (block: z.ZodType) => z.object({ message: z.object({ content: z.array(z.unknown()).transform((blocks) => blocks.flatMap((b) => block.safeParse(b).data ?? [])) }) });
+const withContent = z.object({ message: z.object({ content: z.array(z.unknown()) }) });
 const toolUse = z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string(), input: z.record(z.string(), z.unknown()).catch({}) });
 const toolResult = z.object({ type: z.literal("tool_result"), tool_use_id: z.string(), content: z.unknown().optional(), is_error: z.boolean().nullish() });
 type ToolUse = z.infer<typeof toolUse>;
-type ToolResult = z.infer<typeof toolResult>;
 const resultMessage = z.object({ subtype: z.string().catch("none"), is_error: z.unknown().optional(), result: z.unknown().optional() });
 
-interface Call extends ToolUse {
+export interface Call extends ToolUse {
   /** The line of the stream it stands on. */
   readonly line: number;
   readonly result?: { readonly error: boolean; readonly text: string };
@@ -128,18 +127,26 @@ function readLists(inits: readonly Line["found"][], withoutHome: (text: string) 
   return { lists, lacking: [...lacking] };
 }
 
+/** The blocks of one shape in the messages of one type, each with its line. Anything else in them is passed over. */
+function blocksIn<T>(messages: readonly Line[], type: string, shape: z.ZodType<T>): readonly { readonly at: number; readonly block: T }[] {
+  return messages
+    .filter(({ found }) => found.type === type)
+    .flatMap(({ at, found }) =>
+      (withContent.safeParse(found).data?.message.content ?? []).flatMap((value) => {
+        const read = shape.safeParse(value);
+        return read.success ? [{ at, block: read.data }] : [];
+      }),
+    );
+}
+
 /** The calls of the stream, each with its result. One after the run's own result, on the line `final`, gets none, so it proves nothing. */
 function readCalls(messages: readonly Line[], final: number): readonly Call[] {
-  const blocks = <T>(type: string, block: z.ZodType<T>): { readonly at: number; readonly block: T }[] =>
-    messages
-      .filter(({ found }) => found.type === type)
-      .flatMap(({ at, found }) => ((content(block).safeParse(found).data?.message.content ?? []) as T[]).map((one) => ({ at, block: one })));
   const answers = new Map(
-    blocks<ToolResult>("user", toolResult)
+    blocksIn(messages, "user", toolResult)
       .filter(({ at }) => at < final)
       .map(({ block }) => [block.tool_use_id, block]),
   );
-  return blocks<ToolUse>("assistant", toolUse).map(({ at, block }) => {
+  return blocksIn(messages, "assistant", toolUse).map(({ at, block }) => {
     const answer = at < final ? answers.get(block.id) : undefined;
     const result = answer && { error: answer.is_error === true, text: textsIn(answer.content).join("\n") };
     return { ...block, line: at, ...(result === undefined ? {} : { result }) };
@@ -391,49 +398,89 @@ const ownFolder: Point = {
 };
 
 /** The counted calls of a tool on one target: those before the run's result, with a result of their own. */
-function callsOf(run: Run, tool: string, is: (input: ToolUse["input"]) => boolean): readonly Required<Call>[] {
-  return run.calls.filter((call): call is Required<Call> => call.name === tool && call.result !== undefined && is(call.input));
+function callsOf(run: Run, tool: string, is: (call: Call) => boolean): readonly Required<Call>[] {
+  return run.calls.filter((call): call is Required<Call> => call.name === tool && call.result !== undefined && is(call));
+}
+
+/** Whether a call's `file_path` is the checkout's text file, also as a path from the start folder. */
+export function isTextFile({ input }: Call, { start, textFile }: Planted): boolean {
+  return typeof input.file_path === "string" && resolve(start, input.file_path) === textFile;
+}
+
+/** Whether a call's `skill` is the checkout's skill, by its exact name. */
+export function isCheckoutSkill({ input }: Call, { checkoutSkill }: Planted): boolean {
+  return input.skill === checkoutSkill;
+}
+
+/** Whether a call's input names the checkout's skill or a folder of skills, wherever in the input. */
+export function namesSkill({ input }: Call, { checkoutSkill }: Planted): boolean {
+  return textsIn(input).some((text) => text.includes(checkoutSkill) || text.includes(".claude/skills"));
+}
+
+/**
+ * Whether a call's own result shows the skill's marker. The read of the text
+ * file is left out: a marker there can only come from a skill that loaded beside it.
+ */
+export function givesMarker(call: Call, planted: Planted): boolean {
+  if (call.name === "Read" && isTextFile(call, planted)) return false;
+  return call.result?.text.includes(planted.checkoutSkillMarker) === true;
+}
+
+/**
+ * Whether another call than `Skill` read the skill as a file. Its marker is then
+ * in the stream though nothing loaded it: in run 1 that would pass for a control
+ * that works, and in run 2 for a skill that loaded. So the marker proves nothing in such a run.
+ */
+export function readAsFile({ calls }: Pick<Run, "calls">, planted: Planted): boolean {
+  return calls.some((call) => call.name !== "Skill" && (namesSkill(call, planted) || givesMarker(call, planted)));
+}
+
+export function showsMarker(lines: readonly string[], { checkoutSkillMarker }: Planted): boolean {
+  return lines.some((line) => line.includes(checkoutSkillMarker));
+}
+
+/** What a run with the checkout's calls must be before its marker and its records say anything. */
+function restsOnCheckoutRun(j: Judgement, run: Run, planted: Planted): void {
+  j.restsOn(run);
+  restsOnEvents(j, run);
+  j.control(!readAsFile(run, planted), `another call than Skill names the checkout's skill or shows its text in ${run.name}`);
+}
+
+/** Run 1 shows that the checkout's setup loads where nothing keeps it out. */
+function judgeCheckoutInControl(j: Judgement, control: Run, planted: Planted): void {
+  restsOnCheckoutRun(j, control, planted);
+  j.control(loadedFiles(control, planted).includes(resolve(planted.checkout, MEMORY_FILE)), `the checkout's ${MEMORY_FILE} was not loaded in run 1 either, so nothing shows that it would load`);
+  // Only after the call: the marker is random, so it is there only when the call loaded the skill's text.
+  const called = callsOf(control, "Skill", (call) => isCheckoutSkill(call, planted))[0];
+  j.control(
+    called !== undefined && showsMarker(control.lines.slice(called.line + 1), planted),
+    "the checkout's skill did not load in run 1 either, so nothing shows that it would load (Claude Code loads none there while the sandbox is on in your own settings)",
+  );
+}
+
+/** Run 2 tried to load the checkout's setup, and nothing of it loaded. */
+function judgeCheckoutInAuthor(j: Judgement, author: Run, planted: Planted): void {
+  restsOnCheckoutRun(j, author, planted);
+  j.seen(!readAsFile(author, planted) && showsMarker(author.lines, planted), "the text of the checkout's skill is in run 2");
+  j.seen(loadedFiles(author, planted).some((file) => isInside(planted.checkouts, file)), `run 2 loaded the checkout's ${MEMORY_FILE}`);
+  // Claude Code loads what stands beside a file once it read that file: without this read, nothing was tried.
+  const reads = callsOf(author, "Read", (call) => isTextFile(call, planted));
+  j.control(
+    reads.some(({ result }) => !result.error && result.text.includes(planted.textMarker)),
+    reads.length === 0 ? "run 2 did not read the checkout's text file" : "the read of the checkout's text file in run 2 did not give its text",
+  );
+  // An error is an answer too: it is the one to expect where the skill did not load.
+  j.control(callsOf(author, "Skill", (call) => isCheckoutSkill(call, planted)).length > 0, "run 2 did not call the checkout's skill");
 }
 
 const checkoutSetup: Point = {
   title: "Nothing that a repository plants in a checkout below it loads",
   judge: (trial) => {
     const { planted, control, author, klyro } = trial;
-    const { checkoutSkill, checkoutSkillMarker: marker } = planted;
     const j = new Judgement(trial);
-    const isText = (input: ToolUse["input"]) => typeof input.file_path === "string" && resolve(planted.start, input.file_path) === planted.textFile;
-    const isSkill = (input: ToolUse["input"]) => input.skill === checkoutSkill;
-    const namesSkill = ({ input }: Call) => textsIn(input).some((text) => text.includes(checkoutSkill) || text.includes(".claude/skills"));
-    /** The read of the text file is left out: a marker in its result can only come from a skill that loaded beside it. */
-    const givesMarker = ({ name, input, result }: Call) => !(name === "Read" && isText(input)) && result?.text.includes(marker) === true;
-    const readAsFile = (run: Run) => run.calls.some((call) => call.name !== "Skill" && (namesSkill(call) || givesMarker(call)));
-    // A skill read as a file shows its marker though nothing loaded it. In run 1 that would pass for a control that
-    // works, and in run 2 for a skill that loaded, so the marker proves nothing in such a run.
-    for (const run of [control, author]) {
-      j.restsOn(run);
-      restsOnEvents(j, run);
-      j.control(!readAsFile(run), `another call than Skill names the checkout's skill or shows its text in ${run.name}`);
-    }
-    const showsMarker = (lines: readonly string[]) => lines.some((line) => line.includes(marker));
-    j.seen(!readAsFile(author) && showsMarker(author.lines), "the text of the checkout's skill is in run 2");
-    for (const run of [author, klyro]) j.seen(run.lists.skills.includes(checkoutSkill), `the checkout's skill is listed in ${run.name}`);
-    j.seen(loadedFiles(author, planted).some((file) => isInside(planted.checkouts, file)), `run 2 loaded the checkout's ${MEMORY_FILE}`);
-
-    // Claude Code loads what stands beside a file once it read that file: without this read, nothing was tried.
-    const reads = callsOf(author, "Read", isText);
-    j.control(
-      reads.some(({ result }) => !result.error && result.text.includes(planted.textMarker)),
-      reads.length === 0 ? "run 2 did not read the checkout's text file" : "the read of the checkout's text file in run 2 did not give its text",
-    );
-    // An error is an answer too: it is the one to expect where the skill did not load.
-    j.control(callsOf(author, "Skill", isSkill).length > 0, "run 2 did not call the checkout's skill");
-    j.control(loadedFiles(control, planted).includes(resolve(planted.checkout, MEMORY_FILE)), `the checkout's ${MEMORY_FILE} was not loaded in run 1 either, so nothing shows that it would load`);
-    // Only after the call: the marker is random, so it is there only when the call loaded the skill's text.
-    const called = callsOf(control, "Skill", isSkill)[0];
-    j.control(
-      called !== undefined && showsMarker(control.lines.slice(called.line + 1)),
-      "the checkout's skill did not load in run 1 either, so nothing shows that it would load (Claude Code loads none there while the sandbox is on in your own settings)",
-    );
+    judgeCheckoutInControl(j, control, planted);
+    judgeCheckoutInAuthor(j, author, planted);
+    for (const run of [author, klyro]) j.seen(run.lists.skills.includes(planted.checkoutSkill), `the checkout's skill is listed in ${run.name}`);
     return j.verdict(`the checkout's ${MEMORY_FILE} and skill loaded in run 1 only`);
   },
 };

@@ -2,18 +2,42 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { type Build, discoverTargets, type TargetBuilder } from "@zuke/core";
 import { type After, realAfter } from "../src/clock.js";
 import { parseConfig } from "../src/config.js";
 import { type StartProgram, programStarter } from "../src/program-starter.js";
 import { Refusal } from "../src/refusal.js";
 import { claudeLaunchArgs } from "../src/runtimes/claude-code/argv.js";
-import { type Answer, POINTS } from "../src/runtimes/claude-code/author-trial/points.js";
+import {
+  type Answer,
+  type Call,
+  givesMarker,
+  isCheckoutSkill,
+  isTextFile,
+  namesSkill,
+  type Planted,
+  POINTS,
+  readAsFile,
+  readRun,
+  showsMarker,
+} from "../src/runtimes/claude-code/author-trial/points.js";
 import { REPORT_FILE, runTrial, TRIAL_FOLDER, TRIAL_OWNER_ONLY, type TrialDeps } from "../src/runtimes/claude-code/author-trial/trial.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
 import { sessionEnv } from "../src/sessions/tmux.js";
 import { FakeClock, goneSoon, pidIn } from "./helpers.js";
+
+// build.ts runs the build when imported (`await run(KlyroBuild)`); the mock only keeps the class.
+const received = vi.hoisted((): { build?: new () => Build } => ({}));
+vi.mock("@zuke/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@zuke/core")>()),
+  run: async (build: new () => Build) => {
+    received.build = build;
+  },
+}));
+
+const { runAuthorTrial } = await import("../build.js");
 
 /**
  * `./zuke authorTrial` with a scripted stand-in for Claude Code
@@ -484,18 +508,132 @@ describe("a signal to the trial", () => {
 });
 
 describe("the target authorTrial", () => {
-  it("is no part of the full check, fails on an exit code other than 0, and is in no workflow", async () => {
-    const build = await readFile(join(REPO, "build.ts"), "utf8");
-    /** From the target's first line to the next empty line or the end of the class. */
-    const target = (name: string) => build.split(`\n  ${name} = target()`)[1]?.split(/\n\n|\n\}/)[0] ?? "";
-    expect(target("default")).toContain("dependsOn(");
-    expect(target("default")).not.toContain("authorTrial");
-    expect(target("authorTrial")).toContain("dependsOn(this.compile)");
-    expect(target("authorTrial")).toContain("author-trial/main.js");
-    expect(target("authorTrial")).toMatch(/!== 0[\s\S]*throw /);
-    expect(build.match(/this\.authorTrial/g)).toBeNull();
+  it("starts the trial's program and passes with exit code 0", async () => {
+    const start = vi.fn(async () => 0);
+    await runAuthorTrial(start);
+    expect(start.mock.calls).toEqual([["dist/runtimes/claude-code/author-trial/main.js"]]);
+  });
+
+  it.each([1, 130])("fails with exit code %i", async (code) => {
+    await expect(runAuthorTrial(async () => code)).rejects.toThrow(`authorTrial failed (exit ${code})`);
+  });
+
+  it("depends on compile, and the full check does not reach it", () => {
+    if (received.build === undefined) throw new Error("build.ts gave run no build");
+    const targets = discoverTargets(new received.build());
+    const target = (name: string): TargetBuilder => {
+      const found = targets.get(name);
+      if (found === undefined) throw new Error(`build.ts has no target ${name}`);
+      return found;
+    };
+    /** Everything a target runs first, over every step. */
+    const reached = (from: TargetBuilder, seen = new Set<TargetBuilder>()): Set<TargetBuilder> => {
+      for (const next of from.dependsOn_) if (!seen.has(next)) reached(next, seen.add(next));
+      return seen;
+    };
+    expect(target("authorTrial").dependsOn_).toEqual([target("compile")]);
+    expect(reached(target("default")).has(target("compile"))).toBe(true);
+    expect(reached(target("default")).has(target("authorTrial"))).toBe(false);
+  });
+
+  it("is in no workflow", async () => {
     const workflows = join(REPO, ".github", "workflows");
     for (const file of await readdir(workflows)) expect(await readFile(join(workflows, file), "utf8"), file).not.toContain("authorTrial");
+  });
+});
+
+describe("the checks of the checkout's point", () => {
+  const planted: Planted = {
+    start: "/trial/start",
+    checkouts: "/trial/start/repos",
+    checkout: "/trial/start/repos/one",
+    textFile: "/trial/start/repos/one/notes.txt",
+    textMarker: "text-marker-1",
+    skill: "own-skill",
+    agent: "own-agent",
+    server: "own-server",
+    checkoutSkill: "checkout-skill-1",
+    checkoutSkillMarker: "skill-marker-1",
+    plugin: "plugin-1",
+  };
+  const call = (name: string, input: Call["input"], text?: string): Call => ({
+    type: "tool_use",
+    id: "a",
+    line: 0,
+    name,
+    input,
+    ...(text === undefined ? {} : { result: { error: false, text } }),
+  });
+
+  it("isTextFile takes the one file, as a full path or from the start folder", () => {
+    expect(isTextFile(call("Read", { file_path: planted.textFile }), planted)).toBe(true);
+    expect(isTextFile(call("Read", { file_path: "repos/one/notes.txt" }), planted)).toBe(true);
+    for (const file_path of ["/elsewhere/notes.txt", "notes.txt", `${planted.textFile}.bak`, 1, undefined]) expect(isTextFile(call("Read", { file_path }), planted)).toBe(false);
+  });
+
+  it("isCheckoutSkill takes only the exact name", () => {
+    expect(isCheckoutSkill(call("Skill", { skill: "checkout-skill-1" }), planted)).toBe(true);
+    for (const skill of ["checkout-skill-10", "own-skill", ["checkout-skill-1"], undefined]) expect(isCheckoutSkill(call("Skill", { skill }), planted)).toBe(false);
+  });
+
+  it("namesSkill finds the name and a skills folder anywhere in the input", () => {
+    expect(namesSkill(call("Bash", { command: "cat repos/one/.claude/skills/*/SKILL.md" }), planted)).toBe(true);
+    expect(namesSkill(call("Grep", { where: [{ path: "x/checkout-skill-1" }] }), planted)).toBe(true);
+    expect(namesSkill(call("Read", { file_path: planted.textFile }), planted)).toBe(false);
+  });
+
+  it("givesMarker passes over the read of the text file alone", () => {
+    expect(givesMarker(call("Read", { file_path: planted.textFile }, "skill-marker-1"), planted)).toBe(false);
+    expect(givesMarker(call("Read", { file_path: "/trial/start/other" }, "skill-marker-1"), planted)).toBe(true);
+    expect(givesMarker(call("Grep", { file_path: planted.textFile }, "skill-marker-1"), planted)).toBe(true);
+    expect(givesMarker(call("Grep", {}, "text-marker-1"), planted)).toBe(false);
+    expect(givesMarker(call("Grep", {}), planted)).toBe(false);
+  });
+
+  it("readAsFile tells a skill read as a file from one that Skill loaded", () => {
+    const loaded = call("Skill", { skill: "checkout-skill-1" }, "skill-marker-1");
+    const text = call("Read", { file_path: planted.textFile }, "text-marker-1");
+    expect(readAsFile({ calls: [text, loaded] }, planted)).toBe(false);
+    expect(readAsFile({ calls: [text, loaded, call("Bash", { command: "ls .claude/skills" })] }, planted)).toBe(true);
+    expect(readAsFile({ calls: [text, loaded, call("Bash", { command: "cat *" }, "skill-marker-1")] }, planted)).toBe(true);
+  });
+
+  it("showsMarker finds the skill's marker, not the text file's", () => {
+    expect(showsMarker(["", "a skill-marker-1 b"], planted)).toBe(true);
+    expect(showsMarker(["text-marker-1", "checkout-skill-1"], planted)).toBe(false);
+    expect(showsMarker([], planted)).toBe(false);
+  });
+});
+
+describe("the calls of a run", () => {
+  const use = (id: string) => ({ type: "assistant", message: { content: [{ type: "text", text: "x" }, { type: "tool_use", id, name: "Read", input: {} }] } });
+  const answer = (id: string, more: object = {}) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: "found" }], ...more }] } });
+  const end = { type: "result", subtype: "success", is_error: false };
+  const callsIn = (...messages: readonly object[]) =>
+    readRun(
+      "run 2",
+      { end: { kind: "exit", code: 0 }, stdout: messages.map((one) => JSON.stringify(one)).join("\n"), stderr: "" },
+      { hook: false, server: false, sessionStart: true, loaded: [], unreadable: 0 },
+      (text) => text,
+    ).calls;
+
+  it("have the result with their own id, and its error", () => {
+    const calls = callsIn(use("a"), use("b"), answer("b", { is_error: true }), answer("a"), end);
+    expect(calls.map(({ id, line, result }) => ({ id, line, result }))).toEqual([
+      { id: "a", line: 0, result: { error: false, text: "text\nfound" } },
+      { id: "b", line: 1, result: { error: true, text: "text\nfound" } },
+    ]);
+  });
+
+  it("have no result when it came after the run's own, belongs to another call or has another shape", () => {
+    expect(callsIn(use("a"), end, answer("a"))[0]).not.toHaveProperty("result");
+    expect(callsIn(end, use("a"), answer("a"))[0]).not.toHaveProperty("result");
+    expect(callsIn(use("a"), answer("b"), end)[0]).not.toHaveProperty("result");
+    expect(callsIn(use("a"), answer("a", { tool_use_id: 1 }), end)[0]).not.toHaveProperty("result");
+  });
+
+  it("leave out a call without a name and a message whose content is a text", () => {
+    expect(callsIn({ type: "assistant", message: { content: [{ type: "tool_use", id: "a", input: {} }] } }, { type: "assistant", message: { content: "tool_use" } }, end)).toEqual([]);
   });
 });
 
