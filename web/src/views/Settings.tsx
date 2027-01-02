@@ -24,6 +24,7 @@ import { LinearKeyRow } from "./settings/LinearKey";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";
+import { CountedChanges, SettingBlock } from "./settings/SettingBlock";
 import { confirmed, DraftRow, helpOf, invalid, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
 import { useArrival, usePlace, useWidthFocus } from "./settings/use-place";
 import { invalidTime } from "./settings/validate";
@@ -211,12 +212,12 @@ function General({ settings, defaults, apply, config, shown }: { settings: WebSe
   return (
     <section aria-labelledby="general">
       <SectionHeading id="general">General</SectionHeading>
-      <div className="setting-list">
+      <SettingBlock title="Basics" about="This page's look, how much runs at once, and when you are away.">
         <ThemeRow />
         <ConfigRow setting="maxWorkingSessions" saved={String(settings.maxWorkingSessions)} defaults={defaults} field={{ kind: "number" }} apply={apply} />
         <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
-      </div>
+      </SettingBlock>
       <ConfigGroups
         groups={GENERAL_GROUPS}
         config={config}
@@ -419,23 +420,29 @@ function TrackRow({ track, name, saved, fallback, looser, apply }: { track: stri
 function TrackDetails({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
   const names = useTrackNames();
   return (
-    <section aria-label={`Track ${track}`}>
-      <details className="setting-track" open={open}>
-        <summary>
-          <strong title={track}>{names.nameOf(track)}</strong>
-          {names.withRef(track) !== track && <span className="muted">{track}</span>}
-          {switches.paused && <Badge tone="warn">paused</Badge>}
-        </summary>
-        {TOGGLES.map((group) => (
-          <div key={group.title} className="setting-list">
-            <h3>{group.title}</h3>
-            {group.items.map((name) => (
-              <TrackRow key={name} track={track} name={name} saved={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
+    <section aria-label={`Track ${track}`} className="setting-block">
+      <CountedChanges>
+        {(changed) => (
+          <details className="setting-track" open={open}>
+            <summary>
+              <strong title={track}>{names.nameOf(track)}</strong>
+              {names.withRef(track) !== track && <span className="muted">{track}</span>}
+              {switches.paused && <Badge tone="warn">paused</Badge>}
+              {looser.length > 0 && <Badge tone="warn">looser than default</Badge>}
+              {changed}
+            </summary>
+            {TOGGLES.map((group) => (
+              <div key={group.title} className="setting-list">
+                <h3>{group.title}</h3>
+                {group.items.map((name) => (
+                  <TrackRow key={name} track={track} name={name} saved={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
+                ))}
+                {group.readyFloor && <TrackRow track={track} name="readyFloor" saved={switches.readyFloor} fallback={defaults.readyFloor} apply={apply} />}
+              </div>
             ))}
-            {group.readyFloor && <TrackRow track={track} name="readyFloor" saved={switches.readyFloor} fallback={defaults.readyFloor} apply={apply} />}
-          </div>
-        ))}
-      </details>
+          </details>
+        )}
+      </CountedChanges>
     </section>
   );
 }

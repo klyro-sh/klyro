@@ -897,6 +897,18 @@ export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[
   return out;
 }
 
+/** `settings-section`: two blocks of the open tab of Settings that follow each other do not stand `--space-7` apart, or no two do. */
+export function blockGaps(): Problem[] {
+  const block = ".setting-block";
+  const wanted = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-7"));
+  const gaps = [...document.querySelectorAll(block)].flatMap((above) => {
+    const below = above.nextElementSibling;
+    return below?.matches(block) && above.checkVisibility() ? [below.getBoundingClientRect().top - above.getBoundingClientRect().bottom] : [];
+  });
+  if (gaps.length === 0) return [{ selector: block, detail: "no two blocks follow each other" }];
+  return gaps.filter((gap) => !(Math.abs(gap - wanted) <= 0.5)).map((gap) => ({ selector: block, detail: `${gap}px to the next block, not --space-7 (${wanted}px)` }));
+}
+
 /** `wide`: the parts beside each other under a track's name ("Open terminal" and "Options") stand on two lines, or no track has two. */
 export function trackToolsLine(): Problem[] {
   const selector = ".now-track-tools";

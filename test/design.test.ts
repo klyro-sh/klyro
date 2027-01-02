@@ -799,6 +799,31 @@ describe("a button without the page's own rules", () => {
   });
 });
 
+describe("a block of Settings", () => {
+  it("looks as a track's, with its padding, width and heading in settings.css and nothing set in both", async () => {
+    const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+    const settings = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    const block = ".setting-block";
+    expect(declsFor(styles, block)).toEqual(declsFor(styles, ".track-block"));
+    const own = rules(settings).filter((r) => r.selectors.includes(block)).flatMap((r) => Object.keys(r.decls));
+    expect(own.filter((p) => /^(background|border|margin)/.test(p))).toEqual([]);
+    const wide = declsFor(settings.slice(0, settings.indexOf("@media")), block);
+    expect([wide.padding, wide["max-width"]]).toEqual(["var(--space-6)", "calc(var(--row-width) + 2 * var(--space-6))"]);
+    expect(declsFor(mediaBody(settings, "max-width: 720px"), block)).toEqual({ padding: "var(--space-5)" });
+    for (const next of [".setting-block + .setting-block", ".setting-access > section ~ section"]) expect(declsFor(styles, next), next).toEqual({ "margin-top": "var(--space-7)" });
+    for (const heading of [".setting-block-head > h3", ".setting-block > h2", ".setting-track > summary > strong", ".setting-config > summary"]) {
+      expect(declsFor(settings, heading), heading).toMatchObject({ "font-size": "var(--text-lead)", "font-weight": "var(--weight-section)" });
+    }
+    // A part of a block that has a line of its own would draw a second edge.
+    for (const part of [".setting-track", ".setting-config"]) expect(Object.keys(declsFor(settings, part)).filter((p) => /^(border|margin)/.test(p)), part).toEqual([]);
+  });
+
+  it("says what is changed in the text's colour, since yellow is for a looser gate", async () => {
+    const settings = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    expect(declsFor(settings, ".setting-text > .setting-changed")).toEqual({ color: "var(--text)", "font-weight": "var(--weight-strong)" });
+  });
+});
+
 describe("a track's block", () => {
   it("has one look in styles.css, its padding in the view's own file, and nothing set in both", async () => {
     const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");

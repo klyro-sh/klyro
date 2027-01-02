@@ -4720,6 +4720,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
   The list and a search result open a section with a history entry of its own, a link inside a section takes that entry's place, and so one Back, the page's or the browser's, leads to the list, with the focus on the row of the section that was open; a section opened by its address has the list put in its place.
   When the window changes its width the address decides what shows, and no entry is added.
   A draft in one section survives a look at another, at the list and a change of width.
+  Each group of a tab but History is a block with its name, one line that says what it is for and how many of its settings are changed from the default, and a track's line also says when one of its gates is looser than its default.
   A row has the setting's name and the first sentence of its help at the left, and its control at the right, a number's with its unit; under the sentence stand only the text of the choice a select shows, "Changed from the default.", that a gate is looser than its default, and a note on the saved value.
   These lines, and "paused" on a track, follow the saved value, not the draft.
   On a track's and a helper agent's row the name leaves out whose it is, since the heading above says it.

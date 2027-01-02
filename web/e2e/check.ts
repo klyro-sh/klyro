@@ -14,7 +14,7 @@
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the Inbox item about an edit of an approved section with its dialog (`sectionEditProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), a download from its SBOMs tab (`sbomDownloadProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
+ * page fails a check above, General on a phone and with two unsaved changes, Access with everything open, and the other tabs of Settings (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`), the list of a dropdown open on three pages (`selectOpenProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
@@ -127,6 +127,7 @@ import {
   type TabBox,
   tabBoxes,
   tabProblems,
+  blockGaps,
   trackBlocks,
   trackToolsLine,
   viewWidth,
@@ -844,6 +845,10 @@ interface SectionCheck {
   readonly pairs?: string;
   /** Two settings are changed first, so that the bar with the one Save shows, with its list open (`changeTwo`). */
   readonly changed?: true;
+  /** At 1280px the space between its blocks is read (`blockGaps`). */
+  readonly blocks?: true;
+  /** The section's name in its picture at 1280px, taken before anything on the page is opened or changed. */
+  readonly picture?: string;
 }
 
 /** The labels an open role begins with (`roleHelpParts` in src/web/shared-role-help.ts). */
@@ -852,11 +857,14 @@ const ROLE_PARTS = ["Who starts it", "What it may do", "Model", "Prompt addition
 /** Access is checked with a passkey on the Mac, with none and a route that is not in place, and signed in: each has rows of its own. */
 const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: SECTION_VIEW, widths: [360] },
-  { view: SECTION_VIEW, widths: [360, 1280], changed: true },
-  { view: "/settings?section=access", widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
+  { view: SECTION_VIEW, widths: [360, 1280], changed: true, picture: "general" },
+  { view: "/settings?section=access", widths: [360, 1280], blocks: true, picture: "access", open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
-  { view: SIGNED_IN_VIEW, widths: [360, 1280], open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
-  { view: "/settings?section=roles", widths: [360, 1280], open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
+  { view: SIGNED_IN_VIEW, widths: [360, 1280], blocks: true, open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
+  { view: "/settings?section=roles", widths: [360, 1280], picture: "roles", open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
+  { view: "/settings?section=tracks", widths: [360, 1280], blocks: true, picture: "tracks" },
+  { view: "/settings?section=safety", widths: [360, 1280], blocks: true, picture: "safety" },
+  { view: "/settings?section=housekeeping", widths: [360, 1280], blocks: true, picture: "housekeeping" },
   {
     view: "/settings?section=history",
     widths: [360, 1280],
@@ -890,16 +898,19 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
 
 /**
  * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access, Roles and History are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
- * screenshot, and known-issues.json cannot allowlist it.
+ * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access, Roles and History are checked with every `details` open, and at 360px everything to tap in them is THUMB high. At
+ * 1280px the space between two blocks is read (`blockGaps`), and with `shoot` a full-page picture of each tab but History
+ * goes to OUT_DIR, with no baseline. known-issues.json cannot allowlist it.
  */
-async function settingsSectionProblems(browser: Browser): Promise<string[]> {
+async function settingsSectionProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const { view, widths, open: opened, rows = ".setting-row", pairs, changed } of SECTION_CHECKS) {
+  for (const { view, widths, open: opened, rows = ".setting-row", pairs, changed, blocks, picture } of SECTION_CHECKS) {
     for (const theme of THEMES) {
       for (const width of widths) {
         const own: Problem[] = [];
         const failures = await checkPage(browser, view, theme, width, async (page) => {
+          if (blocks && width === 1280) own.push(...(await page.evaluate(blockGaps)));
+          if (shoot && picture !== undefined && width === 1280) await page.screenshot({ path: join(OUT_DIR, `settings-section-${picture}-${theme}-${width}.png`), fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
           if (opened !== undefined) {
             const count = await page.evaluate(() => {
               const all = [...document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")];
@@ -2985,7 +2996,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await settingsSectionProblems(browser)) {
+    for (const l of await settingsSectionProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }
