@@ -264,7 +264,10 @@ async function world() {
   await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
   await trackRegistry(paths).add(parseTicketRef("o/r#1"), new Date(0));
   const { run, calls } = fakeRunner(() => undefined);
-  const deps: ContextDeps = { env: { GITHUB_TOKEN: "t" }, paths, run, clock, localFetch: async () => Promise.reject(new Error("off")), github: { fetch: gh.fetch, throttle: false } };
+  let readError: string | undefined;
+  const fetchGitHub: typeof fetch = async (input, init) =>
+    readError !== undefined && String(input).endsWith("/graphql") ? Response.json({ data: null, errors: [{ message: readError }] }) : gh.fetch(input, init);
+  const deps: ContextDeps = { env: { GITHUB_TOKEN: "t" }, paths, run, clock, localFetch: async () => Promise.reject(new Error("off")), github: { fetch: fetchGitHub, throttle: false } };
   const views = async () => createWebViews(deps, (await createInbox(deps)).inbox);
   const klyro = async (...argv: string[]) => {
     let output = "";
@@ -275,7 +278,7 @@ async function world() {
   };
   const stateFiles = async () => (await readdir(paths.stateDir, { recursive: true })).sort();
   const post = async () => (await createInbox(deps)).inbox.post(sampleDecision({ id: "cache", important: true }));
-  return { paths, gh, calls, views, klyro, stateFiles, post };
+  return { paths, failReads: (message: string) => void (readError = message), calls, views, klyro, stateFiles, post };
 }
 
 describe("klyro now", () => {
@@ -294,7 +297,18 @@ describe("klyro now", () => {
     expect(answer.needsYou.map((n) => n.id)).toEqual(needsYou.map((n) => n.id));
   });
 
-  it("escapes a track's name too", () => {
+  it("escapes what nothing before it escaped, such as the error of a track, in both forms", async () => {
+    const w = await world();
+    // JSON.stringify leaves both characters as they are.
+    w.failReads("no\u202eaccess\u009b2J");
+    const plain = await w.klyro("now");
+    expect(plain.output).toMatch(/^ {2}\S+ {2}o\/r#1 {2}could not be read: .*no\\u202eaccess\\u009b2J/m);
+    const json = await w.klyro("now", "--json");
+    expect(JSON.parse(json.output).tracks[0].error).toContain("no\\u202eaccess\\u009b2J");
+    for (const { output } of [plain, json]) expect(output).not.toMatch(/[\u202e\u009b]/);
+  });
+
+  it("escapes a track's name", () => {
     const shown: string[] = [];
     const named = summaryOf(view([board({})]), [{ ref: "o/r#1", name: "ca\u001bche", set: false }], NO_SIGNALS);
     const printer = safePrinter({ out: (text) => void shown.push(text), fail: () => {} });
