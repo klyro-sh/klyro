@@ -9,7 +9,7 @@ export const ROLLUP_CONTEXTS_PER_HEAD = 100;
 /** The rollup fields the clerk's read asks for, inside `statusCheckRollup { ... }`. */
 export const ROLLUP_CONTEXTS_FIELDS = `contexts(first: ${ROLLUP_CONTEXTS_PER_HEAD}) { pageInfo { hasNextPage } nodes { __typename
   ... on CheckRun { name status conclusion startedAt completedAt checkSuite { app { databaseId } workflowRun { event workflow { databaseId } } } }
-  ... on StatusContext { state createdAt } } }`;
+  ... on StatusContext { context state createdAt } } }`;
 
 export interface GqlRollup {
   state: string;
@@ -32,6 +32,7 @@ export interface GqlRollupContext {
     workflowRun?: { event?: string | null; workflow?: { databaseId?: number | null } | null } | null;
   } | null;
   // StatusContext
+  context?: string | null;
   state?: string | null;
   createdAt?: string | null;
 }
@@ -71,9 +72,17 @@ export interface BotReview {
 /** Check run conclusions GitHub's rollup counts as a failure. */
 const FAILED_CONCLUSIONS = new Set(["ACTION_REQUIRED", "CANCELLED", "FAILURE", "STALE", "STARTUP_FAILURE", "TIMED_OUT"]);
 
+/** The results Klyro itself sets on a head, as a commit status or as a check run of its App (`CHECK_CONTEXT` in src/quality/report.ts). */
+export const KLYRO_RESULT = /^klyro\/(?:proof|review|scenario|security)$/;
+
 /**
- * The head's checks as the clerk counts them. GitHub's rollup state, except
- * that a cancelled check run that another run took over does not fail the
+ * The head's checks as the clerk counts them. GitHub's rollup state, with two
+ * exceptions. A failed result of Klyro's own reads as pending while any other
+ * check still runs: the result stays on the head until a new report replaces
+ * it, so GitHub would say FAILURE all through a CI job that is run again for
+ * that report. Once nothing runs, it is a failure like any other.
+ *
+ * And a cancelled check run that another run took over does not fail the
  * head:
  *
  * - a newer check run of the same job on the head that passed or still runs:
@@ -107,9 +116,14 @@ export function rollupChecks(rollup: GqlRollup | null | undefined, botReviewsAtH
   if (nodes.length < all.length) return state;
   let pending = false;
   let ignored = false;
+  let ownFailed = false;
   for (const node of nodes) {
     if (node.__typename === "StatusContext") {
       const s = node.state ?? "";
+      if (s === "FAILURE" && KLYRO_RESULT.test(node.context ?? "")) {
+        ownFailed = true;
+        continue;
+      }
       if (s === "FAILURE" || s === "ERROR") return "failure";
       if (s !== "SUCCESS") pending = true;
       continue;
@@ -121,9 +135,14 @@ export function rollupChecks(rollup: GqlRollup | null | undefined, botReviewsAtH
     }
     const conclusion = node.conclusion ?? "";
     if (!FAILED_CONCLUSIONS.has(conclusion)) continue;
+    if (conclusion === "FAILURE" && KLYRO_RESULT.test(node.name ?? "")) {
+      ownFailed = true;
+      continue;
+    }
     if (conclusion !== "CANCELLED" || !superseded(node, nodes, botReviewsAtHead)) return "failure";
     ignored = true;
   }
+  if (ownFailed) return pending ? "pending" : "failure";
   // GitHub counts a failure that no context read explains: keep it.
   if (!ignored) return state;
   return pending ? "pending" : "success";

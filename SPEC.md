@@ -916,6 +916,7 @@ new ──brief──▶ ready ──claim──▶ working ──PR──▶ re
    The clerk never updates a branch that is behind; the worker does.
    **Cancelled runs taken over.**
    The clerk reads the head's checks as GitHub's combined state, except that a check run that completed as `cancelled` does not fail the head when another run took it over: a newer check run of the same job on the head that passed or still runs (same name, App, workflow and event; one skipped or neutral checked nothing, so it does not count), or, for a run a `pull_request_target` workflow started, a review on the head by a bot with write access, submitted after it was cancelled, or an approval of the head by such a bot, submitted since the run started (a person's review never counts; a review command cancels the review a push started, and the command's own run is on the default branch, not the head, and posts nothing when the head is already approved).
+   A failed result that Klyro itself set on the head (`klyro/security`, `klyro/review`, `klyro/proof` or `klyro/scenario`, as a status or a check run) reads as pending while any other check still runs, and as a failure once none does: it stays until the next report, so a CI job that is run again for that report would otherwise never read as running.
    It reads the head's first 100 contexts; with more, with one GitHub left out, or with any other failed run or status, GitHub's state stands.
    **macOS re-run.**
    GitHub sometimes never gives the `Full check (macos-latest)` job a runner and cancels it.

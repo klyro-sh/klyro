@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type BotReview, type GqlRollupContext, newestCheckTime, rollupChecks } from "../src/github/rollup.js";
+import { type BotReview, type GqlRollupContext, KLYRO_RESULT, newestCheckTime, rollupChecks } from "../src/github/rollup.js";
+import { CHECK_CONTEXT } from "../src/quality/report.js";
 
 const run = (name: string, conclusion: string | null, startedAt: string, event = "pull_request", completedAt = startedAt, workflow = 1, app = 15368): GqlRollupContext => ({
   __typename: "CheckRun",
@@ -92,6 +93,34 @@ describe("rollupChecks", () => {
     const superseded = [run("AI review", "CANCELLED", "2026-12-13T10:00:00Z", "pull_request_target"), run("AI review", "SUCCESS", "2026-12-13T10:01:00Z", "pull_request_target")];
     expect(rollupChecks(rollup("FAILURE", [...superseded, { __typename: "StatusContext", state: "FAILURE" }]), [])).toBe("failure");
     expect(rollupChecks(rollup("FAILURE", [...superseded, { __typename: "Other" }]), [])).toBe("failure");
+  });
+});
+
+describe("rollupChecks with a failed result of Klyro's own", () => {
+  const at = "2026-12-30T00:31:58Z";
+  const status = (context: string, state: string): GqlRollupContext => ({ __typename: "StatusContext", context, state, createdAt: at });
+  const job = (conclusion: string | null) => run("Proof (tests depend on the change)", conclusion, "2026-12-30T00:48:20Z");
+
+  it("reads as pending while a job runs again, and as failure once it ended", () => {
+    // Klyro sets the result as a commit status, or as a check run of its App.
+    for (const own of [status("klyro/proof", "FAILURE"), run("klyro/proof", "FAILURE", at)]) {
+      expect(rollupChecks(rollup("FAILURE", [own, job(null)]), [])).toBe("pending");
+      expect(rollupChecks(rollup("FAILURE", [own, status("ci/other", "PENDING")]), [])).toBe("pending");
+      expect(rollupChecks(rollup("FAILURE", [own, job("SUCCESS")]), [])).toBe("failure");
+    }
+  });
+
+  it("refuses: any other failure beside it, or a context that was not read, stays a failure", () => {
+    const own = status("klyro/proof", "FAILURE");
+    expect(rollupChecks(rollup("FAILURE", [own, job(null), run("Full check", "FAILURE", at)]), [])).toBe("failure");
+    expect(rollupChecks(rollup("FAILURE", [own, job(null), status("ci/other", "FAILURE")]), [])).toBe("failure");
+    expect(rollupChecks(rollup("FAILURE", [own, job(null), status("klyro/proof-other", "FAILURE")]), [])).toBe("failure");
+    expect(rollupChecks(rollup("FAILURE", [own, job(null)], true), [])).toBe("failure");
+    expect(rollupChecks(rollup("ERROR", [own, job(null)]), [])).toBe("failure");
+  });
+
+  it("knows every result Klyro sets", () => {
+    for (const context of Object.values(CHECK_CONTEXT)) expect(context).toMatch(KLYRO_RESULT);
   });
 });
 
