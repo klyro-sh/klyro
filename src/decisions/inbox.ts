@@ -245,13 +245,14 @@ export class Inbox {
       return;
     }
     if (note !== "") throw new DecisionError("this answer takes no note; never put a value here");
+    const unknown = `Klyro cannot tell whether ${wanted.secret} is ready, so the decision stays open`;
+    if (gate === undefined) throw new DecisionError(unknown);
     let missing: readonly string[];
     try {
-      if (gate === undefined) throw new Error("no check");
       missing = await gate.missing({ track: parseTicketRef(posted.track), ticket: parseTicketRef(ticket), ...wanted });
     } catch (error) {
       // Any other error's text could hold anything.
-      throw new DecisionError(`Klyro cannot tell whether ${wanted.secret} is ready, so the decision stays open${error instanceof Refusal ? `: ${error.message}` : ""}`);
+      throw new DecisionError(error instanceof Refusal ? `${unknown}: ${error.message}` : unknown);
     }
     if (missing.length > 0) throw new DecisionError(`${wanted.secret} is not ready for ${wanted.host}, so the decision stays open: ${missing.join("; ")}`);
   }

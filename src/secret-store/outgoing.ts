@@ -31,12 +31,13 @@ export interface OutgoingCheck {
 /** The form each stored secret was found in, by its name. */
 export type FoundSecrets = ReadonlyMap<string, SecretForm>;
 
-/** The check, and what else asks whether a text holds a stored value. */
+/** How a look treats the store. */
 export interface LookOptions {
   /** Reads the store also when every text is too short to hold a value, so that an answer always means that the store could be read. */
   readonly alwaysRead?: boolean;
 }
 
+/** The check, and what else asks whether a text holds a stored value. */
 export interface StoredSecretCheck extends OutgoingCheck {
   /** What a payload holds, at any depth; or why the store could not be read, in words that hold no value. */
   look(payload: unknown, options?: LookOptions): Promise<{ readonly found: FoundSecrets } | { readonly unread: string }>;
