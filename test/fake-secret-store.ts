@@ -1,5 +1,5 @@
 import { Refusal } from "../src/refusal.js";
-import { checkSecretName, checkSecretValue, type KeyRotation, type SecretStore } from "../src/secret-store/store.js";
+import { checkReplace, checkSecretName, checkSecretValue, type KeyRotation, type SecretStore } from "../src/secret-store/store.js";
 
 /** What the instances of one FakeSecretStore share. */
 export class FakeSecretData {
@@ -41,11 +41,12 @@ export class FakeSecretStore implements SecretStore {
     return new Map(this.data.values);
   }
 
-  async write(name: string, value: string): Promise<{ readonly replaced: boolean }> {
+  async write(name: string, value: string, replace?: boolean): Promise<{ readonly replaced: boolean }> {
     checkSecretName(name);
     checkSecretValue(value);
     this.checkPart();
     const replaced = this.data.values.has(name);
+    if (replace !== undefined) checkReplace(name, replaced, replace);
     this.data.values.set(name, value);
     this.data.keys ||= 1;
     return { replaced };

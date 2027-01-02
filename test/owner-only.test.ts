@@ -359,7 +359,7 @@ describe("guard", () => {
 
   it("refuses the environments, reading them too, through every HTTP client, and leaves a longer name alone", () => {
     for (const client of ["curl", "wget", "http", "xh"]) {
-      for (const route of ["/api/v1/environments", "/api/environments", "/api/v1/environments/sign"]) {
+      for (const route of ["/api/v1/environments", "/api/environments", "/api/v1/environments/sign", "/api/v1/environments/value", "/api/environments/value"]) {
         for (const method of ["", "-X GET ", "-X POST "]) for (const role of roles) expect(guardBash(`${client} ${method}localhost:6767${route}`, role), `${role} ${client} ${method}${route}`).toMatch(/^Only the owner .*environments/);
       }
       for (const role of roles) expect(guardBash(`${client} localhost:6767/api/v1/environmentsx`, role)).toBeUndefined();

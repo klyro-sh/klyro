@@ -666,7 +666,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(50);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postCodeHostSignIn", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postCodeHostSignIn", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postEnvironmentValue", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -736,12 +736,14 @@ describe("remote.full on", () => {
     expect(await r.config()).toEqual(before);
   });
 
-  it("refuses GitHub's sign-in to a signed-in device", async () => {
+  it("refuses GitHub's sign-in and a secret's value to a signed-in device", async () => {
     const r = await signInRig({ full: true });
     const headers = r.bearer(await r.tokenOf(await r.registerPhone()));
     expect((await r.call("/api/v1/admin/code-host", { headers })).status).toBe(200);
     const far = await r.call("/api/v1/admin/code-host-sign-in", { headers, body: { provider: "github" } });
     expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
+    const value = await r.call("/api/v1/environments/value", { headers, body: { secret: "openai", value: "fixture-value-1", replace: false } });
+    expect([value.status, value.json().error]).toEqual([403, NOT_SERVED]);
   });
 
   it("keeps the local-always routes off the listener, and the localhost page still serves them", async () => {
@@ -762,7 +764,7 @@ describe("remote.full on", () => {
       const far = await r.call(`/api/v1/admin/${path}`, { method: body === undefined ? "GET" : "POST", body });
       expect([far.status, far.json().error], path).toEqual([403, NOT_SERVED]);
     }
-    for (const [path, method] of [["", "GET"], ["/challenge", "POST"], ["/sign", "POST"], ["/change", "POST"]] as const) {
+    for (const [path, method] of [["", "GET"], ["/challenge", "POST"], ["/sign", "POST"], ["/change", "POST"], ["/value", "POST"]] as const) {
       const far = await r.call(`/api/v1/environments${path}`, { method, ...(method === "POST" ? { body: {} } : {}) });
       expect([far.status, far.json().error], path).toEqual([403, NOT_SERVED]);
     }
@@ -1290,6 +1292,7 @@ describe("what stays on the Mac", () => {
     }
     for (const id of ["remote-setup", "passkey-replace", "remote-enroll", "linear-key-remove"]) expect((await r.challenge({ kind: "admin", action: { id } })).status, id).toBe(400);
     expect((await r.challenge({ kind: "admin", action: { id: "linear-key-set", digest: "a".repeat(64) } })).status).toBe(400);
+    expect((await r.challenge({ kind: "admin", action: { id: "secret-value-set", name: "openai", digest: "a".repeat(64), replace: false } })).status).toBe(400);
     for (const action of [LINEAR_CONNECT, LINEAR_DISCONNECT]) expect((await r.challenge({ kind: "admin", action })).status, action.id).toBe(400);
     expect(await r.state()).toEqual(before);
   });
@@ -2190,7 +2193,7 @@ const CLOSED_TO_APP = [
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss", "postMisuseSettle",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
   "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSboms", "getSbomDocument", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
-  "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
+  "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange", "postEnvironmentValue",
   "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };

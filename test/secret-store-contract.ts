@@ -142,6 +142,13 @@ export const SECRET_STORE_CASES: readonly SecretStoreCase[] = [
       expect(await store.write("a", C)).toEqual({ replaced: true });
       expect(await store.read("a")).toBe(C);
       await expectSecrets(world, { a: C, b: B });
+      // A caller that says whether it replaces a value is refused when that does not fit.
+      await expect(store.write("a", A, false)).rejects.toThrow("a value is stored under a already");
+      await expect(store.write("c", A, true)).rejects.toThrow("no value is stored under c");
+      await expectSecrets(world, { a: C, b: B });
+      expect(await store.write("a", A, true)).toEqual({ replaced: true });
+      expect(await store.write("c", C, false)).toEqual({ replaced: false });
+      await expectSecrets(world, { a: A, b: B, c: C });
     },
   },
   {

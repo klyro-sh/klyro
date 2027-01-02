@@ -3,6 +3,7 @@ import { commandText, safeText } from "../../../../src/text";
 import { argsSay, type BindingRow, type ChallengeAnswer, type CommandFields, type CommandRow, commandSays, type EntryRow, type EnvironmentsView, PLACE_KINDS, PLACE_WORDS, type PlaceKind, saysOf, type SecretFields, type SignedChange, type SignedContent, type UnsignedChange } from "../../../../src/web/shared-environments";
 import { api, ApiError } from "../../api";
 import { dayOf } from "../../day";
+import { canDigest } from "../../signed-config";
 import { visibleLine } from "../../visible-text";
 
 const PATH = "/api/environments";
@@ -16,7 +17,7 @@ export interface Asked {
 export type Challenge = ChallengeAnswer & { readonly options: unknown };
 
 /** An answer of the reads and the changes; `api` gives {} for a success that is not Klyro's JSON. */
-function viewOf(answer: Partial<EnvironmentsView> | null): EnvironmentsView {
+export function viewOf(answer: Partial<EnvironmentsView> | null): EnvironmentsView {
   if (typeof answer?.version !== "string" || !Array.isArray(answer.environments) || !Array.isArray(answer.bindings)) throw new Error(NOT_KLYRO);
   return answer as EnvironmentsView;
 }
@@ -44,6 +45,13 @@ export const PLAIN = { autoComplete: "off", autoCapitalize: "none", spellCheck: 
 
 /** Whether the page can ask for a signature: the Mac has a passkey that can be read. */
 export const canSign = ({ passkey }: EnvironmentsView): boolean => passkey === "registered";
+
+/** Whether the page can store a value: it can sign one, and knows the names that have one, so that none is replaced unseen. */
+export const canStore = (view: EnvironmentsView): boolean => canSign(view) && canDigest() && view.stored !== undefined;
+
+/** The environments in which an entry or a broker command uses a secret, whether it counts or not. */
+export const environmentsWith = ({ environments }: EnvironmentsView, secret: string): string[] =>
+  environments.filter(({ secrets, commands }) => secrets.some((entry) => entry.secret === secret) || commands.some(({ variables }) => variables.some((v) => v.secret === secret))).map(({ name }) => name);
 
 /** The variable the form proposes for a secret's name. */
 export function variableOf(secret: string): string {

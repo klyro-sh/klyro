@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandRow, EntryRow, EnvironmentsView, SignedContent } from "../../src/web/shared-environments";
 import { App, viewFor } from "./App";
 import { type Call, fail, at, stubFetch } from "./test-fetch";
-import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { dismissed, removePasskey, stubPasskey, stubStorage } from "./test-passkey";
 import { choose, chosen, optionsOf } from "./test-select";
 import css from "./views/environments.css?raw";
 import { variableOf } from "./views/environments/words";
@@ -111,7 +111,8 @@ describe("the Environments page", () => {
     expect(second).toContain("*.maps.example.com any subdomain");
     expect(second).toContain("X-Key: …");
     expect(second).toContain("Does not count the signature does not verify");
-    expect(second).toContain("No value is stored under this name. Store it in a terminal: klyro secret set maps");
+    expect(second).toContain("No value is stored under maps. Store a value");
+    expect(main().queryByText(/klyro secret set/)).toBeNull();
     expect(prod.getByText("Portal").title).toBe(TRACK);
     expect(within(screen.getByRole("region", { name: "test" })).getByText("acme/app")).toBeTruthy();
     const rows = within(screen.getByRole("region", { name: "Bindings" })).getAllByRole("listitem").map((li) => li.querySelector(".environments-body")?.textContent);
@@ -322,7 +323,7 @@ describe("a signed change", () => {
     await show();
     await press(button("Add a secret to prod"));
     const form = screen.getByRole("form", { name: "Add a secret to prod" });
-    expect(form.textContent).toContain("Never put the key itself here. Store it with klyro secret set <name> in a terminal.");
+    expect(form.textContent).toContain("Never put the key itself here: this form does not ask for it. “Store a value” on this page puts it in the secret store.");
     expect(within(form).getAllByRole("textbox").map((f) => document.querySelector(`label[for="${f.id}"]`)?.textContent)).toEqual(["Name", "Add to Hosts", "Header", "Prefix", "Variable"]);
   });
 });
@@ -532,14 +533,15 @@ describe("an environment that holds broker commands", () => {
     expect(test.queryByText(/^Programs Klyro runs/)).toBeNull();
   });
 
-  it("shows how to store a secret once per command, also one with no entry, and not when the store cannot be listed", async () => {
+  it("offers to store a secret once per command, also one with no entry, and not when the store cannot be listed", async () => {
     await show(WITH);
-    expect(within(row("report")).getAllByText("klyro secret set warehouse")).toHaveLength(1);
-    expect(within(row("report")).queryByText("klyro secret set mail")).toBeNull();
+    expect(within(row("report")).getAllByRole("button", { name: /^Store a value/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Store a value: warehouse, for report in prod"]);
+    await press(button("Store a value: warehouse, for report in prod"));
+    expect(screen.getByRole("region", { name: "Store a value" }).textContent).toContain("The value of the secret warehouse.");
     cleanup();
     const { stored: _stored, ...unlisted } = WITH;
     await show(unlisted);
-    expect(screen.queryByText(/klyro secret set/)).toBeNull();
+    expect(within(row("report")).queryByText(/No value is stored|klyro secret set/)).toBeNull();
   });
 
   it("shows arguments that differ as items that differ, in the list and in the dialog", async () => {
@@ -1030,6 +1032,204 @@ describe("text and focus", () => {
     routes[`POST ${CHANGE}`] = { ...VIEW, environments: [{ name: "prod", secrets: [maps], commands: [] }] };
     await press(dialog().getByRole("button", { name: "Remove" }));
     expect(screen.queryByRole("button", { name: "Remove: openai in prod" })).toBeNull();
+  });
+});
+
+describe("a secret's value", () => {
+  const MARK = "marker-value-0042!";
+  /** Its SHA-256. */
+  const DIGEST = "5bcff469bc7c2949847be971674546a708dba0a39b93701b6fa51aadc65b0515";
+  const VALUE = "/api/environments/value";
+  const CONTENT = (name: string, replace: boolean) => ["/api/admin/sign", { action: { kind: "admin", action: { id: "secret-value-set", name, digest: DIGEST, replace } } }];
+  const SENT = (name: string, replace: boolean) => [VALUE, { secret: name, value: MARK, replace, assertion: { id: "fake-assertion" } }];
+  const UNCLEAR = /It is not clear whether the value was stored/;
+  const form = () => screen.getByRole("region", { name: /^(Store|Replace) a value$/ });
+  const field = () => screen.getByLabelText<HTMLInputElement>("Value");
+  const openTyped = async (name: string) => {
+    await press(button("Store a value"));
+    type("Name", name);
+  };
+  /** Presses the form's button, and waits for what comes of it: the digest is worked out outside React. */
+  const submit = async (label = "Sign and store") => {
+    await press(button(label));
+    await waitFor(() => expect(screen.queryByRole("region", { name: /^(Store|Replace) a value$/ })?.querySelector("[aria-busy]") ?? null).toBeNull());
+  };
+  let kept: Map<string, string>;
+  beforeEach(() => {
+    kept = stubStorage();
+    routes["POST /api/admin/sign"] = { challenge: "v1" };
+    routes[`POST ${VALUE}`] = { ...VIEW, stored: [...(VIEW.stored ?? []), "maps"] };
+  });
+  // The value is never in what the page shows, its address or what the browser keeps.
+  afterEach(() => {
+    expect([document.body.textContent, location.href, ...kept.values(), JSON.stringify({ ...sessionStorage })].join("\n")).not.toContain(MARK);
+  });
+
+  it("stores one for an entry without one: the digest is signed, the value is sent, and the answer shows", async () => {
+    await show();
+    await press(button("Store a value: maps in prod"));
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(document.activeElement).toBe(field());
+    expect([field().type, field().autocomplete, field().closest("form")]).toEqual(["password", "new-password", null]);
+    type("Value", MARK);
+    await submit();
+    expect(posts()).toEqual([CONTENT("maps", false), SENT("maps", false)]);
+    expect(passkey.get).toHaveBeenCalledTimes(1);
+    expect(await main().findByText("The value is stored.")).toBeTruthy();
+    expect(screen.queryByLabelText("Value")).toBeNull();
+    expect(button("Replace the value: maps in prod")).toBeTruthy();
+  });
+
+  it("stores one for a name without an entry, also with no environment yet", async () => {
+    await show({ ...VIEW, environments: [], bindings: [] });
+    await openTyped("fresh");
+    type("Value", MARK);
+    await submit();
+    expect(posts()).toEqual([CONTENT("fresh", false), SENT("fresh", false)]);
+  });
+
+  it.each([
+    ["a refusal", () => fail(403, "no")],
+    ["a 500", () => fail(500, "no")],
+    ["no answer", () => () => new Promise(() => {})],
+  ])("empties the field once the value is sent, with %s", async (_, answer) => {
+    routes[`POST ${VALUE}`] = answer();
+    await show();
+    await press(button("Store a value: maps in prod"));
+    type("Value", MARK);
+    await press(button("Sign and store"));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    await waitFor(() => expect(field().value).toBe(""));
+  });
+
+  it("names every environment that uses the secret before a replacement is signed, by a command too", async () => {
+    const command = { ...mailer, why: "it is not signed", variables: [{ variable: "OPENAI", secret: "openai" }] };
+    await show({ ...VIEW, environments: [VIEW.environments[0], { name: "test", secrets: [], commands: [command] }, { name: "spare", secrets: [], commands: [] }] });
+    await press(button("Replace the value: openai in prod"));
+    expect(form().textContent).toContain("The value of today is lost, and Klyro cannot give it back. These environments use this secret: prod, test.");
+    expect(posts()).toEqual([]);
+    type("Value", MARK);
+    await submit("Sign and replace");
+    expect(posts()).toEqual([CONTENT("openai", true), SENT("openai", true)]);
+    expect(await main().findByText("The value is replaced.")).toBeTruthy();
+  });
+
+  it("turns into a replacement for a typed name that has a value", async () => {
+    await show();
+    await openTyped("mai");
+    expect(form().textContent).not.toContain("lost");
+    type("Name", "mail");
+    expect(form().textContent).toContain("The value of today is lost, and Klyro cannot give it back. No environment uses this secret.");
+    expect(posts()).toEqual([]);
+    type("Value", MARK);
+    await submit("Sign and replace");
+    expect(posts()).toEqual([CONTENT("mail", true), SENT("mail", true)]);
+  });
+
+  it.each([
+    ["a name with a capital", "Wrong-Name", MARK, /a secret's name is 1 to 63 lowercase letters/],
+    ["a name of Klyro's own", "klyro-push-zz", MARK, /one of Klyro's own/],
+    ["a short value", "fresh", "short-zz", /a secret's value is one line of 12 to 8192/],
+    ["a value with a space at its end", "fresh", "ends-with-a-space ", /a secret's value is one line of 12 to 8192/],
+  ])("sends nothing for %s, and shows the rule without what was typed", async (_, name, typed, rule) => {
+    await show();
+    await openTyped(name);
+    type("Value", typed);
+    await submit();
+    expect(within(form()).getByText(rule)).toBeTruthy();
+    for (const text of [name, typed.trim()]) expect(form().textContent).not.toContain(text);
+    expect(posts()).toEqual([]);
+  });
+
+  it("does not follow the page's own poll, and after a 409 goes on from a new read with the other replace", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await show();
+    await press(button("Store a value: maps in prod"));
+    type("Value", MARK);
+    routes["GET /api/environments"] = { ...VIEW, stored: ["maps"] };
+    // The page puts a read off while the owner is in a field.
+    act(() => button("Cancel").focus());
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(reads()).toBe(2);
+    routes[`POST ${VALUE}`] = fail(409, "a value is stored under maps already");
+    await submit();
+    expect(posts()[1]).toEqual(SENT("maps", false));
+    expect(reads()).toBe(3);
+    expect(form().textContent).toContain("Nothing was stored: a value is stored under maps already");
+    expect(form().textContent).toContain("These environments use this secret: prod.");
+    expect(form().textContent).not.toMatch(UNCLEAR);
+    expect(field().value).toBe("");
+    type("Value", MARK);
+    await submit("Sign and replace");
+    expect(posts().slice(2)).toEqual([CONTENT("maps", true), SENT("maps", true)]);
+  });
+
+  it.each([
+    ["a 500", () => fail(500, "broken"), true],
+    ["a lost connection", () => lost, true],
+    ["a 400", () => fail(400, "broken"), false],
+    ["a 403", () => fail(403, "broken"), false],
+  ])("says whether it is clear that nothing was stored after %s", async (_, answer, unclear) => {
+    routes[`POST ${VALUE}`] = answer();
+    await show();
+    await press(button("Store a value: maps in prod"));
+    type("Value", MARK);
+    await submit();
+    expect(within(form()).getByRole("alert").textContent).toMatch(unclear ? UNCLEAR : /^Nothing was stored: broken$/);
+  });
+
+  it("keeps the field after a cancelled prompt or a refused challenge, and drops it when the form closes", async () => {
+    await show();
+    await press(button("Store a value: maps in prod"));
+    type("Value", MARK);
+    passkey.get.mockRejectedValueOnce(dismissed());
+    await submit();
+    expect(within(form()).getByRole("alert").textContent).toBe("The passkey prompt was closed or timed out. Nothing was stored.");
+    routes["POST /api/admin/sign"] = fail(403, "no challenge");
+    await submit();
+    expect(within(form()).getByRole("alert").textContent).toBe("Nothing was stored: no challenge");
+    expect(field().value).toBe(MARK);
+    expect(posts().filter(([path]) => path === VALUE)).toEqual([]);
+    await press(button("Cancel"));
+    expect(document.activeElement).toBe(button("Store a value: maps in prod"));
+    await press(button("Store a value: maps in prod"));
+    expect(field().value).toBe("");
+  });
+
+  it("sends nothing when the form was closed while the prompt was open", async () => {
+    let answer = (_: unknown) => {};
+    passkey.get.mockReturnValueOnce(new Promise((resolve) => void (answer = resolve)));
+    await show();
+    await press(button("Store a value: maps in prod"));
+    type("Value", MARK);
+    await press(button("Sign and store"));
+    await waitFor(() => expect(passkey.get).toHaveBeenCalled());
+    await press(button("Cancel"));
+    await act(async () => answer({ toJSON: () => ({ id: "fake-assertion" }) }));
+    expect(posts().filter(([path]) => path === VALUE)).toEqual([]);
+  });
+
+  it("names the command in the form of a secret while the page can store no value", async () => {
+    const { stored: _stored, ...unlisted } = VIEW;
+    await show(unlisted);
+    await press(button("Add a secret to prod"));
+    expect(screen.getByRole("form", { name: "Add a secret to prod" }).textContent).toContain("this form does not ask for it. Store it with klyro secret set <name> in a terminal.");
+  });
+
+  it("has no button for a name of Klyro's own", async () => {
+    await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...openai, secret: "klyro-push-google" }, { ...openai, secret: "klyro-push-zz" }], commands: [] }], stored: ["klyro-push-google"] });
+    expect(screen.queryByRole("button", { name: /value: klyro-push-/ })).toBeNull();
+  });
+
+  it.each(["no passkey", "no crypto.subtle", "a store that cannot be listed"])("turns the buttons off with %s, and shows the command", async (why) => {
+    const { stored: _stored, ...unlisted } = VIEW;
+    if (why === "no crypto.subtle") vi.stubGlobal("crypto", {});
+    await show(why === "no passkey" ? { ...VIEW, passkey: "missing" } : why === "no crypto.subtle" ? VIEW : unlisted);
+    const buttons = screen.getAllByRole<HTMLButtonElement>("button", { name: /^(Store a|Replace the) value/ });
+    expect(buttons).toHaveLength(why === "a store that cannot be listed" ? 1 : 3);
+    expect(buttons.every((b) => b.disabled)).toBe(true);
+    expect(main().getByText("klyro secret set <name>")).toBeTruthy();
+    if (buttons.length === 3) expect(main().getByText("klyro secret set maps")).toBeTruthy();
   });
 });
 

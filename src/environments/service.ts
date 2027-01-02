@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
 import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
-import { Refusal } from "../refusal.js";
-import type { SecretStore } from "../secret-store/store.js";
+import { InvalidRequest, Refusal } from "../refusal.js";
+import { checkOwnersSecretName, checkReplace, checkSecretValue, type SecretStore } from "../secret-store/store.js";
 import { type BindingRow, type ChallengeAnswer, type CommandRow, commandSays, type EntryRow, type EnvironmentsView, saysOf, type SignedChange, type SignedContent, type Standing, type UnsignedChange } from "../web/shared-environments.js";
 import { type BindingTarget, normalHosts, normalVariables, targetOf, trackOf } from "./model.js";
 import {
@@ -25,8 +26,8 @@ import {
 /**
  * What the localhost page does with the environments (SPEC "Environments"):
  * it reads them, asks the owner's passkey for each change that gives a worker
- * more, and makes the changes that need no signature. No value of a secret is
- * read here.
+ * more, makes the changes that need no signature, and stores the value the
+ * owner typed for a secret. No stored value is read here.
  */
 
 export type { BindingRow, CommandRow, EntryRow, EnvironmentsView, SignedChange, SignedContent, UnsignedChange } from "../web/shared-environments.js";
@@ -43,7 +44,7 @@ export type EnvironmentSigner = Pick<Signer, "environmentOptions" | "verifyEnvir
 
 export interface EnvironmentsServiceDeps {
   readonly store: EnvironmentStore;
-  readonly secrets: Pick<SecretStore, "list">;
+  readonly secrets: Pick<SecretStore, "list" | "write">;
   readonly passkeys: PasskeyStore;
   readonly clock: Clock;
   /** Klyro's log. */
@@ -58,7 +59,25 @@ export class ReadAfterChangeError extends Error {
   }
 }
 
-/** Why a read failed. Any other error's text may repeat the file, so only its code or name is kept. */
+/** The store failed while it wrote a value, so nobody can tell whether it is there. The text is fixed, since the store's own may repeat the value; the service has logged the error's code. */
+export class ValueUnclearError extends Error {
+  constructor() {
+    super("Klyro cannot tell whether the value was stored; `klyro secret list` in a terminal shows the names");
+    this.name = "ValueUnclearError";
+  }
+}
+
+/** A value the owner typed for a secret. `replace` says that they saw one stored under the name. */
+export interface TypedValue {
+  readonly secret: string;
+  readonly value: string;
+  readonly replace: boolean;
+}
+
+/** Whether an error is one of Klyro's own refusals, whose text repeats no value. */
+const isRefusal = (error: unknown): boolean => error instanceof Refusal || error instanceof InvalidRequest;
+
+/** Why a read or a write failed. Any other error's text may repeat the file or a value, so only its code or name is kept. */
 function reasonOf(error: unknown): string {
   if (error instanceof EnvironmentsUnreadable) return error.reason;
   if (error instanceof Error) return (error as NodeJS.ErrnoException).code ?? error.name;
@@ -147,6 +166,40 @@ export class EnvironmentsService {
     else if (change.kind === "bind-none") await store.bindNone(trackOf(change.track));
     else await store.unbind(targetOf(change.target, change.name));
     return this.viewAfter();
+  }
+
+  /**
+   * Stores the value the owner typed. `signed` checks the passkey's signature
+   * over the name, the value's SHA-256 in lowercase hex and `replace`, and
+   * comes after every other refusal, so that none of them uses up a challenge.
+   */
+  async storeValue({ secret, value, replace }: TypedValue, signed: (digest: string) => Promise<void>): Promise<EnvironmentsView> {
+    checkOwnersSecretName(secret);
+    checkSecretValue(value);
+    checkReplace(secret, (await this.storedNames()).includes(secret), replace);
+    await this.needPasskey();
+    // Worked out here, from the value that is stored: a signature for one value stores no other.
+    await signed(createHash("sha256").update(value).digest("hex"));
+    try {
+      // The store checks `replace` again as it writes: a terminal may have stored a value since.
+      await this.deps.secrets.write(secret, value, replace);
+    } catch (error) {
+      if (isRefusal(error)) throw error;
+      this.deps.log?.(`Klyro cannot tell whether a secret's value was stored: ${reasonOf(error)}`);
+      throw new ValueUnclearError();
+    }
+    return this.viewAfter();
+  }
+
+  /** The names the secret store has, or a refusal without what an error that is not Klyro's says. */
+  private async storedNames(): Promise<string[]> {
+    try {
+      return await this.deps.secrets.list();
+    } catch (error) {
+      if (isRefusal(error)) throw error;
+      this.deps.log?.(`No secret's value was stored, since the secret store cannot be listed: ${reasonOf(error)}`);
+      throw new Refusal("the secret store cannot be listed, so nothing was stored");
+    }
   }
 
   /** The view after a write. When it cannot be read, only Klyro's log says why. */

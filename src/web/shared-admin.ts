@@ -734,6 +734,8 @@ export type AdminAction =
   /** Stores the Linear API key whose SHA-256, in lowercase hex, is `digest`: the value itself is never signed. On the localhost page only, as the next. */
   | { readonly id: "linear-key-set"; readonly digest: string }
   | { readonly id: "linear-key-remove" }
+  /** Stores the value whose SHA-256, in lowercase hex, is `digest` under a secret's name; `replace` is whether one is stored there, which is then lost. On the localhost page only. */
+  | { readonly id: "secret-value-set"; readonly name: string; readonly digest: string; readonly replace: boolean }
   | LinearConnectionAction
   /** Starts the runtime's own sign-in, or with `sessions` that of Klyro's own sessions on it. On the localhost page only. */
   | { readonly id: "runtime-sign-in"; readonly runtime: string; readonly sessions: boolean }
@@ -784,6 +786,8 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return "klyro linear key set";
     case "linear-key-remove":
       return "klyro linear key remove";
+    case "secret-value-set":
+      return `klyro secret set ${quote(action.name)}`;
     case "linear-connect":
       return `klyro linear connect ${action.mapping.prefix} ${action.mapping.repo}`;
     case "linear-disconnect":

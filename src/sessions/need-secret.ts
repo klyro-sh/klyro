@@ -12,7 +12,7 @@ import { withLock } from "../lock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
 import type { StoredSecretCheck } from "../secret-store/outgoing.js";
-import { checkSecretName } from "../secret-store/store.js";
+import { checkSecretName, PUSH_PREFIX } from "../secret-store/store.js";
 import { LINE_END } from "../text.js";
 import { secretRequest } from "./need-secret-text.js";
 import { covers, type ReadySources, type SecretWanted, secretReadiness } from "./secret-readiness.js";
@@ -25,8 +25,6 @@ import { covers, type ReadySources, type SecretWanted, secretReadiness } from ".
 /** The most requests of one ticket, whatever became of them. */
 const MAX_REQUESTS = 5;
 const MAX_WHY = 300;
-/** Klyro keeps the owner's push keys under these names. */
-const PUSH_PREFIX = "klyro-push-";
 
 /** What `Inbox.answer` checks an answer to a request with. */
 export function secretRequestGate({ look, ...sources }: ReadySources & { readonly look: StoredSecretCheck["look"] }): SecretRequestGate {

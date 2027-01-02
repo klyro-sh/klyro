@@ -231,7 +231,7 @@ flowchart LR
   - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); `src/sessions/session-secrets.ts` gives a worker the one of its track or repo.
   - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places; `src/broker.ts` runs one.
-  - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
+  - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, the changes that need no signature, and the store of a secret's value the owner typed.
   - `store.ts`: the store, which checks each entry's, broker command's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
 - `src/findings.ts`: The findings store.
@@ -589,7 +589,7 @@ flowchart LR
   - `src/places.ts`: the navigation's places, with those only the localhost page has.
   - `src/run-action.ts`: the route each of the owner's actions calls.
   - `src/session.ts`: the sign-in token on the localhost page and the Tailscale page (the only file that touches it).
-  - `src/signed-config.ts`: the passkey-signed config change.
+  - `src/signed-config.ts`: the passkey-signed config change, and the digest signed in the place of a key or a secret's value.
   - `src/theme.ts`: the theme logic.
   - `src/tokens.css`: the design tokens.
   - `src/unsaved.ts`: the number of unsaved changes in Settings, and the question before a move that would lose them.
@@ -600,7 +600,7 @@ flowchart LR
   - `src/views/RuntimeSignIn.tsx`: the page that signs in to an AI runtime in a terminal.
   - `src/views/SignIn.tsx`: the sign-in screen.
   - `src/views/SignInRun.tsx`: one sign-in in a terminal, from the press on "Sign in" to what came of it, which the two sign-in pages share.
-  - `src/views/environments/`: the Environments page's forms, dialogs and words.
+  - `src/views/environments/`: the Environments page's forms, dialogs and words; `ValueForm.tsx` there is the one form that takes a secret's value.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
     - `SearchField.tsx`: the Board's search field, its keys and the line that says how much it found.

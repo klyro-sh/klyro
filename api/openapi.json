@@ -4112,6 +4112,46 @@
           }
         }
       }
+    },
+    "/environments/value": {
+      "post": {
+        "operationId": "postEnvironmentValue",
+        "summary": "Store a secret's value in the secret store, or replace it, as `klyro secret set` does; needs the Mac's passkey registered first and its signature over the name, the value's SHA-256 and `replace`; answers no value",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentValueRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environments"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4506,6 +4546,36 @@
             },
             "required": [
               "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "secret-value-set"
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,62}$",
+                "description": "The name the value is stored under"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The SHA-256 of the value in lowercase hex, never the value"
+              },
+              "replace": {
+                "type": "boolean",
+                "description": "Whether it replaces the value that is stored under the name"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "digest",
+              "replace"
             ],
             "additionalProperties": false
           },
@@ -8095,6 +8165,37 @@
           }
         ],
         "description": "A change that needs no signature"
+      },
+      "EnvironmentValueRequest": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "The name the value is stored under"
+          },
+          "value": {
+            "type": "string",
+            "description": "The value, stored as it is: one line of 12 to 8192 printable ASCII characters, with no space at either end"
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Whether a value is stored under the name already, which this one replaces; 409 when it is not so"
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "secret",
+          "value",
+          "replace"
+        ],
+        "additionalProperties": false
       },
       "Environments": {
         "type": "object",

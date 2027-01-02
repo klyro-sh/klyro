@@ -9,7 +9,7 @@ import { type Env, resolvePaths } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { DEFAULT_TEMP_ROOTS, PROGRAM_FOLDERS, safeCommand, safePath, sessionWritableRoots } from "../runtime-command.js";
 import { AGE_PRIVATE_KEY, cannotTell, type Keychain, openKeychain } from "./keychain.js";
-import { checkSecretName, checkSecretValue, isSecretValue, type KeyRotation, SECRET_NAME, type SecretStore } from "./store.js";
+import { checkReplace, checkSecretName, checkSecretValue, isSecretValue, type KeyRotation, SECRET_NAME, type SecretStore } from "./store.js";
 
 /**
  * The first secret store (SPEC "The secret store"): one file SOPS encrypts to
@@ -156,15 +156,16 @@ export class SopsAgeStore implements SecretStore {
     });
   }
 
-  async write(name: string, value: string): Promise<{ readonly replaced: boolean }> {
+  async write(name: string, value: string, replace?: boolean): Promise<{ readonly replaced: boolean }> {
     checkSecretName(name);
     checkSecretValue(value);
     return this.locked(async () => {
       const current = await this.current();
       const tools = await this.tools();
       const values = current === undefined ? new Map<string, string>() : await this.open(tools, current);
-      const recipient = current?.recipient ?? (await this.makeKey(tools));
       const replaced = values.has(name);
+      if (replace !== undefined) checkReplace(name, replaced, replace);
+      const recipient = current?.recipient ?? (await this.makeKey(tools));
       await this.save(tools, recipient, values.set(name, value));
       return { replaced };
     });

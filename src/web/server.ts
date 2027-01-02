@@ -47,7 +47,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
-import { type EnvironmentsService, ReadAfterChangeError } from "../environments/service.js";
+import { type EnvironmentsService, ReadAfterChangeError, ValueUnclearError } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -91,7 +91,7 @@ import type {
   runtimeSignInBody,
   signedBody,
 } from "./schemas-admin.js";
-import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
+import type { environmentChallengeBody, environmentChangeBody, environmentSignBody, environmentValueBody } from "./schemas-environments.js";
 import type { SbomPages } from "./sboms-view.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
@@ -429,8 +429,8 @@ export function errorAnswer(error: unknown): { readonly status: number; readonly
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
   if (error instanceof InvalidRequest) return { status: 400, message: error.message };
-  // No refusal: the change was made, and the environments' service has logged why they cannot be read.
-  if (error instanceof ReadAfterChangeError) return { status: 500, message: error.message };
+  // No refusal: the change was made, or may have been, and the environments' service has logged why.
+  if (error instanceof ReadAfterChangeError || error instanceof ValueUnclearError) return { status: 500, message: error.message };
   if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof ChangeRefError || error instanceof RoleError) {
     return { status: 400, message: error.message.replace(/^[^:]*config: /, "") };
   }
@@ -758,7 +758,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       return { registered: true };
     },
-    ...environmentHandlers(deps, none),
+    ...environmentHandlers(deps, none, strictChecks(deps.signer, mode.signed).signedStrictly),
     ...adminHandlers(deps, mode),
   };
   return handlers;
@@ -770,8 +770,8 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
  * registered. When the environments cannot be read after a change, the service
  * has logged the reason (`ReadAfterChangeError`) and the server only answers.
  */
-function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
-  if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
+function environmentHandlers({ environments, signer }: Handling, none: RouteHandler, signedStrictly: StrictCheck): Handlers {
+  if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none, postEnvironmentValue: none };
   return {
     getEnvironments: async () => environments.view(),
     postEnvironmentChallenge: async ({ body }) => {
@@ -783,6 +783,11 @@ function environmentHandlers({ environments, signer }: Handling, none: RouteHand
       return environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer);
     },
     postEnvironmentChange: async ({ body }) => environments.change((body as z.infer<typeof environmentChangeBody>).change),
+    postEnvironmentValue: async ({ body }) => {
+      const { assertion, ...typed } = body as z.infer<typeof environmentValueBody>;
+      const { secret: name, replace } = typed;
+      return environments.storeValue(typed, (digest) => signedStrictly({ kind: "admin", action: { id: "secret-value-set", name, digest, replace } }, assertion, "storing a secret's value"));
+    },
   };
 }
 
@@ -921,6 +926,28 @@ function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>)
 /** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed, and it answers that nothing was checked. */
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<boolean>;
 
+/** Checks that `assertion` signs exactly `action`, and refuses while no passkey is registered. */
+type StrictCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
+
+/** The checks of a key or action that weakens a safety check: it needs a passkey to exist first, since until then a local process could change it with nothing asked. */
+function strictChecks(signer: Signer, signed: SignedCheck): { readonly needPasskey: (what: string) => Promise<void>; readonly signedAdmin: SignedCheck; readonly signedStrictly: StrictCheck } {
+  const needPasskey = async (what: string): Promise<void> => {
+    if (!(await signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
+  };
+  const signedAdmin: SignedCheck = async (action, assertion, what) => {
+    await needPasskey(what);
+    return signed(action, assertion, what);
+  };
+  return {
+    needPasskey,
+    signedAdmin,
+    // Refused too when the passkey went after the first look, so that nothing was checked.
+    signedStrictly: async (action, assertion, what) => {
+      if (!(await signedAdmin(action, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+    },
+  };
+}
+
 /**
  * The admin routes: Health, Improve, Activity, SBOMs, and the config rows, the config file, Passkey
  * and Remote access of Settings. All are local-only or local-always.
@@ -948,18 +975,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       throw error;
     }
   };
-  // A key or action that weakens a safety check needs a passkey to exist first: until then a local process could change it with nothing asked.
-  const needPasskey = async (what: string): Promise<void> => {
-    if (!(await deps.signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
-  };
-  const signedAdmin: SignedCheck = async (action, assertion, what) => {
-    await needPasskey(what);
-    return signed(action, assertion, what);
-  };
-  /** The same, refused too when the passkey went after the first look, so that nothing was checked. */
-  const signedStrictly = async (action: SignedAction, assertion: Assertion | undefined, what: string): Promise<void> => {
-    if (!(await signedAdmin(action, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
-  };
+  const { needPasskey, signedAdmin, signedStrictly } = strictChecks(deps.signer, signed);
   const log = deps.log ?? toStandardError;
   // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
   const clientRows = async (): Promise<ClientRow[] | undefined> => {
