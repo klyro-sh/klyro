@@ -3311,7 +3311,9 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1206 | [Asking for a secret](#asking-for-a-secret): the value typed on the local page, and a form filled in from the request |
 | klyro-sh/klyro#1207 | [Asking for a secret](#asking-for-a-secret): the clerk starts the worker again, tells it, or holds its ticket, without the manager |
 | klyro-sh/klyro#1208 | [Asking for a secret](#asking-for-a-secret): a `klyro worker ask` that asks for a value in words is refused |
-| klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
+| klyro-sh/klyro#333 | [Audit](#audit), built: the log, the runs of broker commands in it, and `klyro secret audit`, which prints them |
+| klyro-sh/klyro#1259 | [Audit](#audit): the uses of secrets by the egress proxy, in the same log |
+| klyro-sh/klyro#1258 | [Audit](#audit): the page that shows the log, and the misuses of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
 | klyro-sh/klyro#1200 | The `secret store` and `egress proxy` checks of `klyro doctor`, built: whether [the secret store](#the-secret-store) opens, and whether [the egress proxy](#the-egress-proxy) answers for its sessions, with a certificate limited to their hosts |
 | klyro-sh/klyro#335 | [The secret store](#the-secret-store): the contract test suite that every store passes (`test/secret-store-contract.ts`), and an in-memory store for other tests (`test/fake-secret-store.ts`) |
@@ -3337,6 +3339,7 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
   `klyro secret search <owner/repo>` looks for every stored value in the whole history of a GitHub repository (**Stored secrets** in "[Quality gate](#quality-gate)").
   A key can look like `owner/repo`, so what is typed there is compared with the stored values before it goes to GitHub or names a folder, and a refusal does not repeat it.
   `klyro secret misuse` lists the recorded misuses of placeholders, and `klyro secret misuse settle <session>` removes a session's ("Misuse" in [Injection](#injection)); neither reads the store.
+  `klyro secret audit [--secret <name>] [--since <when>]` prints the runs of broker commands that got a secret ([Audit](#audit)); it does not read the store either, takes those two options and nothing else, and repeats nothing that it refuses.
   What is typed after `klyro secret misuse` may be a value by mistake, so only the name of a worker's session is taken, and nothing else is repeated or logged.
   `set` asks at a prompt that shows nothing, or reads standard input when it is not a terminal.
   Only the owner runs them: the command itself, the guard and the workers' deny rules each refuse a Klyro session.
@@ -4027,6 +4030,9 @@ A place has one of these kinds, each a pattern over the whole text the worker gi
   - One run at a time for each session; a second call is refused and waits for nobody.
   - One read of the secret store, for at most 30 seconds.
     An error of it is not repeated, and a secret without a value is a refusal that names the secret.
+  - Recorded: a line in the log of [Audit](#audit) before the start, and one when the run is over.
+    When the first cannot be written within 2 seconds, the command refuses and starts nothing, so no run goes without a trace.
+    When only the second cannot, the worker still gets its result.
   - By its path as signed, without a shell, in a process group of its own, with an empty standard input.
     Right before the start Klyro looks once more whether that path still leads to the file that the checks looked at, neither replaced nor written to since, and refuses when it does not.
     A place becomes its prefix with the worker's text right after it, as one argument.
@@ -4126,8 +4132,35 @@ Planned: the owner types the value on the local page, and signs an entry filled 
 
 ### Audit
 
-Every injection and every broker run is recorded: time, session, ticket, secret name, host, method, path without the query, and outcome.
-Never a value.
+The owner can see what workers did with their secrets, in `secrets-audit.jsonl` in the state folder (`src/egress/audit.ts`).
+The log, the runs of broker commands in it and the command that prints them are built.
+klyro-sh/klyro#1259 adds the uses by the egress proxy, each with its host, method, path without the query and outcome, and klyro-sh/klyro#1258 a page.
+Misused placeholders have a record of their own ("Misuse" in [Injection](#injection)), which the log does not copy.
+
+- **The file** has one JSON object per line, is owner-only, and is appended and cut under `secrets-audit.jsonl.lock`.
+  No session may read or edit it, and no line holds a value, an argument or output of a program, or a path.
+  Every line has a `kind`:
+  - `run`: `at`, `run` (a random id), `session`, `ticket`, `command` and `secrets`, the names, each once.
+  - `end`: `at`, `run`, `session` and `outcome`, which is the exit code, `ended` when Klyro ended the program, or `not-started` when it never ran.
+  - `cut`: `lines`, how many lines were removed so far to keep the file small, and `sessions`, the 50 sessions that lost the most, each with its number.
+    There is one at most, as the first line.
+- **A run of a broker command** gets its `run` line once its secrets were read and right before Klyro's last look at the program's file, and its `end` line once the program is over and nothing of its group is left, or once the command gives up before the start.
+  Each waits at most 2 seconds for the lock.
+  A line is checked before it is written as a read checks it, so no run starts whose line `klyro secret audit` could not print.
+  Without the `run` line nothing starts; a lost `end` line changes nothing for the worker.
+  A call that is refused before its `run` line leaves no line, since no program got a secret.
+- **The size.**
+  When the file is over 8 MiB after an append, it is cut to 4 MiB or less and written atomically.
+  Lines that cannot be read and every `end` without its `run` go first.
+  Then the oldest run of the session whose lines take the most bytes goes, with its `end`, again and again, so a worker that floods the log removes its own lines and not those of others.
+  Each removed line counts in `cut`.
+  A cut that fails is tried again after the next append, and refuses no run.
+- **The command.**
+  `klyro secret audit` prints each run on a line: when it started, the secrets, the ticket, the session, the command, and `exit <code>`, `ended by Klyro`, `did not start` or `no end recorded`.
+  The last one also stands while the program runs, and after a SIGKILL of `klyro worker run`.
+  `--secret <name>` keeps the runs with that secret, and `--since <when>` those that started then or later: a number of hours or days from 1 to 99999 (`24h`, `7d`), a date (`2026-12-30`, from 00:00 UTC) or a time with `Z`.
+  After the runs, and with an option too, it says how many lines were removed and from which sessions, and how many cannot be read.
+  A log that cannot be opened is a refusal that quotes nothing of it.
 
 ### Known limits
 
@@ -7360,6 +7393,8 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   Losing it repeats some events, and a ticket the clerk held for a merge approval stays held until the owner sets it back to `klyro:review`.
 - `misuse.json`: the misused placeholders of secrets, per session (see "Misuse" in [Injection](#injection)).
   Owner-only, changed under `misuse.json.lock` and written atomically; a file that cannot be read or is no valid record is never overwritten.
+- `secrets-audit.jsonl`: the runs of broker commands that got a secret, one JSON line for a run and one for its end (see [Audit](#audit)).
+  Owner-only, appended under `secrets-audit.jsonl.lock`; past 8 MiB it is cut to 4 MiB or less and written atomically.
 - `chat-questions.jsonl`: when a manager's turn was sent back for a question in chat, and its session (see "Managers ask in the inbox").
   About 100 bytes a turn, never pruned yet; the scorecard reads its last 1 MiB.
 - Away mode: `away` (the owner's flag), `last-owner-prompt`, and `sent/` (digests of the messages Klyro typed into each session that the prompt hook has not seen yet, the last 32 at most).
@@ -7509,7 +7544,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   A status line that a repository or a `settings.local.json` sets does not run in Klyro's sessions, and the owner's `padding`, `refreshInterval` and `hideVimModeIndicator` do not apply there.
   `disableAgentView` is always set too: it turns off Claude Code's `/background` and `←`, which move a session into Claude Code's own daemon, where it works on while Klyro sees its tmux window exited and may start a second one.
   Its `Read` and `Edit` deny rules cover `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, git and PyPI credentials, `~/Library/Keychains`, Klyro's config (and with it the GitHub App key, `<config>/github-app.pem`, which the guard also refuses in Bash and file tools, by the default config folder's path and the configured one, from the current folder, through a link to the folder and, on macOS, in any letter case.
-  A manager's or the triage's Bash runs outside the sandbox, so there only the guard, which fails open and matches names, keeps it from the key: a glob, a variable or a script that opens the file gets past it), decisions, `drafts/` (which the guard also refuses in a shell command, in any letter case), passkey, remote keys and serve record, `clerk.json`, `misuse.json`, `sessions/**` (launch records, settings and activity), `sessions.json`, `restore.json` and the sign-in of Klyro's own Codex sessions, `codex-home/auth.json` (which the guard also refuses in a shell command; the rest of that folder stays readable, since a Codex session's commands need parts of it), so no session's file tools read or edit how a session starts; hooks and `klyro worker *` run outside the sandbox and are not bound.
+  A manager's or the triage's Bash runs outside the sandbox, so there only the guard, which fails open and matches names, keeps it from the key: a glob, a variable or a script that opens the file gets past it), decisions, `drafts/` (which the guard also refuses in a shell command, in any letter case), passkey, remote keys and serve record, `clerk.json`, `misuse.json`, `secrets-audit.jsonl`, `sessions/**` (launch records, settings and activity), `sessions.json`, `restore.json` and the sign-in of Klyro's own Codex sessions, `codex-home/auth.json` (which the guard also refuses in a shell command; the rest of that folder stays readable, since a Codex session's commands need parts of it), so no session's file tools read or edit how a session starts; hooks and `klyro worker *` run outside the sandbox and are not bound.
   With `sessions.sandbox.enabled` off, or no sandbox host, these paths, like Klyro's other secrets, have no deny rule, and `checkLaunchRecord` is the only defence.
   Their `Edit` rules also cover `overlaps.json`, which changes only through `klyro overlaps accept`, `holds.json`, which changes only through `klyro ticket status`, the page and a clerk run, `triage-changes.json`, which changes only through `klyro triage follow` (a worker's deny rule `klyro triage*` covers that command, and every other session but the triage's is refused by it), `triage-standing.json`, `triage-trouble.json` and `main-failures.json`, which only the clerk writes, `runner-waits.json`, which only the runner writes, `signals.json`, which only the clerk writes, `lookout.json`, which only the lookout writes, `weekly-usage.json`, which only the status line command writes, `memory/**`, which changes only through `klyro remember` and `klyro forget`, `egress-ca/**`, the certificates that sessions trust, which only the egress proxy writes and a worker's tools must read, and `codex-home/**`, since Codex reads its settings and hooks there outside any sandbox.
   A `Read` rule covers `~/.claude/session-env/**`, also by its real path, and `session-env/**` in each other config folder of Claude Code that Klyro knows ("Credential files a variable names" below), by its given and its real path: Claude Code keeps the proxy tokens of sessions there, and reads them itself, outside the sandbox.

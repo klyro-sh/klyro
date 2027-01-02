@@ -253,6 +253,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "secret list",
   "secret search",
   "secret misuse",
+  "secret audit",
   "env",
   "env list",
   "env show",

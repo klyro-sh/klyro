@@ -1,7 +1,8 @@
 import { userInfo } from "node:os";
 import type { Command } from "commander";
-import { type Clock, systemClock } from "../clock.js";
+import { type Clock, DAY, systemClock } from "../clock.js";
 import { type ContextDeps, secretStore } from "../context.js";
+import { type AuditCut, type AuditRun, readSecretAudit } from "../egress/audit.js";
 import { LATER_HOSTS, listMisuses, type MisuseEntry, misusePairs, misusePairText, settleMisuse, WORKER_SESSION } from "../egress/misuse.js";
 import { parseRepo } from "../github/refs.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
@@ -10,7 +11,7 @@ import { type HistoryRefs, openChecked } from "../quality/checked.js";
 import { type HistorySearch, openStoredSecrets, searchHistory } from "../quality/stored-secrets.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { StoredValues } from "../secret-store/forms.js";
-import { checkSecretName, MAX_SECRET_LENGTH } from "../secret-store/store.js";
+import { checkSecretName, MAX_SECRET_LENGTH, SECRET_NAME } from "../secret-store/store.js";
 import { readUpTo } from "../stdin.js";
 import { othersLines, safeText } from "../text.js";
 
@@ -45,7 +46,7 @@ const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform:
 
 /**
  * `klyro secret`: the owner stores, lists and removes the values of the
- * secret store, looks for them in a repository's history, rotates its key, and reads and settles the record of misused
+ * secret store, looks for them in a repository's history, rotates its key, reads the log of their uses, and reads and settles the record of misused
  * placeholders. A value is typed at a prompt or piped,
  * never an argument. So each command takes any words and options and refuses
  * them itself: commander's own errors repeat what was typed, which may be the
@@ -68,9 +69,9 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     return name;
   };
 
-  const group = program.command("secret").description("Store, list and remove API keys, encrypted; look for them in a repository's history, rotate the key that opens them, and see their misuses");
+  const group = program.command("secret").description("Store, list and remove API keys, encrypted; look for them in a repository's history, rotate the key that opens them, and see their uses and misuses");
   act(group, () => {
-    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>`, `klyro secret search <owner/repo>`, `klyro secret rotate-key`, `klyro secret misuse` or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
+    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>`, `klyro secret search <owner/repo>`, `klyro secret rotate-key`, `klyro secret audit`, `klyro secret misuse` or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
   });
 
   act(
@@ -140,6 +141,22 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     io.out(OLD_COPIES);
   });
 
+  act(
+    group.command("audit").usage("[--secret <name>] [--since <when>]").description("List the runs of broker commands that got a secret: when, which secrets, the ticket, the session, the command and how it ended. <when> is a number of hours or days (24h, 7d), a date (2026-12-30) or a time (2026-12-30T10:00:00Z)"),
+    async (words) => {
+      const wanted = auditFilter(words, (deps.clock ?? systemClock).now());
+      const { runs, cut, unreadable } = await readSecretAudit(deps.paths.stateDir).catch(() => {
+        // The error is dropped: its text names a path.
+        throw new Refusal(AUDIT_UNREADABLE);
+      });
+      const shown = runs.filter(wanted).map(runLine);
+      if (shown.length === 0) shown.push(words.length === 0 ? "No use of a secret is recorded." : "No use of a secret matches.");
+      if (cut !== undefined) shown.push(cutLine(cut));
+      if (unreadable > 0) shown.push(`${unreadable} ${unreadable === 1 ? "line" : "lines"} could not be read.`);
+      io.out(shown.map((line) => `${line}\n`).join(""));
+    },
+  );
+
   const misuse = group.command("misuse").description("List where workers used a secret's placeholder where it may not stand; `klyro secret misuse settle <session>` removes a session's");
   act(misuse, async (words) => {
     if (words.length > 0) throw new InvalidRequest("use `klyro secret misuse` with nothing after it, or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
@@ -155,6 +172,57 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     const settled = await settleMisuse({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }, session);
     io.out(settled === undefined ? "No misuse of that session is recorded; nothing was removed.\n" : `Settled the misuses of ${settled.session}:\n${pairLines(settled)}`);
   });
+}
+
+const AUDIT_USE =
+  "use `klyro secret audit [--secret <name>] [--since <when>]`, each option once at most, where <when> is a number of hours or days from 1 to 99999 (24h, 7d), a date (2026-12-30) or a time (2026-12-30T10:00:00Z); what was typed is not repeated here, since it may hold a value";
+const AUDIT_UNREADABLE =
+  "Klyro cannot read secrets-audit.jsonl, its log of used secrets in its state folder. It must be an ordinary file that you can read. You can move what is there away; Klyro then starts a new one.";
+
+/** Which runs the options ask for. Refuses any other word, and repeats none. */
+function auditFilter(words: readonly string[], now: number): (run: AuditRun) => boolean {
+  const given = new Map<string, string>();
+  const rest = words.values();
+  for (const word of rest) {
+    const [, option = "", joined] = /^(--secret|--since)(?:=(.*))?$/s.exec(word) ?? [];
+    const value = joined ?? rest.next().value;
+    if (option === "" || given.has(option) || value === undefined) throw new InvalidRequest(AUDIT_USE);
+    given.set(option, value);
+  }
+  const secret = given.get("--secret");
+  if (secret !== undefined && !SECRET_NAME.test(secret)) throw new InvalidRequest(AUDIT_USE);
+  const when = given.get("--since");
+  const since = when === undefined ? Number.NEGATIVE_INFINITY : timeOf(when, now);
+  if (since === undefined) throw new InvalidRequest(AUDIT_USE);
+  return ({ at, secrets }) => Date.parse(at) >= since && (secret === undefined || secrets.includes(secret));
+}
+
+/** The time a `<when>` names; undefined when it has no known form, or names a day or a time that does not exist. */
+function timeOf(when: string, now: number): number | undefined {
+  const [, number, unit] = /^([1-9][0-9]{0,4})([hd])$/.exec(when) ?? [];
+  if (number !== undefined) return now - Number(number) * (unit === "d" ? DAY : DAY / 24);
+  const [, date, time = "00:00:00", fraction = ""] = /^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?Z)?$/.exec(when) ?? [];
+  if (date === undefined) return undefined;
+  const at = new Date(`${date}T${time}${fraction}Z`);
+  // Some parsers take February 30 as a day in March.
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(`${date}T${time}`) ? at.getTime() : undefined;
+}
+
+function runLine({ at, secrets, ticket, session, command, end }: AuditRun): string {
+  return [at, secrets.join(", "), ticket, session, `ran ${command}`, endText(end?.outcome)].join("  ");
+}
+
+function endText(outcome: NonNullable<AuditRun["end"]>["outcome"] | undefined): string {
+  if (outcome === undefined) return "no end recorded";
+  if (outcome === "ended") return "ended by Klyro";
+  return outcome === "not-started" ? "did not start" : `exit ${outcome}`;
+}
+
+/** How many lines went, and whose: a worker that floods the log to hide a run is named here. */
+function cutLine({ lines, sessions }: AuditCut): string {
+  const others = sessions.reduce((left, one) => left - one.lines, lines);
+  const named = [...sessions].sort((a, b) => b.lines - a.lines).map((one) => `${one.session} ${one.lines}`);
+  return `${lines} ${lines === 1 ? "line was" : "lines were"} removed to keep the log small: ${[...named, ...(others > 0 ? [`others ${others}`] : [])].join(", ")}`;
 }
 
 const SEARCH_USE = "use `klyro secret search <owner/repo>`, with one repository and nothing else; what was typed is not repeated here, since it may hold a value";

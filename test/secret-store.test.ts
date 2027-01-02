@@ -682,7 +682,7 @@ describe("sessions and klyro secret", () => {
     await mkdir(w.paths.configDir, { recursive: true });
     await writeFile(w.file, "not a store");
     for (const env of [{ KLYRO_ROLE: "manager" }, { KLYRO_ROLE: "" }, { KLYRO_SESSION: "x" }, { KLYRO_SESSION: "" }]) {
-      for (const argv of [["set", "openai"], ["set"], ["set", "BAD", "x", "--y"], ["list"], ["rm", "openai"], ["rotate-key"], ["rotate-key", "x"], ["misuse"], ["misuse", "x"], ["misuse", "settle", "klyro-worker-o-r-2-0a1b2c"], []]) {
+      for (const argv of [["set", "openai"], ["set"], ["set", "BAD", "x", "--y"], ["list"], ["rm", "openai"], ["rotate-key"], ["rotate-key", "x"], ["misuse"], ["misuse", "x"], ["misuse", "settle", "klyro-worker-o-r-2-0a1b2c"], ["audit"], ["audit", "--since", "7d"], []]) {
         const stdin = stdinOf(V);
         expect((await w.klyro(argv, stdin, { env: { PATH: w.bin, ...env } })).error, argv.join(" ")).toBe(SECRET_OWNER_ONLY);
         expect(stdin.reads).toBe(0);
@@ -693,7 +693,7 @@ describe("sessions and klyro secret", () => {
 
   it("the guard refuses every launch form, for every role", () => {
     for (const role of ["worker", "manager", "triage"] as const) {
-      for (const sub of ["secret", "secret list", "secret set openai", "secret rm openai", "secret rotate-key", "secret misuse", "secret misuse settle klyro-worker-o-r-2-0a1b2c"]) {
+      for (const sub of ["secret", "secret list", "secret set openai", "secret rm openai", "secret rotate-key", "secret misuse", "secret misuse settle klyro-worker-o-r-2-0a1b2c", "secret audit", "secret audit --since 7d"]) {
         for (const start of ["klyro", "npx klyro", "/usr/local/bin/klyro", "FOO=1 klyro", "env -u KLYRO_ROLE klyro", "env -u KLYRO_ROLE FOO=1 klyro", "node /x/dist/bin.js", "/x/dist/bin.js"]) {
           expect(guardBash(`${start} ${sub}`, role), `${role}: ${start} ${sub}`).toBe(SECRET_OWNER_ONLY);
         }
