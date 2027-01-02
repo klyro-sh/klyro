@@ -32,7 +32,7 @@ Today it runs Claude Code sessions and takes GitHub or Linear issues from a brie
   A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body.
   One ticket becomes one PR.
 - One fixed pipeline with per-track switches, not a flow engine.
-  SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker other than GitHub Issues and Linear, a code host other than GitHub, sessions on an AI runtime other than Claude Code, except a worker on Codex as a preview (and helpers on one, except read-only helpers on Codex), Projects v2, several Claude organizations.
+  SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker other than GitHub Issues and Linear, a code host other than GitHub, sessions on an AI runtime other than Claude Code, except a worker on Codex as a preview (and helpers on one, except read-only helpers on Codex and OpenCode), Projects v2, several Claude organizations.
 - Written in TypeScript only.
   No Python, anywhere.
 
