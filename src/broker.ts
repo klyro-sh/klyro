@@ -11,7 +11,7 @@ import { LockTimeoutError, withLock } from "./lock.js";
 import { bytesAsText, GRACE_MS, programStarter, type StartedProgram, type StartProgram, withoutTerminalSequences } from "./program-starter.js";
 import { Refusal } from "./refusal.js";
 import { parseTicketRef, ticketRepo, type TicketRef } from "./refs.js";
-import { placeInRoots, safeCommand, safePath } from "./runtime-command.js";
+import { placeInRoots, PROGRAM_FOLDERS, safeCommand, safePath } from "./runtime-command.js";
 import { StoredValues } from "./secret-store/forms.js";
 import { SECRET_NAME, type SecretStore } from "./secret-store/store.js";
 import { sessionDir } from "./sessions/activity.js";
@@ -40,7 +40,7 @@ const GONE_WAIT_MS = 1_000;
  * list, in this order, and nothing of the caller's `PATH`. A worker that chose
  * the folders or their order could choose what runs with the secret.
  */
-const PROGRAM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"].join(delimiter);
+const PROGRAM_PATH = PROGRAM_FOLDERS.join(delimiter);
 const RUN_FOLDER = ".broker-run-";
 const LEFT_FOLDER_MS = 60 * 60_000;
 /** The shortest password of a URL that is looked for by itself: a shorter one would garble ordinary text. */
