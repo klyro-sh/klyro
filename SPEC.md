@@ -3332,7 +3332,7 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
   The value goes to the store and nowhere else: no answer, log, event, decision, activity line or browser storage holds it, and its digest is in the signed action alone.
   The page takes no name that starts with `klyro-push-`.
 - **The commands.**
-  `klyro secret set <name>` stores a value or replaces one, as the Environments page does (**Storing a value** below), `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them.
+  `klyro secret set <name>` stores a value or replaces one, as the Environments page does (**Storing a value** above), `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them.
   `klyro secret search <owner/repo>` looks for every stored value in the whole history of a GitHub repository (**Stored secrets** in "[Quality gate](#quality-gate)").
   A key can look like `owner/repo`, so what is typed there is compared with the stored values before it goes to GitHub or names a folder, and a refusal does not repeat it.
   `klyro secret misuse` lists the recorded misuses of placeholders, and `klyro secret misuse settle <session>` removes a session's ("Misuse" in [Injection](#injection)); neither reads the store.

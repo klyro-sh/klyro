@@ -110,19 +110,26 @@ describe("storing a value", () => {
 
   it("stores nothing without the signature of exactly this change", async () => {
     const w = await world();
-    const used = await w.signed(FIRST, false, "other");
-    expect((await w.send(FIRST, { secret: "other", assertion: used })).status).toBe(200);
     const cases: Array<[string, unknown]> = [
       ["none", undefined],
       ["another value's", await w.signed(SECOND)],
       ["another name's", await w.signed(FIRST, false, "mail")],
       ["the other replace's", await w.signed(FIRST, true)],
       ["another action's", await w.sign({ id: "linear-key-set", digest: sha256(FIRST) })],
-      ["a used one", used],
     ];
     for (const [name, assertion] of cases) expect((await w.send(FIRST, assertion === undefined ? {} : { assertion })).status, name).toBe(403);
-    expect([...w.values.keys()]).toEqual(["other"]);
-    expect(await w.lines()).toHaveLength(1);
+    expect(w.values.size).toBe(0);
+    expect(await w.lines()).toEqual([]);
+  });
+
+  it("takes a signature once, though the same change would fit again", async () => {
+    const w = await world();
+    await w.store(FIRST);
+    const assertion = await w.signed(SECOND, true);
+    expect((await w.send(SECOND, { replace: true, assertion })).status).toBe(200);
+    w.values.set("openai", FIRST);
+    expect((await w.send(SECOND, { replace: true, assertion })).status).toBe(403);
+    expect([...w.values]).toEqual([["openai", FIRST]]);
   });
 
   it("stores nothing while no passkey is registered", async () => {
