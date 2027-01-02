@@ -85,11 +85,18 @@ export class Exchange {
     });
   }
 
+  /** Sends the head of an answer that is passed on. */
+  begin(status: number, headers: Record<string, string>): void {
+    this.response.writeHead(status, { ...headers, connection: "close" });
+    this.response.flushHeaders();
+  }
+
   /**
    * Passes a 2xx answer on in a session and reads its counts. It reads to the
    * end also when the program has gone, and rejects when the provider breaks off.
    */
-  async passOn(reply: IncomingMessage, { usage }: Metering): Promise<void> {
+  async passOn(reply: IncomingMessage, headers: Record<string, string>, { usage }: Metering): Promise<void> {
+    if (!this.over) this.begin(reply.statusCode!, headers);
     for await (const chunk of reply as AsyncIterable<Buffer>) {
       usage.read(chunk);
       for (let at = 0; at < chunk.length && !this.over; at += PIECE_BYTES) await this.give(chunk.subarray(at, at + PIECE_BYTES));

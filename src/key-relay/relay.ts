@@ -215,14 +215,10 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
       reply.on("error", () => {});
       const failure = await failureOf(reply, filter);
       // A session reads a 2xx answer to its end also when the program has gone, since its tokens count.
-      const readsOn = metering !== undefined && failure === undefined;
-      if (exchange.over && !readsOn) return;
+      if (metering !== undefined && failure === undefined) return await exchange.passOn(reply, filter.headers(reply.headers), metering);
+      if (exchange.over) return;
       if (failure === undefined) {
-        if (!exchange.over) {
-          response.writeHead(reply.statusCode!, { ...filter.headers(reply.headers), connection: "close" });
-          response.flushHeaders();
-        }
-        if (metering !== undefined) return await exchange.passOn(reply, metering);
+        exchange.begin(reply.statusCode!, filter.headers(reply.headers));
         // Not a pipeline: when the provider breaks off, that would cut the program before `exchange.end` has counted it.
         reply.pipe(response);
         await finished(reply);
