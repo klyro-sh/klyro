@@ -61,7 +61,7 @@ async function go(input: Partial<OpenCodeRunInput> = {}, deps: OpenCodeRunDeps =
   let started = 0;
   const closed = closes.length;
   const result = await runOpenCode(
-    { command, api: "anthropic", key: KEY, model: "model-5.1", system: SYSTEM, prompt: PROMPT, read: null, stateDir: state, timeoutMs: LIMIT, ...input },
+    { command, api: "anthropic", key: KEY, model: "model-5.1", system: SYSTEM, prompt: PROMPT, read: null, path: "/usr/bin", stateDir: state, timeoutMs: LIMIT, ...input },
     {
       platform: "darwin",
       clock: { now: () => now },
@@ -161,6 +161,17 @@ describe("runOpenCode", () => {
       readyLine: `server listening on http://127.0.0.1:${ownPort}`,
       readyMs: 60_000,
     });
+  });
+
+  it.each(["/usr/bin", ""])("gives the sandbox the path it got, here '%s'", async (path) => {
+    const paths: unknown[] = [];
+    await go({ path }, {
+      runSandbox: async (_policy, _call, _server, deps) => {
+        paths.push(deps?.path);
+        return ended({ stdout: await sample("run") });
+      },
+    });
+    expect(paths).toEqual([path]);
   });
 
   it("makes a new password for each run", async () => {

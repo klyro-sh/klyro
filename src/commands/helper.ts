@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { type Clock, systemClock } from "../clock.js";
 import { type KlyroConfig, loadConfig, RUNTIME_ID } from "../config.js";
-import { type ContextDeps, sessionRegistry } from "../context.js";
+import { type ContextDeps, secretStore, sessionRegistry } from "../context.js";
 import { callingSession, type CallingSession, type HelperDeps, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, requireDefaultFolders, runHelperAgent } from "../helper.js";
 import { type HelperRun, helperRunsFile, recordHelperRun } from "../helper-runs.js";
 import type { InstallDeps } from "../install.js";
@@ -40,6 +40,8 @@ export function helperCommandDeps(deps: ContextDeps & Pick<HelperCommandDeps, "o
     config: async () => (await loadConfig(configFile)).config,
     clock: deps.clock ?? systemClock,
     localFetch: deps.localFetch,
+    // Made only once a run asks for it, which one on most runtimes never does.
+    secrets: { list: async () => secretStore(deps).list(), read: async (name) => secretStore(deps).read(name) },
     env: deps.env,
     get home() {
       return userInfo().homedir;

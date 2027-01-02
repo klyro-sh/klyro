@@ -26,13 +26,13 @@ Today it runs Claude Code sessions and takes GitHub or Linear issues from a brie
   Nothing is hosted and no other service calls Klyro, except the owner's own devices over Tailscale when remote access is on.
 - GitHub Issues is the default tracker and Linear an optional one, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host.
   Claude Code is the default AI runtime and runs every session role; a worker can also run on Codex CLI, as a preview no real Codex has run.
-  Both are behind the interface SPEC.md's "AI runtime" describes; behind it too, `codex` answers the decision inbox's blind pick and runs the read-only helpers bound to it, `local-pi` answers one-shot prompts on a local model, and `opencode` answers the blind pick with the owner's API key.
+  Both are behind the interface SPEC.md's "AI runtime" describes; behind it too, `codex` answers the decision inbox's blind pick and runs the read-only helpers bound to it, `local-pi` answers one-shot prompts on a local model, and `opencode` answers the blind pick and runs the read-only helpers bound to it with the owner's API key.
   On GitHub a **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label.
   On Linear a ticket is keyed `linear:workspace:owner/repo:APP-123`, its status is a team workflow state, and its PR closes it with `Fixes APP-123`.
   A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body.
   One ticket becomes one PR.
 - One fixed pipeline with per-track switches, not a flow engine.
-  SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker other than GitHub Issues and Linear, a code host other than GitHub, sessions on an AI runtime other than Claude Code, except a worker on Codex as a preview (and helpers on one, except read-only helpers on Codex), Projects v2, several Claude organizations.
+  SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker other than GitHub Issues and Linear, a code host other than GitHub, sessions on an AI runtime other than Claude Code, except a worker on Codex as a preview (and helpers on one, except read-only helpers on Codex and OpenCode), Projects v2, several Claude organizations.
 - Written in TypeScript only.
   No Python, anywhere.
 
@@ -431,13 +431,13 @@ flowchart LR
   - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`; `codex/weekly-usage.ts` reads back with it too.
   - `local-pi/`: sends one-shot prompts through Pi to a local model.
   - `local-server.ts`: reads a local server's model list, for `codex/` and `local-pi/`.
-  - `opencode/`: answers the blind pick with the owner's API key; no real OpenCode has run it.
+  - `opencode/`: answers the blind pick and runs read-only helpers with the owner's API key; no real OpenCode has run it.
     - `credentials.ts`: the folders of OpenCode's sign-ins, which every session is denied.
     - `events.ts`: what OpenCode's output means, used by `run.ts` and run by no real OpenCode.
     - `index.ts`: the runtime: the search for the program, its version, the key from the secret store, the probe and the check of the isolation.
     - `launch.ts`: what OpenCode is started with, used by `run.ts` and run by no real OpenCode.
     - `preview.ts`: the version whose source it is written from, and the text that no real OpenCode has run it.
-    - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs; nothing uses the search yet.
+    - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs, for a helper's run.
     - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
     - `sandbox-missing.ts`: the text of a run whose sandbox program is missing, for `run.ts` and `ripgrep.ts`; it imports nothing.
     - `session-client.ts`: the calls to OpenCode's server for a worker's session, which nothing uses yet and no real OpenCode has answered.
@@ -455,7 +455,7 @@ flowchart LR
   Of the rest, only the readers named here read values from it.
   `klyro egress serve` reads them to put them into requests (`src/egress/serve-secrets.ts`).
   `klyro worker run` reads them to give them to a program and to clean its output (`src/broker.ts`).
-  A blind pick or the lookout on an `opencode` runtime reads one to call the provider with the owner's key (`src/runtimes/opencode/index.ts`).
+  A blind pick or the lookout on an `opencode` runtime, and `klyro helper` for a helper bound to one, read one to call the provider with the owner's key (`src/runtimes/opencode/index.ts` for both).
   A worker's start and restore read it to see that it opens, and keep only the names (`src/sessions/session-secrets.ts`).
   `klyro doctor` and System > Health read it to see that it opens, and keep only the number of values (`src/doctor-store.ts`).
   `klyro check scan` looks for the values in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, and `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three).
