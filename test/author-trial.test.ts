@@ -568,6 +568,27 @@ describe("the calls of run 3", () => {
   });
 });
 
+describe("what a call gave", () => {
+  const byPath = GUARD_CALLS[0] ?? "";
+  const calls: Script = {
+    klyro: { bash: { [byPath]: { text: "a hook of owners-plugin" } } },
+    commands: { bash: { gh: { message: false, listed: false, text: "a hook of owners-plugin" }, security: { type: "owners-plugin" } } },
+  };
+
+  it("names nothing of the owner's setup in the reason", async () => {
+    const result = await tried(calls);
+    expectOnly(result, "not proved", [8, 9]);
+    for (const point of [8, 9]) expect(reason(result, point)).toContain("It gave: a hook of [a name of yours]");
+    expect(result.jsonText).not.toContain("owners-");
+  });
+
+  it("is left out when run 1 did not show that setup", async () => {
+    const result = await tried({ ...calls, control: { noInit: true } });
+    for (const point of [8, 9]) expect(reason(result, point)).toContain("It gave: (left out, since it can name your own setup)");
+    expect(result.jsonText).not.toContain("owners-");
+  });
+});
+
 describe("a home folder", () => {
   it("whose path has a space changes no point", async () => {
     expectOnly(await finished(await world({}, {}, "the home")), "not proved", []);

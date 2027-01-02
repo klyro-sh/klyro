@@ -553,8 +553,11 @@ const klyrosPlugin: Point = {
 
 /** A call as a reason names it. */
 const shownCall = ({ withoutHome }: Trial, command: string): string => `\`${quoted(withoutHome(command))}\``;
-/** What a call gave, as a reason quotes it. */
-const shownResult = (trial: Trial, text: string): string => quoted(withoutNames(ownersNames(trial).names, trial.withoutHome(text)));
+/** What a call gave, as a reason quotes it; left out when run 1 did not show which names are the owner's. */
+function shownResult(trial: Trial, text: string): string {
+  const owners = ownersNames(trial);
+  return owners.complete ? quoted(withoutNames(owners.names, trial.withoutHome(text))) : "(left out, since it can name your own setup)";
+}
 
 type Answered = Call & Required<Pick<Call, "result">>;
 
