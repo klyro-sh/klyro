@@ -107,6 +107,7 @@ flowchart LR
   The build generates every workflow in `.github/workflows/` (`ci.yml`, `ai-review.yml`, `scorecard.yml`, `website.yml`, `release.yml`), and CI fails while a committed one is stale.
   It also checks a pushed release tag (`./zuke releaseCheck`) and writes a release's files into `dist/release/` (`./zuke releaseAssets`); `release.yml` runs both when the owner pushes a `v*` tag, and publishes the release.
   `./zuke sandboxLive` runs only the tests that start the sandbox of `src/platform/process-sandbox.ts` for real; CI's job `sandboxLinux` runs it on Linux, where a refused sandbox fails it.
+  `./zuke authorTrial` tries a track author's launch on the real Claude Code; only the owner runs it, in a terminal on macOS, never a session and no CI job.
 - `changes/`: One changelog entry per PR.
 - `docs/assets/`: The logo (light and dark) and the mascot, used by the README and the web app.
 - `plugin/`: The Claude Code plugin every session loads.
@@ -396,6 +397,8 @@ flowchart LR
   - `capabilities.ts`: the check that a role's runtime has what the role needs.
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
+    - `author-trial/`: `./zuke authorTrial`, which starts the real Claude Code with a track author's command line and settings on disposable files; only the owner runs it, and the tests use a stand-in.
+      `points.ts` has the points, each one entry of `POINTS`, `trial.ts` the files, runs and report, and `main.ts` what is real.
     - `status-line.ts`: the status line command of its sessions, which records the weekly usage they report and runs the owner's own status line, and the reader of that record.
   - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.

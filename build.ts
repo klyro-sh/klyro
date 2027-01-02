@@ -886,6 +886,25 @@ export async function reportMainFailure(env: (name: string) => string | undefine
 }
 
 /**
+ * Runs one of Klyro's own programs that needs the terminal, and gives its exit
+ * code. Ctrl-C reaches every process on the terminal, Zuke too; the program
+ * handles it, so Zuke's own handlers, which cancel the build and exit on a
+ * second press, are set aside while it runs.
+ */
+async function runAtTerminal(program: string): Promise<number> {
+  const zukeHandlers = process.listeners("SIGINT");
+  process.removeAllListeners("SIGINT");
+  const ignore = (): void => {};
+  process.on("SIGINT", ignore);
+  try {
+    return (await ProcessTasks.run(process.execPath, (s) => s.args(program))).code;
+  } finally {
+    process.off("SIGINT", ignore);
+    for (const handler of zukeHandlers) process.on("SIGINT", handler);
+  }
+}
+
+/**
  * Klyro's whole build. The ./zuke launcher installs the exact dependencies in
  * package-lock.json (npm ci) before the build starts, and only again when the
  * lockfile changes, so no target installs them.
@@ -1390,25 +1409,27 @@ class KlyroBuild extends Build {
    * each skipped when already in place. Run it with `./zuke setup`; it is not
    * part of the full check. It runs through ProcessTasks, not NodeTasks:
    * NodeTasks captures the child's stdout, and the wizard needs the terminal.
-   * Ctrl-C reaches every process on the terminal, Zuke too; the wizard
-   * handles it (it stops a program it runs, or the wizard), so Zuke's own
-   * handlers, which cancel the build and exit on a second press, are set
-   * aside while it runs.
+   * Ctrl-C stops a program the wizard runs, or the wizard (`runAtTerminal`).
    */
   setup = target()
     .description("Set up Klyro on this machine with a step-by-step wizard (needs a terminal)")
     .dependsOn(this.smoke)
     .executes(async () => {
-      const zukeHandlers = process.listeners("SIGINT");
-      process.removeAllListeners("SIGINT");
-      const ignore = (): void => {};
-      process.on("SIGINT", ignore);
-      try {
-        await ProcessTasks.run(process.execPath, (s) => s.args("dist/setup/main.js"));
-      } finally {
-        process.off("SIGINT", ignore);
-        for (const handler of zukeHandlers) process.on("SIGINT", handler);
-      }
+      await runAtTerminal("dist/setup/main.js");
+    });
+
+  /**
+   * The trial of a track author on the real Claude Code (SPEC.md "The author
+   * role", src/runtimes/claude-code/author-trial/main.ts). Only the owner runs
+   * it, in a terminal: a Klyro session is refused, and neither the full check
+   * nor a CI job has it. It fails unless every point holds.
+   */
+  authorTrial = target()
+    .description("Try a track author's launch on the real Claude Code, with disposable files (only the owner, in a terminal on macOS)")
+    .dependsOn(this.compile)
+    .executes(async () => {
+      const code = await runAtTerminal("dist/runtimes/claude-code/author-trial/main.js");
+      if (code !== 0) throw new Error(`authorTrial failed (exit ${code}): not every point holds, or the trial did not run to its end; its own output says which`);
     });
 
   /**

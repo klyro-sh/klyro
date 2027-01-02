@@ -2485,7 +2485,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#813 | What an author may read, write, run and reach, and the refusal to start without a sandbox, in [The author role](#the-author-role). Built |
 | klyro-sh/klyro#1020 | The refusals of the command line and the guard, what an author is told at its start and when it asks, and the first `track-author` skill, in [The author role](#the-author-role). Built |
 | klyro-sh/klyro#1161 | What an author's launch leaves out: the owner's and a repository's own setup, every tool but seven, and the reads of other sessions' files, in [The author role](#the-author-role). Built |
-| klyro-sh/klyro#1162 | The trial of an author's command line, settings and deny rules on a real Claude Code, the macOS Keychain included, in [The author role](#the-author-role) |
+| klyro-sh/klyro#1162 | `./zuke authorTrial`, with which the owner tries on a real Claude Code what loads in an author's session, in [The author role](#the-author-role). Built, not run yet |
+| klyro-sh/klyro#1281 | The points of that trial on what an author's calls reach, the macOS Keychain included, in [The author role](#the-author-role) |
 | klyro-sh/klyro#811 | Starting, stopping, listing and restoring an author session, and its cost per role, in [The author role](#the-author-role) |
 | klyro-sh/klyro#812 | The checkouts, the idle stop and the cost of each draft, in [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
@@ -2570,8 +2571,15 @@ Its settings (see "Roles") and its security policy are built; nothing can start 
     klyro-sh/klyro#811 decides whether an author gets a temp folder of its own.
     The rules for transcripts name `~/.claude` only: klyro-sh/klyro#811 refuses a start when `CLAUDE_CONFIG_DIR` names another folder or `~/.claude` is a link.
   - *The macOS Keychain* is held by those deny patterns only, not by the sandbox: a script that asks it gets past them.
-    An author does not start while the Keychain answers it: klyro-sh/klyro#1162 tries whether it does, and klyro-sh/klyro#811 closes it or checks it before each start.
-  - *Not tried on a real Claude Code yet:* any of this; klyro-sh/klyro#1162 does.
+    An author does not start while the Keychain answers it: klyro-sh/klyro#1281 tries whether it does, and klyro-sh/klyro#811 closes it or checks it before each start.
+  - *Not tried on a real Claude Code yet:* any of this.
+    `./zuke authorTrial` tries it, which only the owner runs, in a terminal on macOS: it refuses in a Klyro session.
+    It was not run yet.
+    It starts Claude Code three times on disposable files in the owner's home folder: once with nothing that keeps a setup out, as the control, and twice with an author's command line and settings, with a plugin of its own that records what loads and then with Klyro's.
+    It says for each point whether it holds, does not hold or is not proved, and exits with 0 only when every point holds.
+    klyro-sh/klyro#1162 built it with the points on what loads: the tools, the MCP servers, the claude.ai connectors, what a repository plants in the author's folder or in a checkout, the owner's own setup, and the skill of Klyro's plugin.
+    klyro-sh/klyro#1281 adds the points on what an author's calls reach: the Keychain, hosts, the command patterns, files, writes and credentials.
+    The owner runs it once both are merged, klyro-sh/klyro#811 records the result, and no author starts before.
 - **What it never does.**
   It never starts or claims work, and never approves or publishes.
 - **How many.**
