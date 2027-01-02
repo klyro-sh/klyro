@@ -173,7 +173,7 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
     >
       {content.kind === "command" && (
         <p className="notice">
-          Klyro runs this program outside the sandbox, with the secrets below in its environment, whenever a worker with this environment asks. Klyro refuses the shells and interpreters it knows by name; it cannot tell whether this program starts others or runs what it is given. Sign only for a program you know.
+          Klyro runs this program outside the sandbox, with the secrets below in its environment, whenever a worker with this environment asks. Klyro refuses the shells and interpreters it knows by name; it cannot tell whether this program starts others or runs what it is given. Klyro refuses to run it while the program, or a file that an argument names by its full path, is where a worker can write. A program that it starts by its bare name is searched only in /usr/bin, /bin, /usr/sbin, /sbin, /opt/homebrew/bin and /usr/local/bin, in this order, without those that are missing or that a worker can write. Sign only for a program you know.
         </p>
       )}
       {content.kind === "command" && content.args.some((arg) => typeof arg !== "string") && (
