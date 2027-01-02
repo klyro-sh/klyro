@@ -14,7 +14,7 @@ import { isTicketStatus, type TicketStatus } from "../tickets/status.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { LOOKOUT_STEPS, type LookoutStep, lookoutStep } from "./lookout-steps.js";
 import { SIGNAL_KINDS } from "./signal-kinds.js";
-import { identity, newestSignals, type RaisedSignal, type SignalStore, signalText } from "./signals.js";
+import { identity, isAboutTicket, newestSignals, type RaisedSignal, type SignalStore, signalText } from "./signals.js";
 import type { ClerkState, ClerkStateStore } from "./state.js";
 
 /*
@@ -48,6 +48,9 @@ const entrySchema = z.strictObject({
   finding: z.strictObject({ cause: z.string().min(1).max(MAX_CAUSE), step: z.enum(LOOKOUT_STEPS), at: time }).optional(),
 });
 type Entry = z.infer<typeof entrySchema>;
+
+/** A raised signal the lookout can explain: each of its steps is about a ticket or a track, so none is about the computer. */
+type TicketSignal = RaisedSignal & { readonly ticket: string };
 
 const fileSchema = z.strictObject({ version: z.literal(1), asks: z.array(time), signals: z.array(entrySchema) });
 type LookoutFile = z.infer<typeof fileSchema>;
@@ -113,7 +116,7 @@ async function lockedRun(deps: LookoutDeps): Promise<string> {
   if (tracks === undefined) return "lookout: the track registry cannot be read";
 
   const active = new Set(tracks.filter((entry) => !entry.switches.paused).map((entry) => formatTicketRef(entry.ref).toLowerCase()));
-  const raised = newestSignals(signals);
+  const raised = newestSignals(signals).filter(isAboutTicket);
   const file = await readLookout(stateDir);
   const known = currentEntries(file, raised);
   const due = raised.filter((signal) => {
@@ -167,7 +170,7 @@ function stateOf({ worseAt, raisedAt }: RaisedSignal): number {
 }
 
 /** The entries about the present state of a raised signal, by the signal's identity: any other is dropped, or starts over. */
-function currentEntries(file: LookoutFile, raised: readonly RaisedSignal[]): Map<string, Entry> {
+function currentEntries(file: LookoutFile, raised: readonly TicketSignal[]): Map<string, Entry> {
   const states = new Map(raised.map((signal) => [identity(signal), stateOf(signal)]));
   return new Map(file.signals.filter((entry) => states.get(identity(entry)) === entry.state).map((entry) => [identity(entry), entry]));
 }
@@ -186,12 +189,12 @@ interface Facts {
 }
 
 interface Asked {
-  readonly signal: RaisedSignal;
+  readonly signal: TicketSignal;
   readonly facts: Facts;
   readonly offered: readonly LookoutStep[];
 }
 
-async function withFacts(signals: readonly RaisedSignal[], clerk: ClerkState, deps: LookoutDeps): Promise<Asked[]> {
+async function withFacts(signals: readonly TicketSignal[], clerk: ClerkState, deps: LookoutDeps): Promise<Asked[]> {
   const [decisions, sessions] = await Promise.all([
     deps.decisions.list({ status: "open" }).catch(() => undefined),
     // It records nothing: the clerk and the runner keep what sessions did.
@@ -209,7 +212,7 @@ async function withFacts(signals: readonly RaisedSignal[], clerk: ClerkState, de
   });
 }
 
-function clerkFacts({ ticket, pr }: RaisedSignal, clerk: ClerkState): Pick<Facts, "ticket" | "pull"> {
+function clerkFacts({ ticket, pr }: TicketSignal, clerk: ClerkState): Pick<Facts, "ticket" | "pull"> {
   const record = clerk.tickets[ticket.toLowerCase()];
   if (record === undefined) return {};
   const { status, closed, ciPending, pull } = record;
@@ -288,7 +291,7 @@ function yesNo(value: boolean): string {
 const replySchema = z.strictObject({ findings: z.array(z.strictObject({ signal: z.number(), cause: z.string(), step: z.string() })) });
 
 interface Finding {
-  readonly signal: RaisedSignal;
+  readonly signal: TicketSignal;
   readonly cause: string;
   readonly step: LookoutStep;
 }

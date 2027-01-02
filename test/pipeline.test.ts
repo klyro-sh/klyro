@@ -43,6 +43,7 @@ import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
 import { type NotMergedCode, type Signal, signalsFile } from "../src/pipeline/signals.js";
+import { type ComputerReading, readComputer } from "../src/platform/computer.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { holdsFile } from "../src/pipeline/holds.js";
@@ -67,6 +68,12 @@ import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencie
 import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+
+/** The real reading of the computer, which one test replaces. */
+vi.mock("../src/platform/computer.js", async (importOriginal) => {
+  const computer = await importOriginal<typeof import("../src/platform/computer.js")>();
+  return { ...computer, readComputer: vi.fn(computer.readComputer) };
+});
 
 const TRACK = "o/r#1";
 const HEAD = "a".repeat(40);
@@ -138,6 +145,8 @@ async function world(
     signedIn?: ClerkDeps["signedIn"];
     /** The config's `gates`, over their defaults. */
     gates?: Partial<KlyroConfig["gates"]>;
+    /** How the clerk reads the computer; without it, it does not. */
+    readComputer?: ClerkDeps["readComputer"];
   } = {},
 ) {
   const gh = new FakeGitHub();
@@ -315,6 +324,7 @@ async function world(
       ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
       ...(options.screens !== undefined ? { screens: options.screens } : {}),
       ...(options.signedIn !== undefined ? { signedIn: options.signedIn } : {}),
+      ...(options.readComputer !== undefined ? { readComputer: options.readComputer } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
       budgetGuardPercent: 20,
@@ -8221,6 +8231,62 @@ describe("the clerk's signals", () => {
     const { notes } = await w.clerk().run();
     expect(notes.some((n) => n.includes("read only tickets with an open PR"))).toBe(true);
     expect(await read(w.dir)).toEqual([signal(1)]);
+  });
+
+  describe("about the computer", () => {
+    const short: ComputerReading = { memoryShort: true, memoryProcess: "node", diskShort: false, overloaded: undefined };
+    const record = (since: number): Signal => ({ kind: "low-memory", process: "node", count: 0, since });
+
+    it("are written from this run's reading of it", async () => {
+      const w = await world({}, {}, { readComputer: async () => short });
+      await w.clerk().run();
+      expect(await read(w.dir)).toEqual([record(w.clock.now())]);
+    });
+
+    it("cost no reading on a dry run or a run without GitHub", async () => {
+      const reading = vi.fn(async () => short);
+      const w = await world({}, {}, { readComputer: reading });
+      await w.clerk(true).run();
+      w.setGithubDown(true);
+      await w.clerk().run();
+      expect(reading).not.toHaveBeenCalled();
+      expect(existsSync(signalsFile(w.dir))).toBe(false);
+    });
+
+    it("stay as they are for a clerk that does not read it", async () => {
+      const w = await world();
+      await writeFile(signalsFile(w.dir), JSON.stringify({ version: 1, signals: [record(1)] }));
+      await w.clerk().run();
+      expect(await read(w.dir)).toEqual([record(1)]);
+    });
+
+    /** What createClerk needs, on a machine with one empty track. */
+    async function deps() {
+      const gh = new FakeGitHub();
+      const paths = await tempPaths();
+      const clock = new FakeClock();
+      gh.addIssue(TRACK, { labels: ["klyro:track"] });
+      await mkdir(paths.configDir, { recursive: true });
+      await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
+      const { run } = fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined));
+      return { env: { GITHUB_TOKEN: "t" }, paths, run, github: { fetch: gh.fetch, throttle: false }, clock };
+    }
+
+    it("are written by the clerk createClerk builds, from the reading it is given", async () => {
+      vi.mocked(readComputer).mockClear();
+      const given = await deps();
+      await (await createClerk({ ...given, readComputer: async () => short })).run();
+      expect(await read(given.paths.stateDir)).toEqual([record(given.clock.now())]);
+      expect(readComputer).not.toHaveBeenCalled();
+    });
+
+    it("come from the real reading when createClerk is given none", async () => {
+      vi.mocked(readComputer).mockClear().mockResolvedValueOnce(short);
+      const given = await deps();
+      await (await createClerk(given)).run();
+      expect(vi.mocked(readComputer).mock.calls).toEqual([[{ run: given.run, env: given.env, stateDir: given.paths.stateDir }]]);
+      expect(await read(given.paths.stateDir)).toEqual([record(given.clock.now())]);
+    });
   });
 
   it("cost no call to GitHub and write no event", async () => {

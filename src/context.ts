@@ -71,6 +71,7 @@ import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from 
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
+import { readComputer } from "./platform/computer.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { type PushCredentials, readPushCredentials } from "./push/credentials.js";
 import { PushNotifier } from "./push/notify.js";
@@ -151,6 +152,8 @@ export interface ContextDeps {
   readonly proveQueue?: ProveQueue;
   /** How `klyro worker run` starts and ends its program; tests pass their own parts. Defaults to this process's. */
   readonly broker?: BrokerParts;
+  /** How the clerk reads this computer for its signals; tests pass their own. Defaults to src/platform/computer.ts. */
+  readonly readComputer?: NonNullable<ClerkDeps["readComputer"]>;
 }
 
 /** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
@@ -1006,6 +1009,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
+    readComputer: deps.readComputer ?? (() => readComputer({ run: deps.run, env: deps.env, stateDir: deps.paths.stateDir })),
     ...(options.dryRun ? { dryRun: true } : {}),
   });
 }

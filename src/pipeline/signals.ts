@@ -2,18 +2,19 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { type ComputerReading, PROCESS_NAME } from "../platform/computer.js";
 import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
 import { waitingCounts } from "../tracks/claim-order.js";
 import type { TrackEntry } from "../tracks/registry.js";
 import type { FreshTrack } from "./blocker-events.js";
-import { SIGNAL_KINDS, type SignalKind } from "./signal-kinds.js";
+import { COMPUTER_KINDS, type ComputerKind, SIGNAL_KINDS, type SignalKind } from "./signal-kinds.js";
 import type { ClerkState } from "./state.js";
 
 /*
  * Signals: what slows work down across all tracks (SPEC.md "Signals"), in
- * signals.json. Plain code over what a clerk run read anyway: it calls no
- * model and no GitHub, and tells nobody. Only the clerk writes the file, under
+ * signals.json. Plain code over what a clerk run read anyway and a reading of
+ * the computer: it calls no model and no GitHub, and tells nobody. Only the clerk writes the file, under
  * clerk.lock; System > Health reads it.
  */
 
@@ -35,6 +36,10 @@ export const SIGNAL_RULES: Readonly<Record<SignalKind, Rule>> = {
   "conflicted-often": { threshold: 3, step: 2, afterMs: 0 },
   "holds-up-many": { threshold: 3, step: 3, afterMs: 24 * HOUR_MS },
   "many-review-rounds": { threshold: 5, step: 3, afterMs: 0 },
+  // Their number is the full hours since `since` too.
+  "low-memory": { threshold: 1, step: 3, afterMs: 0 },
+  "low-disk": { threshold: 1, step: 6, afterMs: 0 },
+  overloaded: { threshold: 3, step: 6, afterMs: 0 },
 };
 
 /** Why an approved pull request did not merge, as the sentence of `approved-not-merged` says it. Only these codes reach the file. */
@@ -62,7 +67,7 @@ export interface NotMerged {
   readonly why: NotMergedCode;
 }
 
-type PullKind = Exclude<SignalKind, "holds-up-many" | "approved-not-merged">;
+type PullKind = Exclude<SignalKind, "holds-up-many" | "approved-not-merged" | ComputerKind>;
 
 /** What each kind that counts events about a pull request counts, from the keys of the events the clerk sent. */
 const PULL_COUNTS: Readonly<Record<PullKind, (sent: ClerkState["sent"], pr: string) => number>> = {
@@ -70,6 +75,22 @@ const PULL_COUNTS: Readonly<Record<PullKind, (sent: ClerkState["sent"], pr: stri
   "many-review-rounds": reviewRounds,
 };
 const PULL_KINDS = Object.keys(PULL_COUNTS) as PullKind[];
+
+/** What a reading of the computer says of each kind about it: whether the cause stands, undefined when it was not read, and the process to name. */
+const COMPUTER_CAUSES: Readonly<Record<ComputerKind, (read: ComputerReading) => { readonly stands: boolean | undefined; readonly process?: string | undefined }>> = {
+  "low-memory": ({ memoryShort, memoryProcess }) => ({ stands: memoryShort, process: memoryProcess }),
+  "low-disk": ({ diskShort }) => ({ stands: diskShort }),
+  overloaded: ({ overloaded, cpuProcess }) => ({ stands: overloaded, process: cpuProcess }),
+};
+
+function isComputerKind(kind: SignalKind): kind is ComputerKind {
+  return COMPUTER_KINDS.some((of) => of === kind);
+}
+
+/** The kinds whose number is the full hours since `since`. */
+function countsHours(kind: SignalKind): boolean {
+  return kind === "approved-not-merged" || isComputerKind(kind);
+}
 
 /** Whether `text` is a ref in the short form Klyro writes, not a link that also parses. */
 function isRef(canonical: (text: string) => string): (text: string) => boolean {
@@ -96,7 +117,8 @@ const count = z.number().int().min(0);
 
 const signalFields = z.strictObject({
   kind: z.enum(SIGNAL_KINDS),
-  ticket: ticketText,
+  /** Absent on a signal about the computer, and on no other. */
+  ticket: ticketText.optional(),
   /** The registered track the ticket is on. */
   track: ticketText.optional(),
   pr: changeText.optional(),
@@ -105,7 +127,9 @@ const signalFields = z.strictObject({
   level: count.optional(),
   /** Why the pull request did not merge, on the last run that read it. */
   why: z.enum(NOT_MERGED_CODES).optional(),
-  /** When a run first saw the count at the threshold, or, for `approved-not-merged`, the cause. */
+  /** The process that used the most memory or CPU time on the last run that saw the cause. */
+  process: z.string().regex(PROCESS_NAME).optional(),
+  /** When a run first saw the count at the threshold, or, for a kind that counts hours, the cause. */
   since: time,
   /** Absent while the count has not stood long enough. */
   raisedAt: time.optional(),
@@ -113,17 +137,19 @@ const signalFields = z.strictObject({
 });
 type SignalFields = z.infer<typeof signalFields>;
 
-/** A kind about a pull request names it and its track, and one that counts events is raised at once; `holds-up-many` names none. Only `approved-not-merged` says why. */
-function hasFieldsOfItsKind({ kind, pr, track, raisedAt, why }: SignalFields): boolean {
+/** A kind about a pull request names it and its track, and one that counts events is raised at once; `holds-up-many` names none. Only `approved-not-merged` says why. A kind about the computer names at most a process. */
+function hasFieldsOfItsKind({ kind, ticket, pr, track, raisedAt, why, process }: SignalFields): boolean {
+  if (isComputerKind(kind)) return [ticket, track, pr, why].every((field) => field === undefined) && (process === undefined || kind !== "low-disk");
+  if (ticket === undefined || process !== undefined) return false;
   if ((why !== undefined) !== (kind === "approved-not-merged")) return false;
   if (kind === "holds-up-many") return pr === undefined;
   return pr !== undefined && track !== undefined && (raisedAt !== undefined || kind === "approved-not-merged");
 }
 
-/** Only `approved-not-merged` is on record at 0, in its first hour. */
+/** Only a kind that counts hours is on record at 0, in its first hour. */
 function hasCountOfItsKind({ kind, count, level, raisedAt }: SignalFields): boolean {
   if (level === 0) return false;
-  return count > 0 || (kind === "approved-not-merged" && raisedAt === undefined);
+  return count > 0 || (countsHours(kind) && raisedAt === undefined);
 }
 
 /** `level` and `raisedAt` are set together. */
@@ -147,12 +173,19 @@ const fileSchema = z.strictObject({ version: z.literal(1), signals: z.array(z.un
 
 export type Signal = z.infer<typeof signalSchema>;
 
-/** A signal that shows: `holds-up-many` is on record a day before it is raised, and `approved-not-merged` three hours. */
+/** A signal that shows: `holds-up-many` is on record a day before it is raised, and a kind that counts hours from the first run that saw its cause. */
 export type RaisedSignal = Signal & { readonly raisedAt: number };
 
 export function isRaised(signal: Signal): signal is RaisedSignal {
   return signal.raisedAt !== undefined;
 }
+
+/** Whether the signal is about a ticket, and not about the computer. */
+export function isAboutTicket<S extends Signal>(signal: S): signal is S & { readonly ticket: string } {
+  return signal.ticket !== undefined;
+}
+
+type TicketSignal = Signal & { readonly ticket: string };
 
 /** What a clerk run knows when it looks for signals. */
 export interface SignalFacts {
@@ -168,6 +201,8 @@ export interface SignalFacts {
   readonly skipped: ReadonlySet<string>;
   /** The approved pull requests this run left open and that wait for nobody's answer, by their ticket, lowercased. */
   readonly notMerged: ReadonlyMap<string, NotMerged>;
+  /** The computer as this run read it; without it, its signals stay as they are. */
+  readonly computer?: ComputerReading | undefined;
 }
 
 /** A ticket as this run read it, on its track. */
@@ -181,9 +216,10 @@ export function nextSignals(before: readonly Signal[], facts: SignalFacts): Sign
   for (const { entry, track } of facts.fresh) {
     for (const ticket of track.tickets) placed.set(keyOf(ticket.ref), { entry, track, ticket });
   }
-  const ofPulls = before.filter((s) => s.kind !== "holds-up-many");
-  const ofBlockers = before.filter((s) => s.kind === "holds-up-many");
-  return [...pullSignals(ofPulls, facts, placed), ...blockerSignals(ofBlockers, facts, placed)];
+  const ofTickets = before.filter(isAboutTicket);
+  const ofPulls = ofTickets.filter((s) => s.kind !== "holds-up-many");
+  const ofBlockers = ofTickets.filter((s) => s.kind === "holds-up-many");
+  return [...pullSignals(ofPulls, facts, placed), ...blockerSignals(ofBlockers, facts, placed), ...computerSignals(before, facts)];
 }
 
 function keyOf(ref: TicketRef): string {
@@ -197,7 +233,7 @@ function isFollowed(key: string, { entry, track, ticket }: Placed, facts: Signal
   return !facts.skipped.has(key);
 }
 
-function pullSignals(before: readonly Signal[], facts: SignalFacts, placed: ReadonlyMap<string, Placed>): Signal[] {
+function pullSignals(before: readonly TicketSignal[], facts: SignalFacts, placed: ReadonlyMap<string, Placed>): Signal[] {
   const known = new Map(before.map((s) => [identity(s), s]));
   const found = new Map<string, Signal>();
   for (const [key, at] of placed) {
@@ -217,7 +253,7 @@ function pullSignals(before: readonly Signal[], facts: SignalFacts, placed: Read
   const active = new Set(facts.registered.filter((e) => !e.switches.paused).map((e) => keyOf(e.ref)));
   const read = new Set(facts.fresh.map((f) => keyOf(f.entry.ref)));
   // What this run did not read stays as it is, unless the registry alone ends it.
-  const unread = ({ ticket, track = "" }: Signal) => {
+  const unread = ({ ticket, track = "" }: TicketSignal) => {
     const key = ticket.toLowerCase();
     const at = placed.get(key);
     const name = at === undefined ? track.toLowerCase() : keyOf(at.entry.ref);
@@ -226,7 +262,7 @@ function pullSignals(before: readonly Signal[], facts: SignalFacts, placed: Read
   return [...before.filter((s) => !found.has(identity(s)) && unread(s)), ...found.values()];
 }
 
-function blockerSignals(before: readonly Signal[], facts: SignalFacts, placed: ReadonlyMap<string, Placed>): Signal[] {
+function blockerSignals(before: readonly TicketSignal[], facts: SignalFacts, placed: ReadonlyMap<string, Placed>): Signal[] {
   const isClosed = (key: string) => {
     const at = placed.get(key);
     return at !== undefined && (at.ticket.closed || facts.tickets[key]?.closed === true);
@@ -250,12 +286,22 @@ function blockerSignals(before: readonly Signal[], facts: SignalFacts, placed: R
   return signals;
 }
 
-/** A signal is one per kind and ticket, and per pull request for the kinds about one. */
-export function identity({ kind, ticket, pr = "" }: Pick<Signal, "kind" | "ticket" | "pr">): string {
+/** No track, pause or registry entry matters to these: they end when a run reads their cause as gone. */
+function computerSignals(before: readonly Signal[], { computer = {}, now }: SignalFacts): Signal[] {
+  return COMPUTER_KINDS.flatMap((kind) => {
+    const known = before.find((s) => s.kind === kind);
+    const { stands, process } = COMPUTER_CAUSES[kind](computer);
+    if (stands === undefined) return known === undefined ? [] : [known];
+    return stands ? [waited(known, { kind, ...(process !== undefined ? { process } : {}) }, now)] : [];
+  });
+}
+
+/** A signal is one per kind and ticket, and per pull request for the kinds about one; one per kind for those about the computer. */
+export function identity({ kind, ticket = "", pr = "" }: Pick<Signal, "kind" | "ticket" | "pr">): string {
   return JSON.stringify([kind, ticket.toLowerCase(), pr.toLowerCase()]);
 }
 
-type About = Pick<Signal, "kind" | "ticket" | "track" | "pr" | "why">;
+type About = Pick<Signal, "kind" | "ticket" | "track" | "pr" | "why" | "process">;
 
 /** The signal of a cause that stands, with the full hours since it began as its count; on record from the first run that saw it. */
 function waited(before: Signal | undefined, about: About, now: number): Signal {
@@ -300,8 +346,13 @@ function reviewRounds(sent: ClerkState["sent"], pr: string): number {
 }
 
 /** The signal in one sentence for the owner. */
-export function signalText({ kind, ticket, pr = "", count, why }: Signal): string {
-  if (kind === "approved-not-merged") return `${pr} has been approved for at least ${count} hours and has not merged${why === undefined ? "" : `: ${NOT_MERGED_WORDS[why]}`}`;
+export function signalText({ kind, ticket = "", pr = "", count, why, process }: Signal): string {
+  const hours = `at least ${count} hour${count === 1 ? "" : "s"}`;
+  const uses = (what: string) => (process === undefined ? "" : `; ${process} uses the most${what}`);
+  if (kind === "low-memory") return `This computer has been short of memory for ${hours}${uses("")}`;
+  if (kind === "low-disk") return `This computer has had less than 10 GB of free disk space for ${hours}`;
+  if (kind === "overloaded") return `This computer has been overloaded for ${hours}${uses(" CPU time")}`;
+  if (kind === "approved-not-merged") return `${pr} has been approved for ${hours} and has not merged${why === undefined ? "" : `: ${NOT_MERGED_WORDS[why]}`}`;
   if (kind === "conflicted-often") return `${pr} had merge conflicts on ${count} different commits`;
   if (kind === "holds-up-many") return `${count} open tickets wait on ${ticket}`;
   return `Reviewers asked for changes ${count} times on ${pr}`;
