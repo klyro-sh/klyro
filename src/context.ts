@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
-import type { BrokerDeps, BrokerParts } from "./broker.js";
+import type { BrokerDeps, BrokerLookupDeps, BrokerParts } from "./broker.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
 import { recordAskRun } from "./ask-runs.js";
@@ -335,9 +335,14 @@ export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   return made;
 }
 
-/** What `klyro worker run` works with. Its home folder is the account's, never `$HOME`. */
+/** What says which broker commands a session has, without the secret store. The home folder is the account's, never `$HOME`. */
+export function brokerLookupDeps(deps: ContextDeps): BrokerLookupDeps {
+  const { stateDir, configDir } = deps.paths;
+  return { env: deps.env, home: deps.home ?? userInfo().homedir, stateDir, configDir, environments: environmentStore(deps) };
+}
+
+/** What `klyro worker run` works with. */
 export function brokerDeps(deps: ContextDeps): BrokerDeps {
-  const { stateDir, configDir, configFile } = deps.paths;
   return {
     platform: process.platform,
     onSignal: (handler) => {
@@ -348,13 +353,9 @@ export function brokerDeps(deps: ContextDeps): BrokerDeps {
       };
     },
     ...deps.broker,
-    env: deps.env,
-    home: deps.home ?? userInfo().homedir,
-    stateDir,
-    configDir,
+    ...brokerLookupDeps(deps),
     cwd: () => deps.cwd ?? process.cwd(),
-    config: async () => (await loadConfig(configFile)).config,
-    environments: environmentStore(deps),
+    config: async () => (await loadConfig(deps.paths.configFile)).config,
     store: secretStore(deps),
     clock: deps.clock ?? systemClock,
   };

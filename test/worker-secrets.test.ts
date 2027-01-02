@@ -1,18 +1,22 @@
 /**
- * `klyro worker secrets` (klyro-sh/klyro#328): what a worker is told of its
- * secrets, from its own egress file and the owner's signed environments. A
- * secret store that no code may open stands behind every test.
+ * `klyro worker secrets` (klyro-sh/klyro#328, klyro-sh/klyro#1196): what a
+ * worker is told of its secrets and its broker commands, from its own record
+ * and egress file and the owner's signed environments. A secret store that no
+ * code may open stands behind every test of the list.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
+import { type EnvironmentCommand, type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
 import { ENV_OWNER_ONLY, SECRET_OWNER_ONLY } from "../src/owner-only.js";
+import { resolvePaths } from "../src/paths.js";
 import { guardBash } from "../src/plugin/hooks.js";
+import type { StartProgram } from "../src/program-starter.js";
+import { parseTicketRef } from "../src/refs.js";
 import { type SessionRecord, SessionRegistry } from "../src/sessions/registry.js";
 import { content, entry, part, put, tokenOf } from "./egress-serve-fakes.js";
-import { closedSecretStore } from "./fake-secret-store.js";
+import { closedSecretStore, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { signedEnvironments } from "./signed-environments.js";
 
@@ -35,15 +39,23 @@ interface Options {
   readonly hosts?: readonly string[];
   /** The egress file's text, or null for no file. */
   readonly egress?: string | null;
+  /** The broker commands of `prod`. */
+  readonly commands?: readonly EnvironmentCommand[];
+  /** The track on the session's record. */
+  readonly track?: string;
+  /** Puts Klyro's folders at their default places under the account's home, without which there are no broker commands. */
+  readonly defaultFolders?: boolean;
 }
 
-async function world({ env = {}, subfolder = false, secrets = [OPENAI], names = secrets.map(({ secret }) => secret), hosts = ["api.openai.com"], egress }: Options = {}) {
-  const paths = await tempPaths();
+async function world({ env = {}, subfolder = false, secrets = [OPENAI], names = secrets.map(({ secret }) => secret), hosts = ["api.openai.com"], egress, commands = [], track, defaultFolders = false }: Options = {}) {
+  const home = await realpath(await tempDir());
+  const paths = defaultFolders ? resolvePaths({}, home) : await tempPaths();
   const worktree = await tempDir();
   await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({
     name: SESSION,
     role: "worker",
     ref: "acme/app#2",
+    ...(track === undefined ? {} : { track }),
     cwd: worktree,
     worktree: { repoDir: join(paths.stateDir, "repos", "acme", "app"), path: worktree, branch: "klyro/2" },
     startedAt: "2026-12-10T12:00:00.000Z",
@@ -53,6 +65,7 @@ async function world({ env = {}, subfolder = false, secrets = [OPENAI], names = 
   const owner = await signedEnvironments(paths);
   for (const name of ["prod", "test"]) await owner.store.create(name);
   for (const secret of secrets) await owner.put("prod", secret);
+  for (const command of commands) await owner.putCommand("prod", command);
   await owner.bind("prod");
   const text = egress === undefined ? content(SESSION, 26_123, { hosts, secrets: part({ names, hosts: ["api.openai.com"] }) }) : egress;
   if (text !== null) await put(paths.stateDir, SESSION, text);
@@ -61,8 +74,9 @@ async function world({ env = {}, subfolder = false, secrets = [OPENAI], names = 
     const closed = closedSecretStore();
     const runner = fakeRunner(() => undefined);
     const program = buildProgram({
-      env: Object.fromEntries(Object.entries({ KLYRO_ROLE: "worker", KLYRO_SESSION: SESSION, KLYRO_REF: "acme/app#2", ...env }).filter((e): e is [string, string] => e[1] !== undefined)),
+      env: Object.fromEntries(Object.entries({ KLYRO_ROLE: "worker", KLYRO_SESSION: SESSION, KLYRO_REF: "acme/app#2", ...(defaultFolders ? { HOME: home } : {}), ...env }).filter((e): e is [string, string] => e[1] !== undefined)),
       paths,
+      home,
       cwd,
       run: runner.run,
       out: (printed) => void (out += printed),
@@ -85,8 +99,54 @@ async function world({ env = {}, subfolder = false, secrets = [OPENAI], names = 
     }
     return out;
   };
-  return { ...owner, run };
+  /** Runs `klyro worker run` with these words: the program it would start, or its refusal. Only here the store opens, with a value for `db-url`. */
+  const call = async (...words: string[]): Promise<{ readonly started?: readonly string[]; readonly error?: string }> => {
+    const store = new FakeSecretStore();
+    store.data.values.set("db-url", "a-stored-value");
+    let started: readonly string[] | undefined;
+    const start: StartProgram = (program, args) => {
+      started = [program, ...args];
+      return { done: Promise.resolve(0), gone: Promise.resolve(), end: () => {} };
+    };
+    const program = buildProgram({
+      env: { HOME: home, KLYRO_ROLE: "worker", KLYRO_SESSION: SESSION, KLYRO_REF: "acme/app#2" },
+      paths,
+      home,
+      cwd,
+      run: fakeRunner(() => undefined).run,
+      out: () => {},
+      fail: () => {},
+      interactive: async () => 0,
+      clock: new FakeClock(),
+      secretStore: store,
+      broker: { tempRoots: [], onSignal: () => () => undefined, start },
+    });
+    program.exitOverride();
+    const error = await program.parseAsync(["node", "klyro", "worker", "run", ...words]).then(() => undefined, (failed: unknown) => (failed as Error).message);
+    return { ...(started === undefined ? {} : { started }), ...(error === undefined ? {} : { error }) };
+  };
+  return { ...owner, run, call };
 }
+
+const ORDERS: EnvironmentCommand = {
+  command: "orders",
+  program: "/opt/homebrew/bin/psql",
+  args: ["--no-psqlrc", "-v", { prefix: "id=", kind: "number" }, "-v", { prefix: "day=", kind: "date" }, "-f", "/opt/klyro-queries/orders.sql"],
+  variables: [{ variable: "DATABASE_URL", secret: "db-url" }],
+};
+const ORDERS_LINES = `orders: klyro worker run orders <number> <date>
+  1. <number>: a number of 1 to 18 digits
+  2. <date>: a date such as 2028-02-29
+  runs /opt/homebrew/bin/psql --no-psqlrc -v 'id=<number>' -v 'day=<date>' -f /opt/klyro-queries/orders.sql
+`;
+const OPENAI_LINES = "openai: OPENAI_API_KEY=klyro-secret:openai\n  send it as Authorization: Bearer $OPENAI_API_KEY\n  to api.openai.com\n";
+/** The egress file of a session behind the proxy without an environment of its own. */
+const PLAIN = content(SESSION, 26_123);
+/** A session that has broker commands: on a track, behind the proxy, with Klyro's default folders. */
+const BROKER: Options = { defaultFolders: true, track: "acme/app#1", commands: [ORDERS] };
+const ALONE: Options = { ...BROKER, secrets: [], egress: PLAIN };
+const command = (name: string, args: EnvironmentCommand["args"] = []): EnvironmentCommand => ({ ...ORDERS, command: name, args });
+const unusable = (name: string): string => `${name}: not usable now; ask your manager with \`klyro worker ask\`\n`;
 
 describe("klyro worker secrets", () => {
   it("prints how to use a secret", async () => {
@@ -119,7 +179,6 @@ describe("klyro worker secrets", () => {
   it("names a secret whose entry does not count now, and none that the session did not start with", async () => {
     const w = await world({ secrets: [OPENAI, entry("other"), entry("stripe")], names: ["gone", "openai", "stripe"] });
     await w.edit((json) => (json.environments.prod.secrets.stripe.header = "X-Other"));
-    const unusable = (name: string) => `${name}: not usable now; ask your manager with \`klyro worker ask\`\n`;
     const out = await w.run();
     expect(out.startsWith("openai: ")).toBe(true);
     expect(out.endsWith(`api.openai.com\n${unusable("gone")}${unusable("stripe")}`)).toBe(true);
@@ -136,7 +195,7 @@ describe("klyro worker secrets", () => {
     const asked = vi.spyOn(EnvironmentStore.prototype, "forTicket");
     const w = await world({ egress });
     expect(await w.run()).toBe(NONE);
-    expect(JSON.parse(await w.run("--json"))).toEqual({ secrets: [], notUsable: [] });
+    expect(JSON.parse(await w.run("--json"))).toEqual({ secrets: [], notUsable: [], commands: [], commandsNotUsable: [] });
     expect(asked).not.toHaveBeenCalled();
   });
 
@@ -168,6 +227,8 @@ describe("klyro worker secrets", () => {
     expect(JSON.parse(await w.run("--json"))).toEqual({
       secrets: [{ name: "openai", variable: "OPENAI_API_KEY", placeholder: "klyro-secret:openai", header: "Authorization", prefix: "Bearer", hosts: ["api.openai.com", "eu.openai.com"], closedHosts: ["eu.openai.com"] }],
       notUsable: ["gone"],
+      commands: [],
+      commandsNotUsable: [],
     });
   });
 
@@ -188,5 +249,134 @@ describe("klyro worker secrets", () => {
     for (const command of ["klyro worker secrets", "klyro worker secrets --json"]) expect(guardBash(command, "worker"), command).toBeUndefined();
     expect(guardBash("klyro secret list", "worker")).toBe(SECRET_OWNER_ONLY);
     expect(guardBash("klyro env show x", "worker")).toBe(ENV_OWNER_ONLY);
+  });
+});
+
+describe("the broker commands", () => {
+  it("are listed after the secrets, with the places in words and the program as signed", async () => {
+    expect(await (await world(BROKER)).run()).toBe(OPENAI_LINES + ORDERS_LINES);
+    expect(await (await world(ALONE)).run()).toBe(ORDERS_LINES);
+  });
+
+  it("have no numbered lines without places", async () => {
+    const w = await world({ ...ALONE, commands: [command("nightly", ["--all"])] });
+    expect(await w.run()).toBe("nightly: klyro worker run nightly\n  runs /opt/homebrew/bin/psql --all\n");
+  });
+
+  it.each<[string, string, string]>([
+    ["a space", "two words", "'two words'"],
+    ["a quote", "it's", "'it'\\''s'"],
+    ["U+202E", "a\u202eb", "'a\\u202eb'"],
+    ["U+2028", "a\u2028b", "'a\\u2028b'"],
+  ])("show a signed argument with %s on one line", async (_, arg, shown) => {
+    const w = await world({ ...ALONE, commands: [command("nightly", [arg])] });
+    expect(await w.run()).toBe(`nightly: klyro worker run nightly\n  runs /opt/homebrew/bin/psql ${shown}\n`);
+  });
+
+  it("show the name alone of one with a control character or without its signature", async () => {
+    const w = await world({ ...ALONE, commands: [ORDERS] });
+    await w.edit((json) => (json.environments.prod.commands.orders.args[0] = "MARKER\u001b[2J"));
+    expect(await w.run()).toBe(unusable("orders"));
+    const unsigned = await world({ ...ALONE, commands: [ORDERS] });
+    await unsigned.edit((json) => delete json.environments.prod.commands.orders.signature);
+    expect(await unsigned.run()).toBe(unusable("orders"));
+  });
+
+  it("are sorted by name, those that count first", async () => {
+    const w = await world({ ...ALONE, commands: ["zeta", "delta", "beta", "alpha"].map((name) => command(name)) });
+    await w.edit((json) => {
+      for (const name of ["delta", "alpha"]) json.environments.prod.commands[name].program = "/usr/bin/other";
+    });
+    const shown = (name: string) => `${name}: klyro worker run ${name}\n  runs /opt/homebrew/bin/psql\n`;
+    expect(await w.run()).toBe(shown("beta") + shown("zeta") + unusable("alpha") + unusable("delta"));
+    expect(JSON.parse(await w.run("--json"))).toMatchObject({ commands: [{ name: "beta" }, { name: "zeta" }], commandsNotUsable: ["alpha", "delta"] });
+  });
+
+  type World = Awaited<ReturnType<typeof world>>;
+  /** Each with what the session's own secret then shows. */
+  it.each<[string, Options, (w: World) => Promise<unknown>, string]>([
+    ["folders that are not the default ones", { defaultFolders: false }, async () => {}, OPENAI_LINES],
+    ["no egress file", { egress: null }, async () => {}, NONE],
+    ["no track", { track: undefined } as unknown as Options, async () => {}, OPENAI_LINES],
+    ["no binding", {}, ({ store }) => store.unbind({ kind: "track", target: "acme/app#1" }), unusable("openai")],
+    ["a binding to none", {}, ({ store }) => store.bindNone(parseTicketRef("acme/app#1")), unusable("openai")],
+    ["a binding that does not count", {}, ({ edit }) => edit((json) => (json.tracks["acme/app#1"].at = "2026-12-11T12:00:00.000Z")), unusable("openai")],
+  ])("are none with %s", async (_, options, change, secrets) => {
+    const w = await world({ ...BROKER, ...options });
+    await change(w);
+    expect(await w.run()).toBe(secrets);
+    const alone = await world({ ...ALONE, ...options });
+    await change(alone);
+    const asked = vi.spyOn(EnvironmentStore.prototype, "forTicket");
+    expect(await alone.run()).toBe(NONE);
+    expect(JSON.parse(await alone.run("--json"))).toEqual({ secrets: [], notUsable: [], commands: [], commandsNotUsable: [] });
+    if (options.defaultFolders === false || options.egress === null) expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("are none in another environment than the one that the file's part names", async () => {
+    const w = await world(BROKER);
+    await w.putCommand("test", ORDERS);
+    await w.bind("test");
+    expect(await w.run()).toBe(unusable("openai"));
+    // Without the part there is no environment to compare with, and a run takes the one bound now.
+    const alone = await world(ALONE);
+    await alone.putCommand("test", command("nightly"));
+    await alone.bind("test");
+    expect(await alone.run()).toBe("nightly: klyro worker run nightly\n  runs /opt/homebrew/bin/psql\n");
+  });
+
+  it.each<[string, Options]>([
+    ["with the part", BROKER],
+    ["without the part", ALONE],
+  ])("are an error, not none, for a bad egress file and environments that cannot be read, %s", async (_, options) => {
+    const messageOf = async (w: World, ...args: string[]) => w.run(...args).then(() => expect.fail("it did not refuse"), (error: unknown) => (error as Error).message);
+    const bad = await world({ ...options, egress: "MARKER-5150" });
+    const unread = await world(options);
+    await writeFile(unread.store.file, "MARKER-5150");
+    for (const args of [[], ["--json"]]) {
+      expect(await messageOf(bad, ...args)).toContain("egress file is bad (not-json)");
+      expect(await messageOf(unread, ...args)).toContain(`${unread.store.file} is not a file Klyro wrote`);
+      for (const w of [bad, unread]) expect(await messageOf(w, ...args)).not.toMatch(/MARKER|no secrets/);
+    }
+  });
+
+  it("are an error for a track on the record that cannot be read", async () => {
+    await expect((await world({ ...ALONE, track: "not a ref" })).run()).rejects.toThrow("the track on this session's record cannot be read");
+  });
+
+  it("are in the JSON as signed, with each secret once", async () => {
+    const variables = [{ variable: "A_URL", secret: "other" }, { variable: "B_URL", secret: "db-url" }, { variable: "C_URL", secret: "db-url" }];
+    const orders = { name: "orders", program: ORDERS.program, args: ORDERS.args, places: ["number", "date"], secrets: ["db-url", "other"] };
+    const both = JSON.parse(await (await world({ ...BROKER, commands: [{ ...ORDERS, variables }] })).run("--json"));
+    expect(both).toMatchObject({ secrets: [{ name: "openai" }], notUsable: [], commandsNotUsable: [] });
+    expect(both.commands).toEqual([orders]);
+    expect(JSON.parse(await (await world(ALONE)).run("--json"))).toEqual({ secrets: [], notUsable: [], commands: [{ ...orders, secrets: ["db-url"] }], commandsNotUsable: [] });
+    expect(JSON.parse(await (await world({ ...ALONE, commands: [] })).run("--json"))).toEqual({ secrets: [], notUsable: [], commands: [], commandsNotUsable: [] });
+  });
+
+  it("are exactly those that `klyro worker run` starts", async () => {
+    const given: Readonly<Record<string, string>> = { number: "42", word: "orders", date: "2028-02-29", uuid: "123e4567-e89b-12d3-a456-426614174000" };
+    const program = "/bin/ls";
+    const commands = [
+      { ...ORDERS, program },
+      { ...command("every", [{ prefix: "", kind: "word" }, { prefix: "u=", kind: "uuid" }]), program },
+      { ...command("plain"), program },
+      { ...command("changed"), program },
+    ];
+    const w = await world({ ...ALONE, commands });
+    await w.edit((json) => (json.environments.prod.commands.changed.args = ["-l"]));
+    await w.putCommand("test", { ...command("elsewhere"), program });
+    const listed = JSON.parse(await w.run("--json")) as { commands: { name: string; args: EnvironmentCommand["args"]; places: string[] }[]; commandsNotUsable: string[] };
+    expect(listed.commands.map(({ name }) => name)).toEqual(["every", "orders", "plain"]);
+    for (const { name, args, places } of listed.commands) {
+      const filled = args.map((arg) => (typeof arg === "string" ? arg : `${arg.prefix}${given[arg.kind]}`));
+      expect(await w.call(name, ...places.map((kind) => given[kind] ?? "")), name).toEqual({ started: [program, ...filled] });
+    }
+    expect(listed.commandsNotUsable).toEqual(["changed"]);
+    expect(await w.call("changed")).toEqual({ error: expect.stringContaining("is not usable now") });
+    expect(await w.call("elsewhere")).toEqual({ error: expect.stringContaining("no broker command of that name") });
+    await w.store.bindNone(parseTicketRef("acme/app#1"));
+    expect(await w.run()).toBe(NONE);
+    expect(await w.call("plain")).toEqual({ error: expect.stringContaining("this session has no environment") });
   });
 });

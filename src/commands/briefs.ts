@@ -9,7 +9,8 @@ import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock }
 import { countingSecrets } from "../egress/serve-secrets.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
-import { awayMode, type ContextDeps, createTrackService, environmentStore, planSources, sessionRegistry } from "../context.js";
+import { hasBrokerCommand } from "../broker.js";
+import { awayMode, brokerLookupDeps, type ContextDeps, createTrackService, environmentStore, planSources, sessionRegistry } from "../context.js";
 import { approvedPlan } from "../drafts/plan.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { prepareShell } from "../runtimes/claude-code/shell.js";
@@ -302,7 +303,9 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const away = await awayMode(deps)
         .state()
         .catch(() => ({ away: false }));
-      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, { away: away.away, kind: codex ? "codex" : "claude-code", secrets: placeholders });
+      // `klyro worker secrets` lists broker commands too, which put nothing in the shell.
+      const secrets = placeholders || (deps.env.KLYRO_ROLE === "worker" && (await hasBrokerCommand(brokerLookupDeps(deps))));
+      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, { away: away.away, kind: codex ? "codex" : "claude-code", secrets });
       print(adapter.reply("session-start", { kind: "context", text: context }));
     });
 

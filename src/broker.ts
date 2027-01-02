@@ -15,7 +15,7 @@ import { placeInRoots, safeCommand, safePath } from "./runtime-command.js";
 import { StoredValues } from "./secret-store/forms.js";
 import { SECRET_NAME, type SecretStore } from "./secret-store/store.js";
 import { sessionDir } from "./sessions/activity.js";
-import { type WorkerSelf, workerSelf } from "./sessions/worker-self.js";
+import { workerOnRecord, type WorkerSelf, workerSelf } from "./sessions/worker-self.js";
 
 /**
  * `klyro worker run` (SPEC "Broker commands"): runs one broker command of the
@@ -28,7 +28,8 @@ import { type WorkerSelf, workerSelf } from "./sessions/worker-self.js";
 
 const CALLER = "klyro worker run";
 const STORE_LIMIT_MS = 30_000;
-const RUN_LIMIT_MS = 5 * 60_000;
+/** The longest a program may run. The worker's playbook names it. */
+export const RUN_LIMIT_MS = 5 * 60_000;
 /** Both streams together. */
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 /** From SIGTERM to SIGKILL when `klyro` itself is told to end. */
@@ -48,10 +49,14 @@ const SHORTEST_PASSWORD = 8;
 
 const ASK = `ask your manager with \`klyro worker ask\``;
 
-export interface BrokerDeps extends Pick<HelperDeps, "env" | "home" | "stateDir" | "configDir" | "tempRoots"> {
+/** What it takes to say which broker commands a session has. The secret store is not among it. */
+export interface BrokerLookupDeps extends Pick<HelperDeps, "env" | "home" | "stateDir" | "configDir"> {
+  readonly environments: Pick<EnvironmentStore, "forTicket">;
+}
+
+export interface BrokerDeps extends BrokerLookupDeps, Pick<HelperDeps, "tempRoots"> {
   readonly cwd: () => string;
   readonly config: () => Promise<KlyroConfig>;
-  readonly environments: Pick<EnvironmentStore, "forTicket">;
   readonly store: Pick<SecretStore, "readAll">;
   readonly clock: Clock;
   readonly platform: NodeJS.Platform;
@@ -154,21 +159,72 @@ async function planOf(deps: BrokerDeps, name: string, given: readonly string[]):
 
 type Environment = Extract<Awaited<ReturnType<EnvironmentStore["forTicket"]>>, { kind: "environment" }>;
 
-/** The environment the session may use now: only behind Klyro's proxy, and only the one it started with, when it started with one. */
-async function environmentOf(deps: BrokerDeps, self: WorkerSelf): Promise<Environment> {
+/** What the lookup needs of a session: what its record says. */
+type Caller = Pick<WorkerSelf, "session" | "ref" | "track">;
+
+/**
+ * The environment whose broker commands the session may use now: only behind
+ * Klyro's proxy, and only the one it started with, when it started with one.
+ * A `Refusal` that is given and not thrown means that the session has no
+ * broker commands. What is thrown is an error, which must not pass for that.
+ */
+async function lookUp(deps: BrokerLookupDeps, self: Caller): Promise<Environment | Refusal> {
   const file = await readEgressFile(deps.stateDir, self.session);
   if (file.kind === "bad") throw new Refusal(`this session's egress file is bad (${file.reason}), so it can run no broker command; ${ASK}`);
-  if (file.kind === "missing") throw new Refusal(`this session's network does not go through Klyro's proxy, so it can run no broker command; ${ASK}`);
+  if (file.kind === "missing") return new Refusal(`this session's network does not go through Klyro's proxy, so it can run no broker command; ${ASK}`);
   const none = new Refusal(`this session has no environment, so it has no broker command; ${ASK}`);
-  if (self.track === undefined) throw none;
+  if (self.track === undefined) return none;
   const track = trackOf(self.track);
   const found = await deps.environments.forTicket(track, parseRepoName(ticketRepo(self.ref)));
-  if (found.kind === "none") throw none;
-  if (found.kind === "refused") throw new Refusal(`this session can run no broker command: ${found.why}; ${ASK}`);
+  if (found.kind === "none") return none;
+  if (found.kind === "refused") return new Refusal(`this session can run no broker command: ${found.why}; ${ASK}`);
   if (file.secrets !== undefined && file.secrets.environment !== found.name) {
-    throw new Refusal(`this session started with another environment than its track or repo has now, so it can run no broker command until it starts again; ${ASK}`);
+    return new Refusal(`this session started with another environment than its track or repo has now, so it can run no broker command until it starts again; ${ASK}`);
   }
   return found;
+}
+
+/** The same for a run, which every reason refuses. */
+async function environmentOf(deps: BrokerLookupDeps, self: Caller): Promise<Environment> {
+  const found = await lookUp(deps, self);
+  if (found instanceof Refusal) throw found;
+  return found;
+}
+
+/** The broker commands of a session: those a run takes, and the names of those it refuses because their entries do not count. */
+export type SessionCommands = Pick<Environment, "commands" | "refusedCommands">;
+
+/**
+ * The broker commands that `klyro worker run` would find for this session, by
+ * the same lookup. None where a run refuses for the folders, before anything
+ * is read, or because the session has no environment. Throws for a bad egress
+ * file, a track that cannot be read and environments that cannot be read.
+ */
+export async function sessionCommands(deps: BrokerLookupDeps, self: Caller): Promise<SessionCommands> {
+  const none: SessionCommands = { commands: [], refusedCommands: [] };
+  try {
+    requireDefaultFolders(deps, CALLER);
+  } catch (error) {
+    if (error instanceof Refusal) return none;
+    throw error;
+  }
+  const found = await lookUp(deps, self);
+  return found instanceof Refusal ? none : found;
+}
+
+/**
+ * Whether the worker session in `env` has a broker command that counts, for
+ * the line of its start text. The session's folder is not checked: nothing is
+ * shown or run for it. Never throws, and drops the error, whose text could
+ * hold anything: a worker must not start without its rules because of this.
+ */
+export async function hasBrokerCommand(deps: BrokerLookupDeps): Promise<boolean> {
+  try {
+    const self = await workerOnRecord({ env: deps.env, stateDir: deps.stateDir }, CALLER);
+    return (await sessionCommands(deps, self)).commands.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** The track as the session's record has it. */
