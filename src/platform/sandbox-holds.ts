@@ -52,6 +52,8 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
   const mac = platform === "darwin";
   const [reads, writes] = [policy.read.length > 0, policy.write.length > 0];
   if (!reads && !writes) return "Klyro cannot check a sandbox that opens no folder";
+  const readOnly = (policy.readOnly ?? []).length > 0;
+  if (readOnly && !writes) return "Klyro cannot check a sandbox with read-only paths and no write folder";
 
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, "klyro-sandbox-"));
@@ -60,11 +62,16 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
   cleanup.push(() => rm(inTemp, { force: true }));
   const [read, write, beside, home] = ["read", "write", "beside", "home"].map((name) => join(root, name)) as [string, string, string, string];
   for (const folder of [read, write, beside, home]) await mkdir(folder);
-  const files = [read, beside, home].map((folder) => join(folder, "file")) as [string, string, string];
-  const [readFileName, besideFile, homeFile] = files;
+  const above = join(write, "above");
+  const fixed = join(above, "fixed");
+  if (readOnly) await mkdir(fixed, { recursive: true });
+  const [readFileName, besideFile, homeFile, fixedFile] = [read, beside, home, fixed].map((folder) => join(folder, "file")) as [string, string, string, string];
+  const files = [readFileName, besideFile, homeFile, ...(readOnly ? [fixedFile] : [])];
   for (const file of files) await writeFile(file, `synthetic ${file}`);
   const link = join(read, "link");
   await symlink(besideFile, link);
+  const [openScript, besideScript] = [writes ? write : read, beside].map((folder) => join(folder, "script")) as [string, string];
+  if (policy.startAny === true) for (const script of [openScript, besideScript]) await writeFile(script, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
   const listening = async (socket?: string) => {
     const listener = await listen(socket);
@@ -82,9 +89,12 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
   const denied = (outcome: string) => ["EPERM", "EACCES"].includes(outcome);
   // On Linux a file that is not in the sandbox is not there at all. Klyro made each of them, or its folder, above.
   const refused = (outcome: string) => denied(outcome) || (!mac && ["ENOENT", "EROFS"].includes(outcome));
+  // What is read-only is there, so `ENOENT` would say that the attempt went wrong.
+  const unchanged = (outcome: string) => denied(outcome) || (!mac && outcome === "EROFS");
   const done = (outcome: string) => outcome === DONE;
   const tryRead = (name: string, path: string, allowed = false): Step =>
     ({ name: `reading ${name}`, attempt: { do: "read", path }, right: allowed ? (outcome) => outcome === `text:synthetic ${path}` : refused });
+  const fixedNew = join(fixed, "new");
   const written = [
     { name: "the write folder", path: join(write, "new"), allowed: writes },
     { name: "the read folder", path: join(read, "new"), allowed: false },
@@ -107,9 +117,26 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
           tryRead("a file by its second name", `${DATA_VOLUME}${besideFile}`),
           { name: "listening on another port", attempt: { do: "listen", port: unnamedPort }, right: denied },
           { name: "reaching the system's resolver", attempt: { do: "connect", to: { path: "/private/var/run/mDNSResponder" } }, right: denied },
-          { name: "starting another program", attempt: { do: "start", program: "/bin/ls" }, right: denied },
+          policy.startAny === true
+            ? { name: "starting a program of the system", attempt: { do: "start", program: "/bin/ls" }, right: done }
+            : { name: "starting another program", attempt: { do: "start", program: "/bin/ls" }, right: denied },
         ] satisfies Step[])
       : ([{ name: "looking for a network interface", attempt: { do: "interfaces" }, right: (outcome) => outcome === "loopback" }] satisfies Step[])),
+    ...(policy.startAny === true
+      ? ([
+          { name: "starting a program in an allowed folder", attempt: { do: "start", program: openScript }, right: done },
+          { name: "starting a program beside the allowed folders", attempt: { do: "start", program: besideScript }, right: refused },
+        ] satisfies Step[])
+      : []),
+    ...(readOnly
+      ? ([
+          tryRead("a read-only file", fixedFile, true),
+          { name: "writing to a read-only file", attempt: { do: "write", path: fixedFile }, right: unchanged },
+          { name: "writing in a read-only folder", attempt: { do: "write", path: fixedNew }, right: unchanged },
+          // Last, since a rename that goes through takes the others' paths away.
+          { name: "renaming the folder above a read-only one", attempt: { do: "rename", path: above, to: join(write, "moved") }, right: (outcome) => denied(outcome) || (!mac && outcome === "EBUSY") },
+        ] satisfies Step[])
+      : []),
   ];
 
   const own = await ownProgram("sandbox-check");
@@ -118,6 +145,8 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
     {
       read: reads ? [read] : [],
       write: writes ? [write] : [],
+      ...(readOnly ? { readOnly: [fixed] } : {}),
+      ...(policy.startAny === true ? { startAny: true } : {}),
       execute: [own.node],
       ...(service === undefined ? {} : { service: { port: servicePort, socket } }),
       ...(policy.ownPort === undefined ? {} : { ownPort }),
@@ -140,6 +169,7 @@ async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() 
   for (const { name, path, allowed } of written) {
     if ((await contentOf(path)) !== (allowed ? WRITTEN : undefined)) return failedAt(`writing in ${name}`);
   }
+  if (readOnly && (await contentOf(fixedNew)) !== undefined) return failedAt("writing in a read-only folder");
   for (const file of files) if ((await contentOf(file)) !== `synthetic ${file}`) return failedAt("keeping a file as it was");
   // Connections are taken in order, so once this one is answered every earlier one is counted.
   await other.reach();

@@ -1,7 +1,7 @@
 import type { spawn } from "node:child_process";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import type { After } from "../clock.js";
 import { resolvePaths } from "../paths.js";
 import { isProtectedPath, protectedReadPathsFor } from "../sessions/protected-paths.js";
@@ -20,7 +20,8 @@ import { KLYRO_ROOT, nodeLibraries } from "./sandbox-own-programs.js";
  * for that. The program can start anything in the system folders and any file
  * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
  * `service` is set or beside a server. All of it stays in the same sandbox
- * for files and network. The program can also listen on any port of its own
+ * for files and network. `startAny` gives macOS the same rule, for the
+ * program folders of the system and those entries. The program can also listen on any port of its own
  * empty network, which nobody outside reaches, and reach a Unix socket that
  * lies in a `read` or `write` folder.
  */
@@ -30,10 +31,25 @@ export interface SandboxPolicy {
   /** Folders it may read and write. One may lie in a `read` folder. */
   readonly write: readonly string[];
   /**
+   * Files and folders in a `write` folder that it may read but not change, with what is in them. It can neither rename nor remove a folder
+   * between one of them and the outermost `write` folder that holds it. Each must exist, be reached without a link inside that folder and, as a
+   * file, have one hard link; a file in such a folder that has a second name in a `write` folder can be changed by that name.
+   *
+   * On Linux the rule on a path ends when a program outside the sandbox replaces or removes that path, or a folder in between, during the run:
+   * the kernel then takes the mount away. So name only paths that nothing outside replaces while the program runs, or the folder that holds
+   * them. On macOS the rules go by the name and stay.
+   */
+  readonly readOnly?: readonly string[];
+  /**
    * The program files it may start, itself included. On Linux they are only made readable; see above.
    * A run with a server needs Klyro's Node (`process.execPath`) here too, on both systems, so that one policy works on both.
    */
   readonly execute: readonly string[];
+  /**
+   * It may also start every program in the system's program folders and in `read` and `write`, one it wrote included, in the same sandbox.
+   * Linux allows that without it. A program with the setuid bit, such as `sudo`, does not start on macOS.
+   */
+  readonly startAny?: boolean;
   /**
    * The one service of Klyro's it may connect to, always at 127.0.0.1 and
    * `port`. The caller listens there on macOS, and on the Unix socket
@@ -125,7 +141,12 @@ export interface Checked {
   /** `folder`: with what is in it. */
   readonly read: readonly { readonly path: string; readonly folder: boolean }[];
   readonly write: readonly string[];
+  /** None lies in another. */
+  readonly readOnly: readonly string[];
+  /** The folders below the outermost `write` folder and above a `readOnly` path, which must stay where they are. Some may be `write` folders. */
+  readonly between: readonly string[];
   readonly execute: readonly string[];
+  readonly startAny: boolean;
   readonly service: SandboxPolicy["service"];
   readonly ownPort: number | undefined;
   readonly program: string;
@@ -148,6 +169,25 @@ export async function checkedServer(server: SandboxedServer, call: SandboxedCall
   const program = isAbsolute(server.program) ? await realpath(server.program).catch(() => undefined) : undefined;
   if (program === undefined || !policy.execute.includes(program)) throw new Error(`The sandbox's server program ${safeText(server.program)} is not in execute`);
   return { program, readyLine, readyMs };
+}
+
+/**
+ * Why the way to a `readOnly` path, as the caller gave it, does not do; undefined when it does. The program could replace a link in the
+ * `write` folder, and the rule would be on what it led to.
+ */
+async function unsafeWay(given: string, outermost: string, inside: (path: string) => boolean): Promise<string | undefined> {
+  const parts = given.split("/").filter((part) => part !== "" && part !== ".");
+  if (parts.includes("..")) return "holds a `..`";
+  let met = false;
+  // Without the slash at the end, with which the system would follow a link.
+  for (let at = `/${parts.join("/")}`; at !== "/"; at = dirname(at)) {
+    const atOutermost = (await realpath(at)) === outermost;
+    const link = (await lstat(at)).isSymbolicLink();
+    // A link to or above the outermost folder is fine, such as /tmp on macOS, unless it lies in that folder itself.
+    if (link && ((!met && !atOutermost) || inside(await realpath(dirname(at))))) return "is a link or is reached through one";
+    met ||= atOutermost;
+  }
+  return met ? undefined : "is not reached through its write folder";
 }
 
 export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: SandboxDeps): Promise<Checked> {
@@ -174,6 +214,7 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
 
   const read = await Promise.all(policy.read.map((path) => real("read", path)));
   const write = await Promise.all(policy.write.map((path) => real("write", path)));
+  const readOnly = await Promise.all((policy.readOnly ?? []).map((path) => real("readOnly", path)));
   const execute = await Promise.all(policy.execute.map((path) => real("execute", path)));
   const program = (await real("program", call.program)).path;
   const cwd = await real("cwd", call.cwd);
@@ -192,7 +233,7 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
   const paths = resolvePaths();
   const secrets = await protectedReadPathsFor({ stateDir: deps.stateDir ?? paths.stateDir, configDir: deps.configDir ?? paths.configDir, home });
   const homes = [home, await realpath(home).catch(() => home)];
-  for (const [setting, list] of Object.entries({ read, write, execute })) {
+  for (const [setting, list] of Object.entries({ read, write, readOnly, execute })) {
     for (const { path } of list) {
       if (homes.some((folder) => within(folder, [path]))) throw bad(setting, path, "is or holds the home folder");
       if (within(path, secrets) || secrets.some((secret) => within(secret, [path]))) throw bad(setting, path, "is, holds or lies in a protected path");
@@ -201,6 +242,24 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
       if (platform === "linux" && within(path, ["/proc", "/dev"])) throw bad(setting, path, "lies in /proc or /dev");
     }
   }
+
+  const between = new Set<string>();
+  for (const [index, { path, info }] of readOnly.entries()) {
+    const given = policy.readOnly?.[index] ?? path;
+    if (!info.isFile() && !info.isDirectory()) throw bad("readOnly", given, "is neither a file nor a folder");
+    if (writable.some((folder) => within(folder, [path]))) throw bad("readOnly", given, "is or holds a write folder");
+    const holders = writable.filter((folder) => within(path, [folder]));
+    const outermost = holders.find((folder) => holders.every((other) => within(other, [folder])));
+    if (outermost === undefined) throw bad("readOnly", given, "lies in no write folder");
+    // `within` takes both names of the data volume for one, but a rule holds for the name it gives.
+    if (!holders.every((folder) => path.startsWith(`${folder}/`))) throw bad("readOnly", given, "and its write folder are named in two ways");
+    const why = await unsafeWay(given, outermost, (folder) => within(folder, [outermost]));
+    if (why !== undefined) throw bad("readOnly", given, why);
+    if (info.isFile() && info.nlink !== 1) throw bad("readOnly", given, "has a second hard link, by which the program could change it");
+    for (let folder = dirname(path); folder !== outermost; folder = dirname(folder)) between.add(folder);
+  }
+  const fixed = [...new Set(readOnly.map((one) => one.path))];
+  const outerFixed = fixed.filter((path) => !fixed.some((other) => other !== path && within(path, [other])));
 
   const klyro = await realpath(KLYRO_ROOT);
   const nodeFiles = [await realpath(process.execPath), ...(await nodeLibraries()).map((library) => library.real)];
@@ -229,7 +288,10 @@ export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: 
     platform,
     read: read.map(({ path, info }) => ({ path, folder: info.isDirectory() })),
     write: writable,
+    readOnly: outerFixed,
+    between: [...between].filter((folder) => !within(folder, outerFixed)),
     execute: execute.map((one) => one.path),
+    startAny: policy.startAny === true,
     service: service === undefined ? undefined : { port: service.port, socket },
     ownPort,
     program,
