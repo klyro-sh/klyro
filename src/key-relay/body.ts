@@ -22,33 +22,37 @@ const FIRST_BUFFER = 64 * 1024;
  */
 export class ByteBuffer {
   private buffer: Buffer;
-  size = 0;
+  private used = 0;
 
   constructor(private readonly limit: number) {
     this.buffer = Buffer.allocUnsafe(Math.min(FIRST_BUFFER, limit));
   }
 
+  get size(): number {
+    return this.used;
+  }
+
   /** Adds `chunk`, or nothing and says so when that would pass the limit. */
   add(chunk: Buffer): boolean {
-    const size = this.size + chunk.length;
+    const size = this.used + chunk.length;
     if (size > this.limit) return false;
     if (size > this.buffer.length) {
       const larger = Buffer.allocUnsafe(Math.min(this.limit, Math.max(this.buffer.length * 2, size)));
-      this.buffer.copy(larger, 0, 0, this.size);
+      this.buffer.copy(larger, 0, 0, this.used);
       this.buffer = larger;
     }
-    chunk.copy(this.buffer, this.size);
-    this.size = size;
+    chunk.copy(this.buffer, this.used);
+    this.used = size;
     return true;
   }
 
   /** What is in it, until the next change. */
   bytes(): Buffer {
-    return this.buffer.subarray(0, this.size);
+    return this.buffer.subarray(0, this.used);
   }
 
   clear(): void {
-    this.size = 0;
+    this.used = 0;
   }
 }
 
