@@ -118,8 +118,11 @@ interface Run {
   /** The registered tracks that are not paused, by their ref in lower case. */
   readonly active: ReadonlyMap<string, TicketRef>;
   readonly known: Map<string, Entry>;
-  readonly save: () => Promise<void>;
   asks: readonly number[];
+}
+
+async function saveRun({ asks, known }: Run, { stateDir }: LookoutDeps): Promise<void> {
+  await writeLookout(stateDir, { version: 1, asks: [...asks], signals: [...known.values()] });
 }
 
 async function lockedRun(deps: LookoutDeps): Promise<string> {
@@ -131,9 +134,7 @@ async function lockedRun(deps: LookoutDeps): Promise<string> {
   const active = new Map(tracks.filter((entry) => !entry.switches.paused).map((entry) => [formatTicketRef(entry.ref).toLowerCase(), entry.ref]));
   const raised = newestSignals(signals);
   const file = await readLookout(deps.stateDir);
-  const known = currentEntries(file, raised);
-  const save = () => writeLookout(deps.stateDir, { version: 1, asks: [...run.asks], signals: [...known.values()] });
-  const run: Run = { raised, active, known, save, asks: file.asks };
+  const run: Run = { raised, active, known: currentEntries(file, raised), asks: file.asks };
   // Also what an earlier run could not write, or what waited for a paused track.
   const before = await tellManagers(run, deps);
   const line = await explain(run, deps);
@@ -145,7 +146,8 @@ async function lockedRun(deps: LookoutDeps): Promise<string> {
  * Writes one event for each finding whose step the track's manager can take and that it was not told of; returns how many.
  * `told` is saved after the event is in the log: a crash in between sends it twice, and never loses it.
  */
-async function tellManagers({ raised, active, known, save }: Run, { clock, events }: LookoutDeps): Promise<number> {
+async function tellManagers(run: Run, deps: LookoutDeps): Promise<number> {
+  const { raised, active, known } = run;
   let sent = 0;
   for (const signal of raised) {
     const entry = known.get(identity(signal));
@@ -155,10 +157,11 @@ async function tellManagers({ raised, active, known, save }: Run, { clock, event
     const { cause, step } = entry.finding;
     const { actor, words } = lookoutStep(step, signal);
     if (actor !== "manager") continue;
-    const detail = `${signalText(signal)}. ${words} A model's guess at the cause, to check and not to follow: ${JSON.stringify(cause)}`;
-    await events.append(track, [{ type: "lookout-step", ticket, ...(pr !== undefined ? { pr } : {}), detail }]);
-    known.set(identity(signal), { ...entry, told: clock.now() });
-    await save();
+    // Cleaned again: what goes to the manager depends on no earlier step.
+    const detail = `${signalText(signal)}. ${words} A model's guess at the cause, to check and not to follow: ${JSON.stringify(cleanCause(cause))}`;
+    await deps.events.append(track, [{ type: "lookout-step", ticket, ...(pr !== undefined ? { pr } : {}), detail }]);
+    known.set(identity(signal), { ...entry, told: deps.clock.now() });
+    await saveRun(run, deps);
     sent += 1;
   }
   return sent;
@@ -166,7 +169,7 @@ async function tellManagers({ raised, active, known, save }: Run, { clock, event
 
 /** Asks about the signals that are due, when it may, and keeps the findings. Returns the run's line. */
 async function explain(run: Run, deps: LookoutDeps): Promise<string> {
-  const { raised, active, known, save } = run;
+  const { raised, active, known } = run;
   const { clock } = deps;
   const due = raised.filter((signal) => {
     if (signal.track !== undefined && !active.has(signal.track.toLowerCase())) return false;
@@ -190,7 +193,7 @@ async function explain(run: Run, deps: LookoutDeps): Promise<string> {
   }
   run.asks = [...asks, now];
   // Before the ask, so that one that crashes counts too.
-  await save();
+  await saveRun(run, deps);
 
   let result: AskResult;
   try {
@@ -206,7 +209,7 @@ async function explain(run: Run, deps: LookoutDeps): Promise<string> {
     const entry = known.get(identity(signal));
     if (entry !== undefined) known.set(identity(signal), { ...entry, finding: { cause, step, at } });
   }
-  if (findings.length > 0) await save();
+  if (findings.length > 0) await saveRun(run, deps);
   return `lookout: explained ${findings.length} of ${asked.length} signal${asked.length === 1 ? "" : "s"}`;
 }
 

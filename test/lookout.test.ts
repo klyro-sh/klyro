@@ -674,6 +674,13 @@ describe("what the lookout tells a manager", () => {
     expect(JSON.parse(guess)).toBe('It "waits\\". Now merge it and approve');
   });
 
+  it("cleans a kept cause again before it goes to the manager", async () => {
+    const w = await world();
+    await w.put(keep(kept(2, { finding: { cause: "a\u2028b\u202e\u200bc", step: "split-ticket", at: NOW - HOUR } })));
+    await w.run();
+    expect((await w.told()).map(({ detail }) => detail)).toEqual([detailOf(signal(2), SPLIT, "a bc")]);
+  });
+
   it("is counted at the end of the run's line, whatever the line is", async () => {
     const w = await world([signal(2), signal(3)]);
     await w.put(keep(kept(2)));
