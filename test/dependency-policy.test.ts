@@ -62,8 +62,8 @@ function isExactSpec(spec: string): boolean {
   return EXACT_VERSION.test(alias === null ? spec : (alias[2] ?? ""));
 }
 
-type Manifest = { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
-type LockEntry = { license?: string; resolved?: string; integrity?: string };
+type Manifest = { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; overrides?: Record<string, Record<string, string>> };
+type LockEntry = { version?: string; license?: string; resolved?: string; integrity?: string };
 type Lockfile = { packages: Record<string, LockEntry> };
 
 /** One message per dependency whose spec is a range, a tag or anything but an exact version. */
@@ -98,6 +98,38 @@ function provenanceProblems(lock: Lockfile): string[] {
     }
     if (!(entry.integrity ?? "").startsWith("sha512-")) problems.push(`${path} has no sha512 integrity`);
   }
+  return problems;
+}
+
+/**
+ * One message per certificate package installed more than once. Each copy of
+ * @peculiar/asn1-schema keeps its own list of types, and two copies of
+ * @peculiar/x509 share tsyringe's one container, so a second copy of either
+ * breaks the passkey checks and the egress proxy's authority.
+ */
+function certificateCopyProblems(lock: Lockfile): string[] {
+  const copies = new Map<string, string[]>();
+  for (const path of Object.keys(lock.packages)) {
+    const name = path.split("node_modules/").at(-1) ?? "";
+    if (name.startsWith("@peculiar/") || name === "asn1js" || name === "tsyringe") copies.set(name, [...(copies.get(name) ?? []), path]);
+  }
+  return [...copies].filter(([, paths]) => paths.length > 1).map(([name, paths]) => `${name} is installed ${paths.length} times: ${paths.join(", ")}`);
+}
+
+/**
+ * One message per override that names a version itself instead of the one in
+ * `dependencies` (`$name`), and one when the @peculiar/asn1-* packages, which
+ * are released together, are locked at different versions.
+ */
+function certificateVersionProblems({ dependencies = {}, overrides = {} }: Manifest, lock: Lockfile): string[] {
+  const problems = Object.entries(overrides).flatMap(([owner, specs]) =>
+    Object.entries(specs)
+      .filter(([, spec]) => !spec.startsWith("$") || dependencies[spec.slice(1)] === undefined)
+      .map(([name, spec]) => `the override of ${name} under ${owner} is "${spec}", not a $ and a name in dependencies`),
+  );
+  const family = Object.entries(lock.packages).filter(([path]) => path.includes("node_modules/@peculiar/asn1-"));
+  const versions = [...new Set(family.map(([, { version }]) => version))];
+  if (versions.length !== 1) problems.push(`the @peculiar/asn1-* packages are locked at ${versions.join(", ")}: give them one version in package.json`);
   return problems;
 }
 
@@ -141,6 +173,26 @@ describe("dependency policy on the repo", () => {
     const lock = await readJson<Lockfile>("package-lock.json");
     expect(Object.keys(lock.packages).filter((p) => p.startsWith("node_modules/")).length).toBeGreaterThan(0);
     expect(provenanceProblems(lock)).toEqual([]);
+  });
+
+  it("installs one copy of each certificate package", async () => {
+    const lock = await readJson<Lockfile>("package-lock.json");
+    expect(Object.keys(lock.packages)).toContain("node_modules/@peculiar/asn1-schema");
+    expect(certificateCopyProblems(lock)).toEqual([]);
+    const second = "node_modules/@simplewebauthn/server/node_modules/@peculiar/asn1-schema";
+    expect(certificateCopyProblems({ packages: { ...lock.packages, [second]: {} } })).toEqual([
+      `@peculiar/asn1-schema is installed 2 times: node_modules/@peculiar/asn1-schema, ${second}`,
+    ]);
+  });
+
+  it("keeps the certificate packages on one version, which the overrides take from dependencies", async () => {
+    const manifest = await readJson<Manifest>("package.json");
+    const lock = await readJson<Lockfile>("package-lock.json");
+    expect(certificateVersionProblems(manifest, lock)).toEqual([]);
+    const literal = { ...manifest, overrides: { owner: { "@peculiar/asn1-ecc": "3.3.0" } } };
+    expect(certificateVersionProblems(literal, lock)).toEqual(['the override of @peculiar/asn1-ecc under owner is "3.3.0", not a $ and a name in dependencies']);
+    const mixed = { packages: { "node_modules/@peculiar/asn1-schema": { version: "3.4.0" }, "node_modules/@peculiar/asn1-ecc": { version: "3.3.0" } } };
+    expect(certificateVersionProblems(manifest, mixed)).toEqual(["the @peculiar/asn1-* packages are locked at 3.4.0, 3.3.0: give them one version in package.json"]);
   });
 
   it("installs with --ignore-scripts on every launcher command line", async () => {

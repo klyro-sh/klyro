@@ -96,6 +96,13 @@ export interface RuntimeWorld {
   answer(reply: string): CliOutput;
   /** What the CLI returns for each call of a helper run with this reply, its isolation check included; only for a runtime with `helper-confinement`. */
   helperAnswer?(args: readonly string[], reply: string): CliOutput;
+  /** Only for a runtime whose helper runs in Klyro's own sandbox, which no `Runner` call shows. */
+  readonly sandboxedHelper?: {
+    /** What the run answers from now on, and whether the sandbox holds and an `rg` is found. */
+    set(scene: { readonly reply: string; readonly holds: boolean; readonly ripgrep: boolean }): void;
+    /** What each run got, in order. */
+    readonly runs: readonly { readonly command: string; readonly folder: string | undefined; readonly prompt: string; readonly signal: AbortSignal | undefined; readonly timeoutMs: number }[];
+  };
   readonly probe: {
     /** Installed, new enough and signed in. */
     readonly ready: ProbeRun;
@@ -541,7 +548,7 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
   },
   {
     name: "confined helper",
-    async run({ runtime, helperAnswer }) {
+    async run({ runtime, helperAnswer, sandboxedHelper }) {
       if (!has(runtime, "helper-confinement")) return;
       const { runHelper, helperIsolation } = runtime;
       if (runHelper === undefined || helperIsolation === undefined) return expect.fail("helper-confinement is declared and runHelper or helperIsolation is missing");
@@ -560,23 +567,39 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
           calls.push(call);
           return answerOf(call[1], "klyro contract reply");
         };
+        sandboxedHelper?.set({ reply: "klyro contract reply", holds: true, ripgrep: true });
         expect(await resolved("runHelper", () => runHelper(run, input))).toEqual({ ok: true, reply: "klyro contract reply" });
         for (const [program, args, options] of calls) {
           expect(program).toBe(input.command);
           expect(args.join("\n")).not.toContain(input.prompt);
           expect(options?.signal).toBe(signal);
         }
-        expect(calls.at(-1)?.[2]).toMatchObject({ cwd: input.cwd, timeoutMs: input.timeoutMs, input: input.prompt });
+        if (sandboxedHelper === undefined) {
+          expect(calls.at(-1)?.[2]).toMatchObject({ cwd: input.cwd, timeoutMs: input.timeoutMs, input: input.prompt });
+        } else {
+          expect(sandboxedHelper.runs).toEqual([{ command: input.command, folder: input.cwd, prompt: input.prompt, signal, timeoutMs: expect.any(Number) }]);
+          expect(sandboxedHelper.runs[0]?.signal).toBe(signal);
+          expect(sandboxedHelper.runs[0]?.timeoutMs).toBeLessThanOrEqual(input.timeoutMs);
+        }
         const paths = resolvePaths(env, homedir());
         expect((await resolved("helperIsolation", () => helperIsolation(run, env, paths))).status).toBe("ok");
         const failed = await resolved("runHelper", () => runHelper(failing, input));
         if (failed.ok) return expect.fail("runHelper took a failing CLI for a reply");
         expect(failed.error).toContain(input.command);
         expect(failed.error).not.toContain(secret);
-        for (const broken of [failing, throwing]) {
+        const failsOn = async (broken: Runner) => {
           const isolation = await resolved("helperIsolation", () => helperIsolation(broken, env, paths));
           expect(isolation.status).toBe("fail");
           expect(isolation.detail.trim()).not.toBe("");
+        };
+        if (sandboxedHelper === undefined) {
+          for (const broken of [failing, throwing]) await failsOn(broken);
+          return;
+        }
+        // Its check starts nothing through a Runner, so a broken one proves nothing.
+        for (const scene of [{ holds: false, ripgrep: true }, { holds: true, ripgrep: false }]) {
+          sandboxedHelper.set({ reply: "", ...scene });
+          await failsOn(run);
         }
       });
     },

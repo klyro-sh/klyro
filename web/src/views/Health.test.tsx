@@ -481,6 +481,20 @@ describe("what slows work down", () => {
     expect(rows().map((r) => r.querySelector("a")?.getAttribute("href"))).toEqual(["/board?ticket=o%2Fr%232", "/board?ticket=o%2Fr%233", undefined]);
   });
 
+  it("shows a signal about the computer as such, with no link, beside one about a ticket", async () => {
+    const errors = vi.spyOn(console, "error");
+    const since = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+    const memory = "This computer has been short of memory for at least 3 hours; node uses the most";
+    const disk = "This computer has had less than 10 GB of free disk space for at least 3 hours";
+    await show([{ kind: "low-memory", count: 3, since, text: memory }, signal(), { kind: "low-disk", count: 3, since, text: disk }]);
+    expect(rows().map((r) => r.querySelector("h4")?.textContent)).toEqual(["This computer", "Fix the build", "This computer"]);
+    expect(rows().map((r) => r.querySelector("h4 + p")?.textContent)).toEqual([memory, "o/r#10 had merge conflicts on 5 different commits", disk]);
+    for (const row of rows()) expect(row.textContent).toMatch(/Began 3\s?h/);
+    expect(rows().map((r) => r.querySelector("a")?.getAttribute("href"))).toEqual([undefined, "/board?ticket=o%2Fr%232", undefined]);
+    expect(errors.mock.calls.filter(([message]) => String(message).includes("key"))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("stands after the checks that need the owner and before those that pass, and leaves the heading alone", async () => {
     await show([signal()], { checks: [...many("ok", 2), ...many("fail", 1)] });
     expect(tabHeading()).toBe("One check fails, 2 pass");

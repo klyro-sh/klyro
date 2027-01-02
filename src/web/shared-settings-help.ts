@@ -188,7 +188,7 @@ function helperRuntimeEntry(name: string, who: string): Record<string, SettingHe
     [`sessions.agentRuntimes.${name}`]: {
       title: `${who} runtime`,
       what: `The AI runtime the helper agent ${name} runs on. It is an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
-      when: "Set it for a second opinion from another configured runtime, such as Codex or a second Claude Code install. On Codex it reads with shell commands that Codex's sandbox keeps to the session's folder, without writes or network, and what it reads goes to your Codex provider, or to the server of the runtime's localModel.",
+      when: "Set it for a second opinion from another configured runtime, such as Codex or a second Claude Code install. On Codex it reads with shell commands that Codex's sandbox keeps to the session's folder, without writes or network, and what it reads goes to your Codex provider, or to the server of the runtime's localModel. On OpenCode what it reads in the session's folder, files with secrets included, goes to the provider of the runtime's provider setting, each run costs money there, and no real OpenCode has run.",
       default: "null: the helper runs in the session that calls it.",
       risk: "high",
       confirm: { text: `${name} will run on this runtime's program and settings, and the code and briefs it reads go to that runtime. Change it?` },
@@ -419,8 +419,8 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, local-pi for a model on this machine, or opencode) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. An opencode runtime takes provider and command, and answers the blind pick with your own API key of Anthropic or OpenAI: ${NO_REAL_OPENCODE}. The id claude-code exists without an entry, with Claude Code's defaults.`,
-    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, a local model, or OpenCode for the blind pick with your own API key. Only klyro config set runtimes in a terminal sets them all at once.",
+    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, local-pi for a model on this machine, or opencode) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. An opencode runtime takes provider and command, and answers the blind pick and runs a read-only helper bound to it, with your own API key of Anthropic or OpenAI: ${NO_REAL_OPENCODE}. The id claude-code exists without an entry, with Claude Code's defaults.`,
+    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, a local model, or OpenCode for the blind pick or a reviewer with your own API key. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
@@ -1477,10 +1477,10 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Provider`,
-        what: `The provider and the model that answer for the runtime ${id}, with your API key. api is anthropic or openai, model is the model's id there, and secret is the name under which klyro secret set stored your API key, never the key. Only the blind pick can use it: the question goes to that provider, with its facts and options, and each one costs money there. Klyro sets no limit, so set one at the provider. This is new: ${NO_REAL_OPENCODE}. Only a runtime of the kind opencode has this setting.`,
+        what: `The provider and the model that answer for the runtime ${id}, with your API key. api is anthropic or openai, model is the model's id there, and secret is the name under which klyro secret set stored your API key, never the key. The blind pick and the read-only helpers bound to the runtime can use it: the question goes to that provider, with its facts and options, and so does what a helper reads in its session's folder. Each one costs money there. Klyro sets no limit, so set one at the provider. This is new: ${NO_REAL_OPENCODE}. Only a runtime of the kind opencode has this setting.`,
         when: "Change it to use another model, provider or key.",
         default: "None: an opencode runtime always names its provider.",
-        confirm: { text: `If the blind pick uses the runtime ${id}, the text of its questions will go to this provider and is billed to this key. Change it?` },
+        confirm: { text: `If the blind pick uses the runtime ${id}, the text of its questions will go to this provider and is billed to this key. So will what a helper bound to the runtime reads in its session's folder, files with secrets included. Change it?` },
         takesEffect: "now",
         source: "src/runtimes/opencode/index.ts",
       };

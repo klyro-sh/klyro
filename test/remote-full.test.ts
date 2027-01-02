@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { z } from "zod";
 import { loadConfig } from "../src/config.js";
-import { Inbox } from "../src/decisions/inbox.js";
+import { Inbox, type SecretRequestGate } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { signInConfig } from "../src/context.js";
@@ -116,7 +116,7 @@ function pushQueue(now: number): PushQueue {
   };
 }
 
-async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number; terminal?: boolean; activity?: false } = {}) {
+async function serve(options: { secretRequests?: SecretRequestGate; full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number; terminal?: boolean; activity?: false } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   await mkdir(uiDir, { recursive: true });
@@ -137,6 +137,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     appKeys: identity.appKeys,
     registry,
     events,
+    ...(options.secretRequests !== undefined ? { secretRequests: options.secretRequests } : {}),
     blindPick: async () => ({ state: "failed", error: "off" }),
     url: "http://localhost/inbox",
     now: () => clock.now(),
@@ -2571,6 +2572,31 @@ describe("the mobile app over Tailscale: its token at the API", () => {
     release();
     await done;
     expect(await r.seenAt()).toEqual([new Date(r.clock.now()).toISOString()]);
+  });
+});
+
+describe("a worker's request for a secret over Tailscale", () => {
+  it("takes \"added\" from the page and from the app only once nothing is missing", async () => {
+    let missing = ["the secret store has no value for openai"];
+    const r = await appRig({ secretRequests: { missing: async () => missing, note: async () => "clean" } });
+    const client = await r.identity.clients.register({ origin: ORIGIN, name: "Klyro", redirectUris: [APP] });
+    if ("retryAfter" in client) throw new Error("no place for a client");
+    await r.identity.clients.confirm(client, { credentialId: r.first.id, registered: async () => true, scopes: ["read", "answer"] });
+    const tokens = await r.identity.clients.startFamily(client.id, ORIGIN, { family: "fake-family", resource: API, scopes: ["read", "answer"] });
+    await addKey(r.identity, client.id, { device: new SoftDevice(), label: "Owner's phone" });
+    const app = { ...r.bearer(tokens?.accessToken ?? ""), Origin: undefined };
+    const page = r.bearer(await r.tokenOf(r.first));
+    const options = [{ id: "added", label: "I added it", effect: "x", example: "x" }, { id: "decline", label: "Do not give it", effect: "x", example: "x" }];
+    for (const [id, headers] of [["secret-request-1", app], ["secret-request-2", page]] as const) {
+      missing = ["the secret store has no value for openai"];
+      const { decision } = await r.inbox.post(sampleDecision({ id, track: "o/r#1", ticket: "o/r#2", secretRequest: { secret: "openai", host: "api.example.com" }, options, recommended: "decline" }), { secretRequest: true });
+      const answer = () => r.call(`/api/v1/decisions/${id}/answer`, { body: { chosen: "added", note: "", digest: decision.digest }, headers });
+      const refused = await answer();
+      expect([refused.status, refused.body]).toEqual([409, expect.stringContaining("the secret store has no value for openai")]);
+      expect((await r.inbox.store.get(id)).status).toBe("open");
+      missing = [];
+      expect((await answer()).status, id).toBe(200);
+    }
   });
 });
 

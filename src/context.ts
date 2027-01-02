@@ -22,6 +22,7 @@ import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
+import { secretRequestGate } from "./sessions/need-secret.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { askOnce, type OneShotDeps } from "./one-shot-ask.js";
@@ -71,6 +72,7 @@ import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from 
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
+import { readComputer } from "./platform/computer.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { type PushCredentials, readPushCredentials } from "./push/credentials.js";
 import { PushNotifier } from "./push/notify.js";
@@ -151,6 +153,8 @@ export interface ContextDeps {
   readonly proveQueue?: ProveQueue;
   /** How `klyro worker run` starts and ends its program; tests pass their own parts. Defaults to this process's. */
   readonly broker?: BrokerParts;
+  /** How the clerk reads this computer for its signals; tests pass their own. Defaults to src/platform/computer.ts. */
+  readonly readComputer?: NonNullable<ClerkDeps["readComputer"]>;
 }
 
 /** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
@@ -752,6 +756,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
+    secretRequests: secretRequestGate({ environments: environmentStore(deps), store: secretStore(deps), look: (note, options) => outgoingCheck(deps).look(note, options) }),
     blindPick: (decision) => runBlindPick(decision, oneShot(deps, config, "blind-pick")),
     url: inboxUrl(config),
     now: () => clock.now(),
@@ -1019,6 +1024,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
+    readComputer: deps.readComputer ?? (() => readComputer({ run: deps.run, env: deps.env, stateDir: deps.paths.stateDir })),
     ...(options.dryRun ? { dryRun: true } : {}),
   });
 }

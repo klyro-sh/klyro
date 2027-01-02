@@ -82,6 +82,8 @@ describe("an ask", () => {
       system: expect.stringContaining("text alone"),
       prompt: "Which one?",
       read: null,
+      // /opt/oc is no folder here.
+      path: "",
       stateDir: paths.stateDir,
       timeoutMs: 290_000,
     });
@@ -379,7 +381,7 @@ describe("the kind", () => {
   it("denies sessions OpenCode's sign-ins, and has no sign-in of its own", () => {
     expect(runtime().security.credentialPaths).toEqual(OPENCODE_CREDENTIAL_PATHS);
     expect(runtime().signInArgs).toBeNull();
-    expect(() => runtime().promptArgs("x")).toThrow("one-shot requests only");
+    expect(() => runtime().promptArgs("x")).toThrow("cannot run sessions");
   });
 
   it("loads neither the key relay nor the sandbox with the config", () => {
