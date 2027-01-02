@@ -350,7 +350,7 @@ describe("Claude Code's transcript folders stay behind the runtime seam", () => 
 
 /** Claude Code's settings keys; the neutral policy says `writable`, `allowedHosts` and `outsideCommands`. */
 const SETTINGS_KEYS =
-  /\b(blockWritesOutsideWorkingDirectories|allowUnsandboxedCommands|strictAllowlist|excludedCommands|allowWrite|allowedDomains|disableAgentView|promptSuggestionEnabled|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION|remoteControlAtStartup|deniedMcpServers)\b/;
+  /\b(blockWritesOutsideWorkingDirectories|allowUnsandboxedCommands|strictAllowlist|excludedCommands|allowWrite|allowedDomains|disableAgentView|promptSuggestionEnabled|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION|remoteControlAtStartup|deniedMcpServers|disableClaudeAiConnectors|disableBundledSkills|claudeMdExcludes|CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)\b/;
 /** A quoted or templated Claude Code permission rule, such as "Bash(gh *)" or `Read(${p})`. */
 const RULE_SYNTAX = /["'`](Read|Edit|Bash)\(/;
 

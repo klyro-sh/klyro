@@ -29,7 +29,7 @@ const buildSessionSettings = (input: SessionSettingsInput) => renderClaudeSettin
 /** Claude Code's settings for a policy without rules: the sandbox and deny rules off. */
 const buildBaseSettings = (input: BaseSettingsInput) => renderClaudeSettings({ role: "worker", ...input, rules: null, sandbox: null });
 
-const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: ownMcpAddresses(6767) } as const;
+const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: ownMcpAddresses(6767), stateEntries: [] } as const;
 /** What `base` gives every session's settings: Klyro's own MCP addresses. */
 const DENIED_MCP = [{ serverUrl: "*://localhost:6767/*" }, { serverUrl: "*://*.ts.net/mcp" }];
 /** The status line command of every session but a track author's, for this clone. */
@@ -85,7 +85,7 @@ describe("buildSessionSettings", () => {
   it("keeps every role's Edit tool from the weekly usage, by both names", () => {
     for (const role of ["manager", "worker", "triage", "track-author"] as const) {
       const { deny } = buildSessionSettings({ ...base, role, sandbox: true, failIfUnavailable: true, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
-      expect(deny.filter((rule) => rule.includes("weekly-usage")), role).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/weekly-usage.json)`));
+      expect(deny.filter((rule) => rule.startsWith("Edit(") && rule.includes("weekly-usage")), role).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/weekly-usage.json)`));
     }
   });
 

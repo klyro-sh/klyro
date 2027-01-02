@@ -54,7 +54,7 @@ function wordAndString(word: string, output: unknown): string | undefined {
 // Command lines: `fake-agent run|ask key=value … [continue <id>] [say=<prompt>]`.
 
 /** The settings a command line may hold, in the order the fake writes them. */
-const KEYS = ["name", "model", "effort", "settings", "plugin", "rules"] as const;
+const KEYS = ["name", "confined", "model", "effort", "settings", "plugin", "rules"] as const;
 type Key = (typeof KEYS)[number];
 const SAY = "say=";
 const CONTINUE = "continue";
@@ -109,6 +109,7 @@ const launchArgs = (input: LaunchInput): string[] => [
   "run",
   ...settingArgs({
     name: input.name,
+    confined: input.confined ? "yes" : null,
     model: input.model,
     effort: input.effort,
     settings: input.settingsFile,
@@ -123,6 +124,8 @@ function parseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined {
   const name = line.settings.get("name");
   if (name === undefined) return undefined;
   const setting = (key: Key) => line.settings.get(key) ?? null;
+  const confined = setting("confined");
+  if (confined !== null && confined !== "yes") return undefined;
   return {
     program: COMMAND,
     name,
@@ -131,6 +134,7 @@ function parseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined {
     settingsFile: setting("settings"),
     pluginDir: setting("plugin"),
     appendSystemPrompt: setting("rules"),
+    confined: confined !== null,
     options: {},
   };
 }

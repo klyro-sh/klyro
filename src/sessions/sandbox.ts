@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
 import { codexHomeDir } from "../paths.js";
 import type { SessionRole } from "../runtimes/choices.js";
@@ -289,6 +289,98 @@ const AUTHOR_REACH: readonly DenyRule[] = [
 ];
 
 /**
+ * What Klyro keeps directly below its state folder and a track author may not
+ * read: other sessions' code, events and messages, and Klyro's own records.
+ * What it read there could reach a published draft. A name with `/**` is a
+ * folder with everything in it. `klyroSecretPaths` closes the rest for every
+ * session, except AUTHOR_OPEN_STATE. An entry in none of the three is closed
+ * when an author starts (`unlistedState`); this list also closes what is first
+ * written after that, so test/author-policy.test.ts fails for a name in src/
+ * that is in none of them.
+ */
+export const AUTHOR_CLOSED_STATE: readonly string[] = [
+  "repos/**",
+  "worktrees/**",
+  "events/**",
+  "managers/**",
+  "triage/**",
+  "checked/**",
+  "checks/**",
+  "handoff/**",
+  "cache/**",
+  "codex-home/**",
+  "run/**",
+  "sent/**",
+  "logs/**",
+  "reports/**",
+  "admin/**",
+  "egress-ca/**",
+  "github-budget/**",
+  "update/**",
+  "sboms/**",
+  "activity-log.jsonl",
+  "ask-runs.jsonl",
+  "away",
+  "chat-questions.jsonl",
+  "ci-runs.json",
+  "findings.json",
+  "friction.log",
+  "helper-runs.jsonl",
+  "holds.json",
+  "janitor.json",
+  "janitor.log",
+  "job-failures.json",
+  "last-owner-prompt",
+  "main-failures.json",
+  "memory-digest.json",
+  "overlaps.json",
+  "release-reminder.json",
+  "runner-tick.json",
+  "runner-waits.json",
+  "session-runtimes.jsonl",
+  "settings.log",
+  "signals.json",
+  "triage-changes.json",
+  "triage-held.json",
+  "triage-runs.jsonl",
+  "triage-standing.json",
+  "triage-trouble.json",
+  "triage.last",
+  "triage.resumed",
+  "verify.json",
+  "weekly-usage.json",
+];
+
+/** What of the state folder a track author may read. No rule may cover one of these: a deny rule cannot be opened again for a path inside it. */
+export const AUTHOR_OPEN_STATE: readonly string[] = [
+  // `klyro recall`, the one command an author runs, reads the repo memory.
+  "memory",
+  // A session loads its skills from its generated plugin copy.
+  "role-plugin",
+  // An author's own folder, `authors/<draft id>/` (klyro-sh/klyro#811), with its checkouts in it (klyro-sh/klyro#812).
+  "authors",
+];
+
+/**
+ * Which of these names directly below the state folder no list decides,
+ * sorted: not AUTHOR_CLOSED_STATE, not AUTHOR_OPEN_STATE, and nothing that
+ * `klyroSecretPaths` closes whole. A track author may read none of them.
+ */
+export function unlistedState({ stateDir, configDir, realPaths }: Pick<SessionSettingsInput, "stateDir" | "configDir" | "realPaths">, names: readonly string[]): string[] {
+  const states = unique([stateDir, realPaths?.[stateDir] ?? stateDir]).map(absolute);
+  const secrets = klyroSecretPaths(stateDir, configDir, realPaths).map(({ path }) => absolute(path));
+  const listed = new Set([
+    ...AUTHOR_CLOSED_STATE.map((path) => path.replace(/\/\*\*$/, "")),
+    ...AUTHOR_OPEN_STATE,
+    ...secrets.filter((path) => states.includes(dirname(path))).map((path) => basename(path)),
+  ]);
+  return unique(names).filter((name) => !listed.has(name)).sort();
+}
+
+/** Under the home folder, what Claude Code keeps of every session, the author's own too: transcripts, copies of edited files and typed prompts. */
+export const AUTHOR_CLOSED_HOME: readonly string[] = ["~/.claude/projects/**", "~/.claude/file-history/**", "~/.claude/history.jsonl"];
+
+/**
  * Where Klyro's own MCP endpoint (src/web/mcp.ts) is: at `/mcp` on the
  * inbox page's local port, and at `/mcp` on its Tailscale name. Only the
  * config decides it, never the state of remote access or this machine's
@@ -330,6 +422,8 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly credentialFiles?: readonly string[];
   /** The folders with other sessions' proxy tokens beside `~/.claude/session-env` (`sessionEnvFolders`, src/sessions/credential-files.ts). */
   readonly sessionEnvFolders?: readonly string[];
+  /** A track author only, which gets no policy without it: the names of what stands directly below the state folder (`authorStateEntries`, src/sessions/service.ts). */
+  readonly stateEntries?: readonly string[];
 }
 
 /**
@@ -374,12 +468,18 @@ function sandboxOpens({ role, writable, allowDomains }: SessionSettingsInput): P
 /**
  * The security policy of one session with its deny rules on. The order of
  * `rules` is the order of the rendered rules. Throws for a track author
- * without a sandbox, or with one it may start without.
+ * without a sandbox, or with one it may start without, or without the entries
+ * of the state folder.
  */
 export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy {
   if (input.role === "track-author" && !(input.sandbox && input.failIfUnavailable)) {
     throw new Error("A track-author session needs its OS sandbox, and must not start without it; Klyro built an inconsistent policy.");
   }
+  const { stateEntries } = input;
+  if (input.role === "track-author" && stateEntries === undefined) {
+    throw new Error("A track-author session needs the entries of the state folder, to close those no list names; Klyro built an inconsistent policy.");
+  }
+  const unlisted = input.role === "track-author" ? unlistedState(input, stateEntries ?? []) : [];
   // Each Klyro path by the name it was given and, behind a symlink, by its real one: the sandbox matches real paths.
   const both = (dir: string) => unique([dir, input.realPaths?.[dir] ?? dir]).map(absolute);
   const states = both(input.stateDir);
@@ -429,6 +529,9 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...(input.role === "worker" ? WORKER_DENY.map(command) : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => edit(`${d}/repos/*/*/.git/${p}`))) : []),
     ...(input.role === "track-author" ? [...AUTHOR_DENY.map(command), ...AUTHOR_REACH] : []),
+    ...(input.role === "track-author" ? [...states.flatMap((d) => AUTHOR_CLOSED_STATE.map((name) => `${d}/${name}`)), ...AUTHOR_CLOSED_HOME].map(read) : []),
+    // What no list names, as a file and as a folder.
+    ...states.flatMap((d) => unlisted.flatMap((name) => [`${d}/${name}`, `${d}/${name}/**`])).map(read),
   ];
   return {
     role: input.role,

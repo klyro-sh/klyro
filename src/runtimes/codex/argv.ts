@@ -83,9 +83,11 @@ interface LaunchExtras {
 /**
  * A session's command and options, without the prompt. `input.pluginDir` is always null here: the
  * runtime's delivery loads no plugin. With `local` the session runs that model,
- * and an input that names one throws.
+ * and an input that names one throws. So does a confined one: Klyro cannot
+ * hold a track author on Codex.
  */
 export function codexLaunchArgs(command: string, input: LaunchInput, { id = profileName(), local }: LaunchExtras = {}): string[] {
+  if (input.confined) throw new Error("A track-author session cannot run on Codex; Klyro built a command line for another runtime.");
   if (local !== undefined && input.model !== null) throw new Refusal(`This runtime runs only its configured model, ${local.model}. Clear the model set for the role, then start the session again`);
   return [
     ...fixedArgs(command, id),
@@ -144,6 +146,7 @@ function readLaunch(argv: readonly string[]): { readonly id: string; readonly la
     settingsFile: marker.data.settings,
     pluginDir: null,
     appendSystemPrompt: stringSetting(rest, INSTRUCTIONS),
+    confined: false,
   };
   const built = codexLaunchArgs(program, input, { id, local });
   if (built.length !== argv.length || built.some((arg, i) => arg !== argv[i])) return undefined;
