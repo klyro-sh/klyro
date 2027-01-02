@@ -7637,6 +7637,17 @@ No other Linux system was tried.
 - **The policy** names the files and folders the program may read, the folders it may write, the program files it may start, at most one service of Klyro's on 127.0.0.1 it may connect to, and at most one port of its own there.
   Every other file and network address is refused, and on macOS every other program start, but for the system's own programs and libraries, which it can always read.
   It bounds nothing else, such as memory or processor time.
+  Two more fields are optional, and nothing uses them yet: paths in a writable folder that stay read-only (`readOnly`), and starting any program (`startAny`).
+- **Read-only paths** are files and folders in a writable folder that the program may read but not change, with what is in them.
+  It can neither rename nor remove a folder between such a path and the outermost writable folder that holds it, since it could otherwise move that folder, change the file under its new name and move it back.
+  Nothing starts when such a path does not exist, holds a `..`, is neither a file nor a folder, is or holds a writable folder, lies in none, is a link or is reached through one inside a writable folder, or is a file with a second hard link.
+  Klyro does not search a read-only folder for files with a second name in a writable folder: the program can change those by that name.
+  On macOS the rules go by the name.
+  On Linux each of these paths and folders is a mount of its own, so a rename or a hard link between such a folder and its parent fails.
+  There the rule on a path ends when a program outside the sandbox replaces or removes that path, or a folder in between, during the run: a caller names only paths that nothing outside replaces while the program runs, or the folder that holds them.
+- **Starting any program** lets the program start, beside the named program files, everything in the system's program folders and in the files and folders it may read or write, also a program it wrote, all in the same sandbox.
+  It changes nothing on Linux, which allows that anyway.
+  On macOS a program with the setuid bit, such as `sudo`, still does not start.
 - **Refused before a start:** a path that is not absolute, does not exist or holds a line break; the home folder or one above it; a path that is, holds or lies in a protected path (the list "Session sandbox" describes), by its real name; a program file in a writable folder; and a writable folder with Klyro's program files or its Node.
   Then nothing starts.
   There is no run without a sandbox.
@@ -7665,6 +7676,7 @@ No other Linux system was tried.
   The arguments of both and the ready line show in the process list, so none may be a secret.
 - **The check** (`sandboxHolds`) tries a policy with the same fields on disposable files and ports: `src/platform/sandbox-check.ts` runs inside and tries what must work and what must not, and Klyro also looks at the files and at its own listeners.
   An unclear result, a time limit or a missing program is a failure.
+  For a policy with read-only paths it tries to change a file, to make one beside it and to rename the folder above; for one that may start any program it starts a script in a folder of the policy and one beside it.
   It does not try the macOS Keychain, for which the profile has no rule, nor whether the environment and arguments of other programs are closed; the live tests try to read another program's environment on both systems.
 
 ## Engineering rules
