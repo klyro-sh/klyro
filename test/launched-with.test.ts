@@ -41,7 +41,7 @@ interface Start {
   readonly effort?: string | null;
 }
 function argv(id: string, { model = null, effort = null }: Start = {}): string[] {
-  const input = { name: W, model, effort, settingsFile: `/${MARKER}/settings.json`, pluginDir: null, appendSystemPrompt: `${MARKER} prompt` };
+  const input = { name: W, model, effort, settingsFile: `/${MARKER}/settings.json`, pluginDir: null, appendSystemPrompt: `${MARKER} prompt`, confined: false };
   return resolveRuntime(config, id).launchArgs(input);
 }
 const record = (over: Record<string, unknown> = {}) => ({

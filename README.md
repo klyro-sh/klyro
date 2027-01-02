@@ -337,11 +337,11 @@ The app has these places:
   Open one to see what changed, its review, checks and size, and what comes next.
 - **Memory**: What sessions learned about each repository, and your own rulings.
   Search the facts, retire one that no longer holds, or add a ruling.
-- **Environments**: Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo, and the broker commands that use them: programs Klyro will run outside the sandbox with a secret.
+- **Environments**: Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo, and the broker commands that use them: programs Klyro runs outside the sandbox with a secret.
   You sign what gives workers more with your passkey.
   Only on the localhost page.
   A worker on Claude Code with a track gets the secrets of its environment while `sessions.network.egressProxy` is on: it sees each secret's name, hosts and header, and a placeholder for its value.
-  Nothing runs a broker command yet.
+  A worker runs a broker command with `klyro worker run`; until Klyro lists them for it, name the command and its arguments in the ticket.
 - **System**: Five tabs.
   - **Health**: the setup checks with their fixes, and what slows work down across your tracks.
   - **Updates**: what an update would bring, and the button that installs it.

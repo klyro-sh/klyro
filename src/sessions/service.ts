@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { recordSent } from "../away.js";
-import { readFile, realpath, rm } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { readdir, readFile, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -8,7 +9,7 @@ import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import { agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams, sessionSystemText } from "../roles.js";
 import { READ_ONLY_HELPERS, routedHelpers } from "../runtimes/catalog.js";
-import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
+import { ensurePrivateDir, isNotFound, temporaryFor, writeFileAtomic } from "../fsutil.js";
 import { proxyAnswers, waitForProxy } from "../egress/ready.js";
 import { createEgressFile, portFree, readEgressFile, removeEgressFile, renewEgressFile } from "../egress/session-file.js";
 import { LockTimeoutError, withLock } from "../lock.js";
@@ -28,7 +29,7 @@ import type { Workspaces } from "./git.js";
 import type { SessionRole, StartedRole } from "../runtimes/choices.js";
 import { failsClosed } from "../runtimes/hook-adapters.js";
 import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, recordedKind, resolveRuntime, roleRuntime, type SecurityPolicy, sessionScreen, sessionTranscripts, type TranscriptRole } from "../runtimes/index.js";
-import { roleRefusal } from "../runtimes/capabilities.js";
+import { confinedRole, roleRefusal } from "../runtimes/capabilities.js";
 import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
@@ -40,7 +41,7 @@ import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles, sessionEnvFolders } from "./credential-files.js";
-import { buildSecurityPolicy, ownMcpAddresses, sandboxAtStart, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses, sandboxAtStart, type SandboxSupport, settingsFile, unlistedState } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import { lookUpSecrets, NO_SECRETS, onSandboxedCodex, refuseBesideSecrets, type SecretSources, type SecretsLookup, withoutWorkersOutside } from "./session-secrets.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
@@ -1357,6 +1358,7 @@ export class SessionService {
       settingsFile: settings.file,
       pluginDir: plugin,
       appendSystemPrompt: this.systemText(input.role, additions, plugin, runtime),
+      confined: confinedRole(input.role),
     });
     const ref = input.ref;
     const env: Record<string, string> = {
@@ -1497,6 +1499,38 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
 }
 
 /**
+ * Whether an entry of the state folder comes and goes: a lock, a temporary
+ * file of `writeFileAtomic` or doctor's probe (src/doctor.ts). Only a regular
+ * file does; a folder or a link with such a name is an entry like any other.
+ */
+function passing(entry: Dirent): boolean {
+  return entry.isFile() && (entry.name.endsWith(".lock") || temporaryFor(entry.name) !== undefined || /^\.doctor-[0-9a-f]{8}$/.test(entry.name));
+}
+
+/**
+ * The names of what stands directly below the state folder, without what
+ * comes and goes, for a track author's policy: it closes each one that no list
+ * names. Refuses where a rule could not: the folder cannot be read, or an entry
+ * in no list is a link, whose target a rule on its name leaves open, or has a
+ * character in its name that could mean something else in a rule.
+ */
+async function authorStateEntries(folders: { readonly stateDir: string; readonly configDir: string; readonly realPaths: Readonly<Record<string, string>> }): Promise<string[]> {
+  const { stateDir } = folders;
+  const entries = await readdir(stateDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (isNotFound(error)) return [];
+    throw new SessionError(`no track-author starts: Klyro could not read its state folder ${stateDir} (${error.code ?? "error"}), so it cannot close what stands there`);
+  });
+  const kept = entries.filter((entry) => !passing(entry));
+  const links = new Set(kept.filter((entry) => entry.isSymbolicLink()).map((entry) => entry.name));
+  const names = kept.map((entry) => entry.name);
+  for (const name of unlistedState(folders, names)) {
+    const why = !/^[A-Za-z0-9._-]+$/.test(name) ? "has a name that a deny rule could misread" : links.has(name) ? "is a link, and a deny rule on it leaves its target open" : undefined;
+    if (why !== undefined) throw new SessionError(`no track-author starts: "${safeText(name)}" in Klyro's state folder ${why}; move or rename it`);
+  }
+  return names;
+}
+
+/**
  * The security policy a session of this role gets. With the sandbox off (or
  * no sandbox host), no rules: only the role's own settings and Klyro's own
  * MCP addresses, which every session gets. A worker where the sandbox cannot
@@ -1504,7 +1538,8 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * and the runtime's deny rules hold without the sandbox (`sandboxRequired`).
  * One whose model server on this machine failed its check is refused too.
  * A track author is refused wherever it would have no sandbox, whatever the
- * settings say.
+ * settings say, and where a deny rule could not close what stands in the state
+ * folder (`authorStateEntries`).
  *
  * @param runtime The runtime the session is launched on. One that may not run
  *   the role (`roleRefusal`) is refused before any other work.
@@ -1532,11 +1567,11 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
     const resolved = await realpath(path).catch(() => path);
     return resolved !== path ? { [path]: resolved } : {};
   };
+  const folders = { stateDir, configDir: host.configDir, realPaths: { ...(await real(stateDir)), ...(await real(host.configDir)) } };
   return buildSecurityPolicy({
     role,
-    stateDir,
-    configDir: host.configDir,
-    realPaths: { ...(await real(stateDir)), ...(await real(host.configDir)) },
+    ...folders,
+    ...(author ? { stateEntries: await authorStateEntries(folders) } : {}),
     credentialFiles: credentialFiles(stateDir, deps.env),
     sessionEnvFolders: sessionEnvFolders(stateDir, deps.home ?? homedir(), deps.env),
     sandbox,

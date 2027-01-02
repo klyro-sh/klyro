@@ -25,7 +25,7 @@ export function Commands({ environment, commands, stored, off, onEdit, onSign, o
   return (
     <>
       <h3 className="environments-commands">Broker commands</h3>
-      <p className="muted small environments-bound">Programs Klyro runs outside the sandbox, with a secret in their environment. Nothing runs one yet: that part of Klyro is still to come.</p>
+      <p className="muted small environments-bound">Programs Klyro runs outside the sandbox, with a secret in their environment. A worker runs one with <code>klyro worker run</code>.</p>
       <ul className="environments-list">
         {commands.map((row) => {
           const about = `${visibleLine(row.command)} in ${environment}`;

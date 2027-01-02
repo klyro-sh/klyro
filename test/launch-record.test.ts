@@ -12,6 +12,7 @@ import { additionsBlock, readAgents, routedHelpersBlock, sessionParams, writeAdd
 import { Workspaces } from "../src/sessions/git.js";
 import {
   checkLaunchRecord,
+  confinedAsRole,
   LAUNCH_MISMATCH,
   type LaunchCurrent,
   type LaunchRecord,
@@ -32,6 +33,7 @@ import {
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
+import { SESSION_ROLES } from "../src/runtimes/choices.js";
 import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { fakeRuntime } from "./fake-runtime.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -664,7 +666,7 @@ describe("checkLaunchRecord", () => {
       const desk = (localModel: Local | undefined) => codexRuntime("desk", { command: "codex", ...(localModel ? { localModel } : {}) });
       const [then, current] = [desk(before), desk(now)];
       c.record.runtime = "desk";
-      c.record.argv = then.launchArgs({ name: W, model: null, effort: "high", settingsFile: settingsFile(stateDir, W), pluginDir: null, appendSystemPrompt: null });
+      c.record.argv = then.launchArgs({ name: W, model: null, effort: "high", settingsFile: settingsFile(stateDir, W), pluginDir: null, appendSystemPrompt: null, confined: false });
       Object.assign(c.record.env, then.sessionEnv?.(stateDir));
       Object.assign(c.current, {
         runtime: "desk", parser: current, command: "codex", options: current.launchOptions(), sessionEnv: current.sessionEnv?.(stateDir) ?? {},
@@ -696,9 +698,10 @@ describe("checkLaunchRecord", () => {
     expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
   });
 
-  it("refuses a triage whose name is not the triage session's", () => {
+  /** A triage session's record and entry. */
+  function triage(): Case {
     const cwd = join(stateDir, "triage");
-    const ok: Case = {
+    return {
       registryRecord: { name: TRIAGE_SESSION, role: "triage", ref: "friction", cwd, startedAt: "2026-12-13T10:00:00.000Z" },
       record: {
         version: 1,
@@ -710,6 +713,27 @@ describe("checkLaunchRecord", () => {
       },
       current: manager().current,
     };
+  }
+
+  it.each([["worker", worker], ["manager", manager], ["triage", triage]] as const)("refuses a %s's record with a track author's command line, and passes it without", (_role, made) => {
+    const c = made();
+    expect(run(c)).toEqual({ ok: true });
+    const { program: _program, options: _options, settingsFile: file, ...parsed } = parser.parseLaunchArgs(c.record.argv) ?? expect.fail("no launch");
+    const confined = parser.launchArgs({ ...parsed, settingsFile: file ?? "", confined: true });
+    c.record.argv.splice(3, 0, ...confined.slice(3, 8));
+    expect(parser.parseLaunchArgs(c.record.argv)).toMatchObject({ confined: true });
+    expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("takes a command line as a role's only when both are confined or neither is", () => {
+    const parsed = parser.parseLaunchArgs(manager().record.argv) ?? expect.fail("no launch");
+    const taken = (confined: boolean) => SESSION_ROLES.filter((role) => confinedAsRole(role, { ...parsed, confined }));
+    expect(taken(true)).toEqual(["track-author"]);
+    expect(taken(false)).toEqual(["manager", "worker", "triage"]);
+  });
+
+  it("refuses a triage whose name is not the triage session's", () => {
+    const ok = triage();
     expect(run(ok)).toEqual({ ok: true });
     const other = "klyro-triage-2";
     const renamed: Case = {

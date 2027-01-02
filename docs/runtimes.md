@@ -8,11 +8,11 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 
 | Members | What they do | Claude Code's file | Optional |
 | --- | --- | --- | --- |
-| Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process | `src/runtimes/claude-code/argv.ts`; `launchOptions` is in `src/runtimes/claude-code/index.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
+| Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process. With `confined`, which only a track author's session has, `launchArgs` gives the session only the tools the runtime names for it and nothing of the owner's or a repository's own setup, and `parseLaunchArgs` reads it back; a runtime that cannot do that throws, with `track-author` in the message | `src/runtimes/claude-code/argv.ts`; `launchOptions` is in `src/runtimes/claude-code/index.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
 | Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies; a kind with hooks is also listed in `src/runtimes/hook-adapters.ts` | `src/runtimes/claude-code/hooks.ts` | No |
 | Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
 | Transcripts | `transcripts`: finds the session records and reads their token use; a source may also report compactions (`reportsCompactions`) and what a model's tokens weigh against each other (`tokenWeights`), and without them the token cost report shows both as unknown | `src/runtimes/claude-code/transcripts.ts`, `src/runtimes/claude-code/token-weights.ts`, `src/runtimes/codex/transcripts.ts` | Yes; required with `transcripts-with-usage` |
-| Weekly usage | `weeklyUsage`: how much of the account's weekly usage is spent, when it resets and when a session last said so, or `undefined` when that is not known | `src/runtimes/claude-code/status-line.ts` | Yes |
+| Weekly usage | `weeklyUsage`: how much of the account's weekly usage is spent, when it resets and when a session last said so, or `undefined` when that is not known | `src/runtimes/claude-code/status-line.ts`, `src/runtimes/codex/weekly-usage.ts` | Yes |
 | Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
 | Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents, without the agents its input's `leaveOut` names (they run on another runtime, through `klyro helper`) | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
 | Session setup | `sessionEnv`: the variables its sessions need beside Klyro's own; `prepareSession`: writes what a session reads at its start (see [Prepare a session](#prepare-a-session)) | None; Codex's are in `src/runtimes/codex/session-file.ts` | Yes, both |
@@ -153,6 +153,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `identity` | The id, a known kind and capabilities, names that are not empty, and models and effort levels without repeats. |
 | `capabilities match members` | `resumeArgs`, `transcripts` and the guard hooks are there when their capability is declared; `resumeArgs` and the guard hooks are absent when it is not. |
 | `launch argv round trip` | `parseLaunchArgs` reads back everything `launchArgs` was given, for every model and effort level. |
+| `confined launch` | A confined session's command line is read back as one, or `launchArgs` throws with `track-author` in the message. |
 | `foreign argv` | `parseLaunchArgs` refuses an argv `launchArgs` would not build. |
 | `prompt stays a prompt` | A prompt that looks like an option still reaches the CLI as the prompt. |
 | `resume argv` | The resume argv keeps the launch argv in order and names the conversation once. |

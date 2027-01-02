@@ -124,6 +124,7 @@ flowchart LR
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
+- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): the checks of one broker command, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
 - `src/cli.ts`: The commander program.
 - `src/codehost/`: The `CodeHost` interface every pull request read and write goes through, and what stands behind it.
   Outside `src/github`, no `.ts` or `.tsx` file in `src/` or `web/src` names github.com except the texts that test lists (test/github-host-boundary.test.ts checks it).
@@ -224,7 +225,7 @@ flowchart LR
   - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
   - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); `src/sessions/session-secrets.ts` gives a worker the one of its track or repo.
-  - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
+  - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places; `src/broker.ts` runs one.
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
   - `store.ts`: the store, which checks each entry's, broker command's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
@@ -341,6 +342,7 @@ flowchart LR
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
   - `hooks.ts`: the guard, with `guard-hook.ts`.
   - `substitutions.ts`: finds the command substitutions the guard checks as their own commands.
+- `src/program-starter.ts`: The start of a program outside a worker's sandbox, in a process group of its own, and the cleaning of terminal sequences from its output, for `src/outside-commands.ts` and `src/broker.ts`.
 - `src/push/apple.ts`: One push to one iPhone through Apple (APNs), with its JWTs and what each answer means.
 - `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`): the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
 - `src/push/google.ts`: One push to one Android phone through Google (FCM), with its access tokens and what each answer means.
@@ -412,10 +414,11 @@ flowchart LR
     - `session-settings.ts`: the sessions' permission profile, with `session-profile.ts`.
     - `session-sign-in.ts`: the check of the sessions' sign-in.
     - `transcripts.ts`: a reader of Codex's session files.
+    - `weekly-usage.ts`: the weekly usage, from the `token_count` events in those files.
   - `credentials.ts`: credential files per kind.
   - `hook-adapters.ts`: the hook adapter per kind, which the hook commands use without loading the config.
   - `index.ts`: the registry and which runtime a role uses.
-  - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`.
+  - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`; `codex/weekly-usage.ts` reads back with it too.
   - `local-pi/`: sends one-shot prompts through Pi to a local model.
   - `local-server.ts`: reads a local server's model list, for `codex/` and `local-pi/`.
   - `opencode/`: answers the blind pick with the owner's API key; no real OpenCode has run it.
@@ -438,6 +441,7 @@ flowchart LR
   `src/push/credentials.ts` keeps the owner's push keys in it.
   Of the rest, only the readers named here read values from it.
   `klyro egress serve` reads them to put them into requests (`src/egress/serve-secrets.ts`).
+  `klyro worker run` reads them to give them to a program and to clean its output (`src/broker.ts`).
   A blind pick on an `opencode` runtime reads one to call the provider with the owner's key (`src/runtimes/opencode/index.ts`).
   A worker's start and restore read it to see that it opens, and keep only the names (`src/sessions/session-secrets.ts`).
   `klyro doctor` and System > Health read it to see that it opens, and keep only the number of values (`src/doctor-store.ts`).
