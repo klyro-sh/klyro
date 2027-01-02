@@ -1,4 +1,4 @@
-import { newestSignals, type Signal, signalText } from "../pipeline/signals.js";
+import { newestSignals, type RaisedSignal, type Signal, signalText } from "../pipeline/signals.js";
 import { changeUrl, parseChangeRef, parseTicketRef, ticketUrl } from "../refs.js";
 import {
   type NowView,
@@ -56,17 +56,28 @@ export function summaryOf(
   return {
     at: view.at,
     needsYou: view.needsYou,
-    slow: raised.slice(0, SLOW_MAX).map((signal): SummarySlow => ({
-      text: signalText(signal),
-      ...(signal.ticket ? { ticket: ticketLink(signal.ticket) } : {}),
-      ...(signal.pr !== undefined ? { pr: { ref: signal.pr, url: changeUrl(parseChangeRef(signal.pr)) } } : {}),
-      since: new Date(signal.raisedAt).toISOString(),
-    })),
+    slow: raised.slice(0, SLOW_MAX).map(slowOf),
     slowMore: Math.max(0, raised.length - SLOW_MAX),
     ...(unread ? { slowUnread: true as const } : {}),
     tracks: view.tracks.map((board) => trackOf(board, nameOf.get(board.ref.toLowerCase()) ?? board.ref, groupOf)),
     ...(view.sessionsError !== undefined ? { sessionsError: view.sessionsError } : {}),
   };
+}
+
+function slowOf(signal: RaisedSignal): SummarySlow {
+  const ticket = linkOrNone(signal.ticket, ticketLink);
+  const pr = linkOrNone(signal.pr, (ref) => ({ ref, url: changeUrl(parseChangeRef(ref)) }));
+  return { text: signalText(signal), ...(ticket !== undefined ? { ticket } : {}), ...(pr !== undefined ? { pr } : {}), since: new Date(signal.raisedAt).toISOString() };
+}
+
+/** The link of a ref a signal names; none for an absent ref, or for one that does not parse, which so costs no more than its link. */
+function linkOrNone(ref: string | undefined, link: (ref: string) => SummaryLink): SummaryLink | undefined {
+  if (ref === undefined || ref === "") return undefined;
+  try {
+    return link(ref);
+  } catch {
+    return undefined;
+  }
 }
 
 type OpenStatus = Exclude<TicketStatusName, "done">;

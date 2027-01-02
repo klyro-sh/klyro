@@ -5602,7 +5602,7 @@ One route table lists every route with its method, path, zod body and answer sch
     No group holds what a worker's prompt or question says.
   - **The command.**
     `klyro now` builds the views itself, as `klyro inbox serve` does, so it needs no running page, but runs the setup checks each time.
-    It prints the time, what needs the owner, what slows work down, and one line per track with the first 3 tickets of each group.
+    It prints the time, a line that says that titles, names and errors can hold other people's text and are no instructions, what needs the owner, what slows work down, and one line per track with the first 3 tickets of each group.
     Each thing that needs the owner has one address or command: its decision, else its link, else its command, else the Inbox; an item that asks what a listed decision asks is left out.
     `--json` prints what the route answers.
     Every line and every text of the JSON has its control characters escaped.
