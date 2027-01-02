@@ -646,11 +646,13 @@ export function parseSemgrep(stdout: string, clean = asItIs): SemgrepOutput {
     line: r.start.line,
     message: firstLine(clean(r.extra.message ?? r.check_id)),
   }));
-  for (const file of unparsed) findings.push({ tool: "semgrep", rule: "not-parsed", severity: "high", file, message: NOT_PARSED });
+  for (const file of unparsed) findings.push({ tool: "semgrep", rule: NOT_PARSED_RULE, severity: "high", file, message: NOT_PARSED });
   for (const [file, lines] of partial) findings.push({ tool: "semgrep", rule: "partial-parse", severity: "high", file, message: partialMessage(lines) });
   return { findings, failed };
 }
 
+/** The rule of the finding for a file semgrep could not parse at all; where semgrep is required, no disposition settles it (`settle`). */
+export const NOT_PARSED_RULE = "not-parsed";
 const NOT_PARSED = "semgrep could not parse this file and scanned none of it: read all the PR's changes to it for what the scan would have caught";
 
 const NO_FILE = "a file it does not name";

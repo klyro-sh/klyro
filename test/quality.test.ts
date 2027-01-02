@@ -431,13 +431,19 @@ describe("klyro check scan", () => {
     const run = await semgrepOn(SEMGREP_UNPARSED);
     expect(run).toMatchObject({ status: "ran", detail: "1 finding", findings: [{ rule: "not-parsed", file: "test/admin.test.ts" }] });
     if (run === undefined) throw new Error("semgrep did not run");
-    const security = (...entries: unknown[]) => settle({ kind: "security", file: findings(entries), scan: scan([run]), requiredScanners: ["semgrep"], history: [] });
-    expect(security()).toMatchObject({
+    const security = (required: readonly ("gitleaks" | "semgrep")[], ...entries: unknown[]) => settle({ kind: "security", file: findings(entries), scan: scan([run]), requiredScanners: required, history: [] });
+    expect(security(["gitleaks"])).toMatchObject({
       state: "failure",
       problems: ["high semgrep not-parsed at test/admin.test.ts is not settled; fix it and scan again, or record it with a disposition"],
     });
     const entry = { id: "S1", source: "scanner", tool: "semgrep", rule: "not-parsed", severity: "high", file: "test/admin.test.ts", title: "Not read" };
-    expect(security({ ...entry, disposition: { kind: "declined", reason: "Read every change to the file: only test assertions, nothing for the scan to catch." } }).state).toBe("success");
+    const declined = { ...entry, disposition: { kind: "declined", reason: "Read every change to the file: only test assertions, nothing for the scan to catch." } };
+    expect(security(["gitleaks"], declined).state).toBe("success");
+    // Where the owner requires semgrep, a file it did not read fails the gate whatever the worker says of it.
+    expect(security(["gitleaks", "semgrep"], declined)).toMatchObject({
+      state: "failure",
+      problems: ["semgrep could not parse test/admin.test.ts; it is required (qualityGate.requiredScanners)"],
+    });
   });
 
   it("fails where semgrep could not parse a file it does not name", async () => {

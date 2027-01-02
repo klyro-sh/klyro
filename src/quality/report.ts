@@ -3,7 +3,7 @@ import type { RunResult } from "../exec.js";
 import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
-import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
+import { isBlocking, NOT_PARSED_RULE, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 import { FILE_NAME } from "./stored-secrets.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
@@ -231,7 +231,10 @@ export function settle(input: {
           (f) => f.source === "scanner" && f.tool === found.tool && f.rule === found.rule && f.file === found.file && (f.line === undefined || f.line === found.line),
         );
         const where = `${found.tool} ${found.rule} at ${found.file}${found.line !== undefined ? `:${found.line}` : ""}`;
-        if (entry === undefined) problems.push(`${found.severity} ${where} is not settled; fix it and scan again, or record it with a disposition`);
+        // A required scanner that read none of a file did not do its work there, and a worker's word does not stand in for it.
+        if (found.tool === "semgrep" && found.rule === NOT_PARSED_RULE && input.requiredScanners.includes("semgrep")) {
+          problems.push(`semgrep could not parse ${found.file}; it is required (qualityGate.requiredScanners)`);
+        } else if (entry === undefined) problems.push(`${found.severity} ${where} is not settled; fix it and scan again, or record it with a disposition`);
         else if (entry.disposition.kind === "fixed") problems.push(`${entry.id}: ${where} is recorded as fixed but the scan of this head still finds it`);
       }
     }

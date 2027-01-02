@@ -2088,6 +2088,7 @@ The clerk does nothing with the two results yet.
   A file semgrep read only in part (a `PartialParsing` warning: its parser does not know a syntax in it) still counts as scanned, but becomes one high `partial-parse` finding for that file, on changed lines or not, which needs a disposition like any other.
   The lines semgrep names are not all it may have missed, and a changed line can put the error on another line, so whoever settles it reads all the PR's changes to the file for what the scan would have caught.
   A file it could not parse at all (a `Syntax error` warning that names the file) becomes one high `not-parsed` finding in the same way, so the other files keep their results.
+  Where semgrep is in `qualityGate.requiredScanners`, no disposition settles a `not-parsed` finding, and the gate stays closed.
   A parse error of a file semgrep does not name fails the scan, and so does one it gives as an error and not as a warning.
   This does not cover code semgrep's parser misreads without reporting an error; the security review is the check there.
   Sessions never set these statuses by hand: the guard refuses `gh api …/statuses/` and the same call through curl, wget or httpie.
