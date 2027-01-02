@@ -10,7 +10,7 @@ import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkF
 import { SECTION_QUESTION_PREFIX } from "./section-question-id.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
-import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
+import { answerProblem, checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
 
 /** The record of a decision made without asking could not be read or written, so the owner must be asked. */
 export class RecordFailedError extends Error {
@@ -230,9 +230,12 @@ export class Inbox {
    * The rule on the answer to a request for a secret, wherever it comes from: "added" only once the secret is ready
    * and without a note, and no note that holds a stored value. No refusal repeats the note.
    */
-  private async checkRequestAnswer({ posted }: Decision, chosen: string, note: string): Promise<void> {
+  private async checkRequestAnswer(decision: Decision, { chosen, digest }: AnswerRequest, note: string): Promise<void> {
+    const { posted } = decision;
     const { secretRequest: wanted, ticket } = posted;
     if (wanted === undefined || ticket === undefined) return;
+    // First what refuses any answer, such as one to a decision that is settled: the store repeats it under its lock.
+    answerProblem(decision, { chosen, digest });
     const gate = this.deps.secretRequests;
     if (chosen !== SECRET_ADDED) {
       if (note === "") return;
@@ -270,7 +273,7 @@ export class Inbox {
   async answer(id: string, request: AnswerRequest, signer?: Signer, client?: string): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
     const decision = await this.deps.store.get(id);
     const note = request.note?.trim() ?? "";
-    await this.checkRequestAnswer(decision, request.chosen, note);
+    await this.checkRequestAnswer(decision, request, note);
     const tracks = await this.deps.registry.list();
     const required = signatureRequired(decision, tracks, await this.triageSignedFor([decision]));
     const remoteTriage = !required && signedFromAfar(decision, request.by);

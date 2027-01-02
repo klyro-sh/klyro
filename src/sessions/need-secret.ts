@@ -11,7 +11,7 @@ import type { EventBus } from "../events/bus.js";
 import { withLock } from "../lock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
-import { SHORTEST_VALUE, type StoredSecretCheck } from "../secret-store/outgoing.js";
+import type { StoredSecretCheck } from "../secret-store/outgoing.js";
 import { checkSecretName } from "../secret-store/store.js";
 import { LINE_END } from "../text.js";
 import { secretRequest } from "./need-secret-text.js";
@@ -35,8 +35,8 @@ export function secretRequestGate({ look, ...sources }: ReadySources & { readonl
   return {
     missing: async (wanted) => (await secretReadiness(sources, wanted)).missing,
     note: async (text) => {
-      // `look` reads no store for a text that is too short for a value, and a note is taken only once the store was read.
-      const looked = await look(text.padEnd(SHORTEST_VALUE));
+      // A note is taken only once the store was read, however short it is.
+      const looked = await look(text, { alwaysRead: true });
       if ("unread" in looked) return "unread";
       return looked.found.size > 0 ? "secret" : "clean";
     },

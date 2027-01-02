@@ -245,6 +245,7 @@ describe("what a track author may read", () => {
     REMOTE_OWNER_KEYS_NAME: ["memory"],
     "`findings-promote-${id}.lock`": [],
     "`trust-${name}.lock`": [],
+    "`secret-request-${hash16(ticketIdentity(deps.ticket))}.lock`": [],
     "`.doctor-${randomBytes(4).toString(\"hex\")}`": [],
     // src/pipeline/trust.ts: `repos/<owner>/<repo>`; src/snapshot.ts: what is in `managers/`; src/quality/scan.ts: a repo's folder of scans or of SBOMs.
     "...below": ["repos"],

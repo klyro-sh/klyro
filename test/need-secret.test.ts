@@ -444,6 +444,17 @@ describe("the answer", () => {
     expect(told?.detail).toContain("klyro decision acted");
   });
 
+  it("is refused as any other once the request is settled, without a look at the environments", async () => {
+    const w = await world();
+    await w.ask();
+    const { posted } = await w.only();
+    await w.inbox.store.withdraw(posted.id, "not needed");
+    await w.breakFile();
+    const said = await message(answer(w, "added"));
+    expect(said).toContain("withdrawn");
+    expect(said).not.toContain("ready");
+  });
+
   it("\"decline\" never looks at the environments", async () => {
     const w = await world();
     await w.ask();

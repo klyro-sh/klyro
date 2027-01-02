@@ -704,7 +704,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
-    secretRequests: secretRequestGate({ environments: environmentStore(deps), store: secretStore(deps), look: (note) => outgoingCheck(deps).look(note) }),
+    secretRequests: secretRequestGate({ environments: environmentStore(deps), store: secretStore(deps), look: (note, options) => outgoingCheck(deps).look(note, options) }),
     blindPick: (decision) => {
       const { stateDir } = deps.paths;
       const id = blindPickRuntime(config);

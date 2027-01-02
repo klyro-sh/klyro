@@ -165,6 +165,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/runtimes/claude-code/plugin.ts`: the folder names of the role plugin and the helper plugin, over what they hold.
 - `src/runtimes/codex/session-hooks.ts`: the trust in a Codex hook: the hash of the hook that Codex compares.
 - `src/sessions/activity.ts`: the digest of a session's screen, which shows whether it changed.
+- `src/sessions/need-secret.ts`: the id of a worker's request for a secret, and the name of the ticket's lock file.
 - `src/sessions/service.ts`: the hash in a session's name, and the hash of its settings file in the launch record.
 - `src/tickets/brief.ts`: the brief review hash, which a review record names.
 - `src/tracks/service.ts`: the hash of a ticket's result comment, which pins the text a question was asked about.

@@ -291,7 +291,7 @@ export class DecisionStore {
 }
 
 /** Throws when `decision` cannot take an answer `chosen`, given as the owner saw it at `digest`. */
-function answerProblem(decision: Decision, input: { chosen: string; digest?: string | undefined }): void {
+export function answerProblem(decision: Decision, input: { chosen: string; digest?: string | undefined }): void {
   const id = decision.posted.id;
   if (decision.status === "withdrawn") throw new DecisionError(`${id} was withdrawn: ${decision.withdrawn?.reason ?? ""}`);
   if (decision.acted !== undefined) throw new DecisionError(`${id} was already acted on with "${decision.acted.chosen}"; its answer cannot change`);
