@@ -44,7 +44,7 @@ import { putLinked } from "./github/linked-cache.js";
 import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import type { LookoutDeps } from "./pipeline/lookout.js";
-import { SignalStore } from "./pipeline/signals.js";
+import { SignalStore, type UsageReadings } from "./pipeline/signals.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import type { PublishedSections } from "./pipeline/section-gate.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -83,7 +83,7 @@ import { type PushNetwork, REAL_PUSH_NETWORK } from "./push/transport.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
-import type { SessionKind } from "./runtimes/choices.js";
+import { SESSION_KINDS, type SessionKind } from "./runtimes/choices.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, sessionScreen } from "./runtimes/index.js";
 import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
@@ -1048,8 +1048,8 @@ function weeklyUsageReader(config: KlyroConfig, stateDir: string): NonNullable<C
     }
   };
   return async (now) => {
-    const [claudeCode, codex] = await Promise.all([read("claude-code", now), read("codex", now)]);
-    return { "claude-code": claudeCode, codex };
+    const readings = await Promise.all(SESSION_KINDS.map(async (kind) => [kind, await read(kind, now)] as const));
+    return Object.fromEntries(readings) as UsageReadings;
   };
 }
 
