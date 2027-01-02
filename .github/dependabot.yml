@@ -11,3 +11,9 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # These work only on one major together, so they come in one pull request.
+    groups:
+      certificates:
+        patterns:
+          - "@peculiar/*"
+          - asn1js
