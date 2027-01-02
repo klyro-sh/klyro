@@ -121,7 +121,8 @@ export async function runBrokerCommand(deps: BrokerDeps, name: string, given: re
       const values = await readValues(deps, stop);
       return withFolder(deps, async (folder) => {
         const env = programEnv(deps, plan, values, folder);
-        return recorded(deps, plan, stop, (ran) => runProgram(deps, plan, { values, folder, env }, stop, ran));
+        const over = await recorded(deps, plan, stop, () => runProgram(deps, plan, { values, folder, env }, stop));
+        return over.result();
       });
     });
   } catch (error) {
@@ -394,10 +395,10 @@ function programEnv({ platform }: BrokerDeps, { path, variables }: Plan, values:
 
 /**
  * Runs `work` between the two lines of the audit log (src/egress/audit.ts). No
- * program gets a secret without the first one. `work` calls `ran` once the
- * program is over; until then the run counts as one that did not start.
+ * program gets a secret without the first one. `work` throws only when it
+ * started nothing; how a started program ended is in what it gives.
  */
-async function recorded<T>({ stateDir, clock }: BrokerDeps, { session, ticket, command, variables }: Plan, stop: Stop, work: (ran: (outcome: AuditOutcome) => void) => Promise<T>): Promise<T> {
+async function recorded({ stateDir, clock }: BrokerDeps, { session, ticket, command, variables }: Plan, stop: Stop, work: () => Promise<ProgramOver>): Promise<ProgramOver> {
   // No program got a secret yet, so a call that was stopped leaves no line.
   if (stop.came()) throw stopped();
   const audit = new SecretAudit({ stateDir, clock });
@@ -408,20 +409,29 @@ async function recorded<T>({ stateDir, clock }: BrokerDeps, { session, ticket, c
   });
   let outcome: AuditOutcome = "not-started";
   try {
-    return await work((how) => (outcome = how));
+    const over = await work();
+    outcome = over.outcome;
+    return over;
   } finally {
     // The program did run, so the worker gets its result also without this line.
     await audit.end({ run, session, outcome }).catch(() => undefined);
   }
 }
 
-interface Given {
+/** A run that is over. */
+interface ProgramOver {
+  readonly outcome: AuditOutcome;
+  /** What the worker sees of it, or the refusal it gets. */
+  readonly result: () => BrokerResult;
+}
+
+interface ProgramInputs {
   readonly values: ReadonlyMap<string, string>;
   readonly folder: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
-async function runProgram(deps: BrokerDeps, plan: Plan, { values, folder, env }: Given, stop: Stop, ran: (outcome: AuditOutcome) => void): Promise<BrokerResult> {
+async function runProgram(deps: BrokerDeps, plan: Plan, { values, folder, env }: ProgramInputs, stop: Stop): Promise<ProgramOver> {
   const { start = programStarter(), after = realAfter, goneWaitMs = GRACE_MS + GONE_WAIT_MS } = deps;
   const chunks: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
   let bytes = 0;
@@ -451,9 +461,15 @@ async function runProgram(deps: BrokerDeps, plan: Plan, { values, folder, env }:
   const code = await program.done;
   cancel();
   await gone(program, goneWaitMs);
-  if (code !== undefined) ran(ended !== undefined ? "ended" : code);
-  if (ended !== undefined) throw ended;
-  if (code === undefined) throw new Refusal(`the program could not be started; ${ASK}`);
+  const refused = ended ?? (code === undefined ? new Refusal(`the program could not be started; ${ASK}`) : undefined);
+  if (code === undefined || refused !== undefined) {
+    return {
+      outcome: code === undefined ? "not-started" : "ended",
+      result: () => {
+        throw refused;
+      },
+    };
+  }
   const stored = new StoredValues(values);
   const passwords = new StoredValues(passwordsOf(values));
   const shown = (stream: "stdout" | "stderr"): string => {
@@ -461,7 +477,7 @@ async function runProgram(deps: BrokerDeps, plan: Plan, { values, folder, env }:
     // The whole values first: a line left out for a password alone could hide that a value spans that line and others.
     return passwords.cleanLines(stored.cleanLines(withoutTerminalSequences(text), text), text);
   };
-  return { code, stdout: shown("stdout"), stderr: shown("stderr") };
+  return { outcome: code, result: () => ({ code, stdout: shown("stdout"), stderr: shown("stderr") }) };
 }
 
 /** Waits until nothing of the program's group is left, for `waitMs` at most. The timer is a real one, not `after`'s, since it also keeps this process alive until what ignores SIGTERM got its SIGKILL. */
