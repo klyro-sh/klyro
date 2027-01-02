@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { vi } from "vitest";
 import { ActivityLog } from "../src/activity-log.js";
@@ -15,7 +15,8 @@ import { FakeClock, tempDir } from "./helpers.js";
 /**
  * The worlds of the SOPS and age store, for its own tests and for the secret
  * store contract. `world` sets TMPDIR: a test file that uses it calls
- * `vi.unstubAllEnvs()` after each test.
+ * `vi.unstubAllEnvs()` after each test. The store looks in no folder of this
+ * machine but those a test names; `programFolders` are below the root.
  */
 
 export type Platform = "darwin" | "linux";
@@ -33,10 +34,11 @@ export function stdinOf(text: string | undefined, tty = false): SecretInput & Pa
   return input;
 }
 
-export async function world({ platform = "darwin" as Platform, home: homeName = "home", env = {} as Record<string, string>, run, tempRoots = [] as string[] }: { platform?: Platform; home?: string; env?: Record<string, string>; run?: Runner; tempRoots?: string[] } = {}) {
+export async function world({ platform = "darwin" as Platform, home: homeName = "home", env = {} as Record<string, string>, run, tempRoots = [] as string[], programFolders: folders = [] as string[] }: { platform?: Platform; home?: string; env?: Record<string, string>; run?: Runner; tempRoots?: string[]; programFolders?: string[] } = {}) {
   const root = await tempDir();
   const home = join(root, homeName);
   const bin = join(root, "bin");
+  const programFolders = folders.map((folder) => resolve(root, folder));
   await mkdir(join(home, "Library", "Keychains"), { recursive: true });
   await writeFile(join(home, "Library", "Keychains", "login.keychain-db"), "");
   await mkdir(join(root, "tmp"));
@@ -57,7 +59,7 @@ export async function world({ platform = "darwin" as Platform, home: homeName = 
       fail: () => {},
       interactive: async () => 0,
       atTerminal: () => true,
-      secretMachine: { stdin, platform, home, tempRoots },
+      secretMachine: { stdin, platform, home, tempRoots, programFolders },
       ...own,
     });
     const all = [built, ...built.commands, ...built.commands.flatMap((c) => c.commands)];
@@ -74,7 +76,7 @@ export async function world({ platform = "darwin" as Platform, home: homeName = 
     return { out: output.slice(before), error };
   };
   const store = (own: { clock?: FakeClock } = {}) =>
-    new SopsAgeStore({ configDir: paths.configDir, stateDir: paths.stateDir, env: fullEnv, run: run ?? fake.run, clock: own.clock ?? new FakeClock(), platform, home, writable: async () => [], tempRoots });
+    new SopsAgeStore({ configDir: paths.configDir, stateDir: paths.stateDir, env: fullEnv, run: run ?? fake.run, clock: own.clock ?? new FakeClock(), platform, home, writable: async () => [], tempRoots, programFolders });
   const config = () => readdir(paths.configDir).catch(() => []);
   const activity = async () => (await new ActivityLog({ stateDir: paths.stateDir, clock: new FakeClock() }).read(100)).reverse().map(({ action, subject, ok }) => [action, subject, ok]);
   /** Every file under the root, and all output, as one text. */

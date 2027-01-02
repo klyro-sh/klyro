@@ -59,7 +59,7 @@ import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
-import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
+import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile, resolvePaths } from "./paths.js";
 import { briefSecretsCheck } from "./tickets/brief-secrets.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import { parseRepoText, parseTicketRef, type TicketRef } from "./refs.js";
@@ -302,8 +302,20 @@ export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pl
   });
 }
 
-/** Where the secret store is: the platform, the account's real home folder (never `$HOME`), and the temp folders a session can write. */
-export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">;
+/** Where the secret store is: the platform, the account's real home folder (never `$HOME`), the temp folders a session can write, and, in tests only, the folders its programs are looked for in first. */
+export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots" | "programFolders">;
+
+/**
+ * `sessions.sandbox.writable` of the caller's config and, where that is
+ * another file, of the one in the default config folder: a session can name
+ * another config folder in its environment, which must not hide the folders
+ * that sessions can write. A file that is there and cannot be read is an error.
+ */
+async function writableFolders(configFile: string, home: string): Promise<string[]> {
+  const files = new Set([configFile, resolvePaths({}, home).configFile]);
+  const configs = await Promise.all([...files].map((file) => loadConfig(file)));
+  return configs.flatMap(({ config }) => config.sessions.sandbox.writable);
+}
 
 /** The store of the owner's API keys, on this machine unless the caller names another. */
 export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock" | "secretStore">, machine: StoreMachine = { platform: process.platform, home: userInfo().homedir }): SecretStore {
@@ -318,7 +330,8 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
       platform: machine.platform,
       home: machine.home,
       tempRoots: machine.tempRoots,
-      writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
+      programFolders: machine.programFolders,
+      writable: () => writableFolders(deps.paths.configFile, machine.home),
     }),
   );
 }

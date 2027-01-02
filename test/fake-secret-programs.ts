@@ -88,7 +88,7 @@ export class FakeSecretPrograms {
   /** An age from before post-quantum keys: it does not know `-pq`, and makes an X25519 key without it. */
   oldAge = false;
   /** An answer in place of a program's own; undefined lets it run. */
-  answer: (name: string, args: readonly string[], input: string | undefined) => Partial<RunResult> | undefined = () => undefined;
+  answer: (name: string, args: readonly string[], input: string | undefined, program: string) => Partial<RunResult> | undefined = () => undefined;
   /** Changes what `sops encrypt` returns. */
   change: (text: SopsText) => void = () => {};
   /** Changes what `sops decrypt` returns for a file. */
@@ -125,7 +125,7 @@ export class FakeSecretPrograms {
       if (name === "secret-tool") return this.secretTool(args, options.input);
       return { code: 127, stderr: `${program}: not found` };
     };
-    const { code = 0, stdout = "", stderr = "", ...rest } = this.answer(name, args, options.input) ?? (await own());
+    const { code = 0, stdout = "", stderr = "", ...rest } = this.answer(name, args, options.input, program) ?? (await own());
     return { code, stdout, stderr, ...rest };
   }
 

@@ -3332,6 +3332,13 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
   A power loss at the wrong moment can still cost the new key, and with it every value, where Klyro cannot flush the keychain: on Linux, whose Secret Service keeps its own file, and on a disk that does not keep what was flushed.
 - **The programs.**
   SOPS 3.10.0 or newer, `age-keygen` and, on Linux, `secret-tool` run only from folders no session can write.
+  Klyro looks for each in its own fixed list first, the one a [broker command](#broker-commands) gets as its `PATH`: `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin` and `/usr/local/bin`, in this order.
+  Only then it looks in the other folders of the caller's `PATH`, in their order, since a session can start the process that opens the store, and its `PATH` must not choose which program gets the values.
+  The programs get the same joined list as their `PATH`, without the folders that are missing or that a session can write.
+  A program behind a link through a folder a session can write is passed over and never started, and the search goes on.
+  The folders a session can write include the default state folder and what `sessions.sandbox.writable` of the default config file names, both below the account's real home, also when the caller's environment names other folders; a default config file that is there and cannot be read is a refusal.
+  An old `sops`, or one that does not say its version, is passed over too, so an old package of the system does not hide the one the owner installed; when there are only such ones, the refusal names the path of the first.
+  A `sops` that does not say its version within 2 minutes ends the search with a refusal that names its path, so that a slow machine does not move the choice to the caller's folders.
   A value or the key reaches them on standard input, never in an argument or the environment, and their own error text is never printed.
   SOPS gets an environment Klyro builds from nothing, a new, empty folder in the config folder as its home and working folder, and `--config /dev/null`, so that no key file, `SOPS_*` variable or `.sops.yaml` of the machine changes who can decrypt, or what is encrypted.
 - **Kept from sessions.**
