@@ -1352,6 +1352,7 @@ Code watches every session; no model runs for it.
     Cost report: the `worker-stalled` event says how many retries ran.
 - **Workers ask through code.**
   `klyro worker ask '<question>'`, run only inside a worker session, appends a `worker-question` event to the track's events and records the worker as waiting on its manager.
+  A question that asks to be given a secret's value is refused and nothing is recorded (see [Asking for a secret](#asking-for-a-secret)).
   The track is the one the session was started with (`KLYRO_TRACK`, or the session record), else the registered track whose events name the ticket, else the registered track that is the ticket's parent issue on GitHub; with none, it refuses.
   **A worker started by hand** (`klyro session start worker <issue>`, the page's Start session and Restart worker) skips the runner's checks; without `--track` it takes the registered track that is the ticket's parent, and notes when there is none.
   A ticket still `ready` whose parent is a track registered here, and the one named if one is, moves to `working` first, as the runner's claim does, so the clerk follows its PR, and its track gets a `claimed` event, whose detail ends with `; secrets: ` and the notes on the worker's secrets when there are any (otherwise it stays `ready`, with a note); when the worker then does not start, the ticket goes back to `ready`.
@@ -3310,7 +3311,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret), built: `klyro worker need-secret`, its decision, the rule on the answer, and the playbooks |
 | klyro-sh/klyro#1206 | [Asking for a secret](#asking-for-a-secret): the value typed on the local page, and a form filled in from the request |
 | klyro-sh/klyro#1207 | [Asking for a secret](#asking-for-a-secret): the clerk starts the worker again, tells it, or holds its ticket, without the manager |
-| klyro-sh/klyro#1208 | [Asking for a secret](#asking-for-a-secret): a `klyro worker ask` that asks for a value in words is refused |
+| klyro-sh/klyro#1208 | [Asking for a secret](#asking-for-a-secret), built: a `klyro worker ask` that asks for a value in words is refused |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
 | klyro-sh/klyro#1200 | The `secret store` and `egress proxy` checks of `klyro doctor`, built: whether [the secret store](#the-secret-store) opens, and whether [the egress proxy](#the-egress-proxy) answers for its sessions, with a certificate limited to their hosts |
@@ -4121,6 +4122,11 @@ Built: `klyro worker need-secret <name> --host <host> --why <text>` (`src/sessio
   No answer needs a signature, since none gives access.
 - The track's manager acts on the answer: after `added` it has the runner start the worker again in the same worktree, and after `decline` it holds the ticket.
 - The value is never in the decision, the event log or the inbox.
+- `klyro worker ask` refuses a question that asks somebody to give the worker a value, such as `Please send me the OpenAI API key`, and names `klyro worker need-secret` (`src/sessions/asks-for-value.ts`).
+  Nothing is recorded, and the refusal repeats nothing of the question.
+  The check goes by lists of English words: a verb such as send, paste or tell that stands as a request, with a key, token, password or other secret soon after it, or `what is the value of` one.
+  A question about a secret, such as which key name to use, passes.
+  A request in other words or in another language gets past it, so it helps and is no boundary: the playbooks still forbid anybody to send a value.
 
 Planned: the owner types the value on the local page, and signs an entry filled in from the request (klyro-sh/klyro#1206); until then they use `klyro secret set` and the Environments page.
 

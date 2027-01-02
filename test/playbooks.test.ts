@@ -477,6 +477,8 @@ describe("brief lines", () => {
     expect(manager.split("\n").find((line) => line.startsWith("| `secret-requested` |"))).toContain("klyro decision withdraw <id>");
     for (const text of ["klyro session stop <session> --keep-worktree", "klyro ticket status <ticket> held"]) expect(manager.slice(manager.indexOf("**A worker's request for a secret**"))).toContain(text);
     expect(spec.split("\n").find((line) => line.startsWith("| klyro-sh/klyro#332 |"))).toContain(", built:");
+    expect(worker).toContain("`klyro worker ask` refuses a question that asks for one");
+    expect(spec.split("\n").find((line) => line.startsWith("| klyro-sh/klyro#1208 |"))).toContain(", built:");
     const openPr = worker.slice(worker.indexOf("## 3. Open the PR"), worker.indexOf("## 4."));
     expect(openPr).toContain("## Rollback");
     expect(listLines.some((line) => line.includes("ships: none") && line.includes("high"))).toBe(true);

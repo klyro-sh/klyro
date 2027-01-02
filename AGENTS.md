@@ -476,6 +476,7 @@ flowchart LR
   - `store.ts`: the `SecretStore` interface with the rules for names and values.
 - `src/session-runtimes.ts`: The runtime each session started on (`session-runtimes.jsonl`).
 - `src/sessions/`: Starting, messaging and stopping sessions under tmux; worktrees; the session registry and activity watch.
+  - `asks-for-value.ts`: whether a question asks to be given a secret's value, word by word, for the refusal of `klyro worker ask`.
   - `author-commands.ts`: the commands a track author may and may not run; a new top-level command goes in one of its two lists.
   - `brief-checkout.ts`: the fresh checkout a manager checks a brief against.
   - `canary.ts`: the check of Klyro's hooks before a worker on Codex gets its task, with its record `canary.json`.
