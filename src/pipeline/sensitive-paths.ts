@@ -84,6 +84,10 @@ export const KLYRO_EXTRAS: readonly string[] = [
   // The server that runs a worker's listed commands outside its sandbox: what it lets through, and what it starts.
   "src/outside-commands.ts",
   "src/commands/outside-commands.ts",
+  // `klyro worker run`: what it starts outside the sandbox with secrets, and what of the output it takes out.
+  "src/broker.ts",
+  // How that server and `klyro worker run` start a program, and what of its output is taken out.
+  "src/program-starter.ts",
   "src/runtime-command.ts",
   "src/sessions/safe-git.ts",
   "plugin/hooks/**",
@@ -135,6 +139,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/web/api.ts",
   "src/web/actions.ts",
   "src/secret-store/**",
+  "src/broker.ts",
   "src/egress/**",
   "src/remote/**",
   "src/key-relay/**",
