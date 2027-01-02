@@ -17,6 +17,7 @@
     "@peculiar/asn1-x509": "3.3.0",
     "@peculiar/x509": "3.1.0",
     "@simplewebauthn/server": "14.2.0",
+    "asn1js": "4.1.0",
     "commander": "15.1.0",
     "octokit": "5.0.7",
     "proxy-chain": "3.0.4",
@@ -63,10 +64,10 @@
       "@peculiar/asn1-schema": "$@peculiar/asn1-schema",
       "@peculiar/asn1-x509": "$@peculiar/asn1-x509",
       "@peculiar/x509": "$@peculiar/x509",
-      "@peculiar/asn1-android": "3.3.0",
-      "@peculiar/asn1-ecc": "3.3.0",
-      "@peculiar/asn1-rsa": "3.3.0",
-      "@peculiar/asn1-x509-post-quantum": "3.3.0"
+      "@peculiar/asn1-android": "$@peculiar/asn1-schema",
+      "@peculiar/asn1-ecc": "$@peculiar/asn1-schema",
+      "@peculiar/asn1-rsa": "$@peculiar/asn1-schema",
+      "@peculiar/asn1-x509-post-quantum": "$@peculiar/asn1-schema"
     }
   }
 }

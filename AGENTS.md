@@ -17,6 +17,7 @@ Today it runs Claude Code sessions and takes GitHub or Linear issues from a brie
 - Every dependency is pinned to an exact version; pin a new one to a version published more than about 7 days ago.
   On CI, the build checks registry signatures (`npm audit signatures` in the `audit` target; a local run skips it, since a worker's sandbox cannot reach sigstore), and `test/dependency-policy.test.ts` checks exact pins, licences, that the lockfile resolves only from the npm registry, and that the launchers install with `--ignore-scripts`.
   Dependabot (`.github/dependabot.yml`) proposes updates weekly after a 7-day cooldown.
+  `overrides` in `package.json` puts `@simplewebauthn/server` on the same `@peculiar/*` major as Klyro, because two copies break the passkey checks; remove it once that package asks for the major itself.
 - Every pull request adds a changelog entry, `changes/<branch-name>.md`, written for the owner: [changes/README.md](changes/README.md) has the format, and says when an entry gets `security: true`.
   The `changelog` target fails a pull request without one, except one Dependabot opened (by the author GitHub reports), and the owner reads the entries in System > Updates before updating.
 
