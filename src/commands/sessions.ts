@@ -6,7 +6,7 @@ import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { brokerDeps, clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, environmentStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
+import { brokerDeps, clerkStateStore, type ContextDeps, createInbox, createRestore, createSessionService, createTrackService, decisionStore, environmentStore, eventBus, outgoingCheck, secretStore, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
 import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
@@ -14,6 +14,7 @@ import { isInputBoxLine } from "../sessions/screen-redact.js";
 import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
+import { needSecret } from "../sessions/need-secret.js";
 import { reportResult } from "../sessions/report.js";
 import { workerSecrets, workerSecretsLines } from "../sessions/worker-secrets.js";
 import { workerSelf } from "../sessions/worker-self.js";
@@ -352,6 +353,32 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const safe = safePrinter(io);
       if (options.json === true) return safe.printJson(found);
       for (const line of workerSecretsLines(found)) safe.print(line);
+    });
+
+  worker
+    .command("need-secret <name>")
+    .description("Ask the owner, in the decision inbox, for a secret this worker lacks at a host; it gives nothing by itself, and nobody ever sends the value (run from the worktree's top folder)")
+    .requiredOption("--host <host>", "the one exact host the secret is for, such as api.example.com")
+    .requiredOption("--why <text>", "why the ticket needs it, on one line of up to 300 characters")
+    .allowExcessArguments(false)
+    .action(async (name: string, options: { host: string; why: string }) => {
+      const self = await workerSelf({ env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}) }, "klyro worker need-secret");
+      const lines = await needSecret(
+        {
+          stateDir: deps.paths.stateDir,
+          clock: deps.clock ?? systemClock,
+          session: self.session,
+          ticket: self.ref,
+          track: () => workerTrack(deps, self.session, formatTicketRef(self.ref)),
+          environments: environmentStore(deps),
+          store: secretStore(deps),
+          inbox: async () => (await createInbox(deps)).inbox,
+          events: eventBus(deps),
+          network: async () => (await loadConfig(deps.paths.configFile)).config.sessions.network,
+        },
+        { secret: name, host: options.host, why: options.why },
+      );
+      for (const line of lines) print(line);
     });
 
   worker

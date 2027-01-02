@@ -129,7 +129,8 @@ export function normalHosts(hosts: readonly string[]): string[] {
   return [...new Set(hosts.map((host) => host.toLowerCase()))].sort();
 }
 
-function hostProblem(host: string): string | undefined {
+/** Why an entry may not hold this host, in lower case and with `*.` before a wildcard; undefined when it may. It repeats nothing of the host. */
+export function hostProblem(host: string): string | undefined {
   const base = withoutWildcard(host);
   if (!DNS_NAME.test(base)) return "a host is an exact name such as api.example.com, or *. before one, with no port, address or dot at the end";
   if (LOCAL_NAME.test(base)) return "a host cannot be a local name";

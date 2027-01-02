@@ -336,6 +336,23 @@ describe("held-finding questions on the page", () => {
   });
 });
 
+describe("a worker's request for a secret on the page", () => {
+  it("takes \"added\" only once nothing is missing, and says what is", async () => {
+    let missing = ["the secret store has no value for openai"];
+    const { inbox, api } = await serve({ secretRequests: { missing: async () => missing, note: async () => "clean" } });
+    const options = [{ id: "added", label: "I added it", effect: "x", example: "x" }, { id: "decline", label: "Do not give it", effect: "x", example: "x" }];
+    const { decision } = await inbox.post(sampleDecision({ id: "secret-request-1", track: "o/r#1", ticket: "o/r#2", secretRequest: { secret: "openai", host: "api.example.com" }, options, recommended: "decline" }), { secretRequest: true });
+    const answer = (note = "") => api("/decisions/secret-request-1/answer", { chosen: "added", note, digest: decision.digest });
+    expect(await answer()).toMatchObject({ status: 409, body: { error: expect.stringContaining("the secret store has no value for openai") } });
+    expect((await inbox.store.get("secret-request-1")).status).toBe("open");
+    missing = [];
+    const noted = await answer("zz-note");
+    expect(noted.status).toBe(409);
+    expect(JSON.stringify(noted.body)).not.toContain("zz-note");
+    expect((await answer()).status).toBe(200);
+  });
+});
+
 describe("a merge question about a pull request of the triage on the page", () => {
   it("is refused unsigned, taken signed with no event, and passed on once; withdrawn with no CLI command", async () => {
     const recorded: string[] = [];

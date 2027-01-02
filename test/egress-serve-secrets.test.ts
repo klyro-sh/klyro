@@ -52,7 +52,7 @@ describe("the secrets that count for a session", () => {
     expect(await secrets.current()).toEqual([]);
     environments.give("other", entry("openai"));
     expect(await secrets.current()).toEqual([]);
-    for (const answer of [{ kind: "none" }, { kind: "refused", why: "it is not signed" }] as const) {
+    for (const answer of [{ kind: "none" }, { kind: "refused", why: "it is not signed", binding: { kind: "track", target: "acme/app#1" }, environment: "prod" }] as const) {
       environments.answer = answer;
       expect(await secrets.current()).toEqual([]);
     }

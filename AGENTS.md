@@ -454,6 +454,7 @@ flowchart LR
   - `follow-up.ts`: the issue a worker opens for work it leaves out.
   - `launch-file.ts`: the shape and place of a session's launch record, and `SessionError`; it imports nothing of Klyro.
   - `launched-with.ts`: the runtime, model and effort a session started with, read from its launch record for display only.
+  - `need-secret.ts`: a worker's request to the owner for a secret (`klyro worker need-secret`): what it checks, when a secret is ready, the decision it posts, and what the owner's answer is checked with.
   - `new-file.ts`: the write of a new file into a worktree, never over a file or through a symlink.
   - `protected-paths.ts`: the read-protected path list the deny rules and `klyro check report` share.
   - `safe-git.ts`: git that runs outside the sandbox safely.

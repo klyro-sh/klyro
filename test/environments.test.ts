@@ -170,7 +170,7 @@ describe("what a ticket gets", () => {
     await w.bind(toTrack());
     expect(await w.gets()).toEqual({ name: "prod", secrets: ["openai"], refused: {} });
     await w.store.bindNone(TRACK);
-    expect(await w.gets()).toEqual({ kind: "none" });
+    expect(await w.gets()).toEqual({ kind: "none", binding: { kind: "track", target: "acme/app#1" } });
     expect((await stat(w.file)).mode & 0o777).toBe(0o600);
   });
 
@@ -255,7 +255,7 @@ describe("an entry that is not what the owner signed", () => {
     const other = "signed with another passkey than the registered one";
     expect(await w.gets()).toEqual({ name: "prod", secrets: [], refused: { openai: other, other } });
     await w.passkeys.remove();
-    expect(await w.gets()).toEqual({ kind: "refused", why: "the binding of track acme/app#1 does not count: no passkey is registered" });
+    expect(await w.gets()).toEqual({ kind: "refused", why: "the binding of track acme/app#1 does not count: no passkey is registered", binding: { kind: "track", target: "acme/app#1" }, environment: "prod" });
     expect((await w.store.show("prod")).entries.map((e) => e.why)).toEqual(["no passkey is registered", "no passkey is registered"]);
     await writeFile(passkeyFile(w.paths.stateDir), "{");
     expect((await w.store.show("prod")).entries.map((e) => e.why)).toEqual(["the Mac's passkey cannot be read", "the Mac's passkey cannot be read"]);
@@ -444,14 +444,14 @@ describe("a binding that is not what the owner signed", () => {
     for (const [change, why] of cases) {
       await writeFile(w.file, start ?? "");
       await w.edit(change);
-      expect(await w.gets(), change.toString()).toEqual({ kind: "refused", why });
+      expect(await w.gets(), change.toString()).toEqual({ kind: "refused", why, binding: { kind: "track", target: "acme/app#1" }, environment: expect.any(String) });
     }
     await writeFile(w.file, start ?? "");
     await w.edit((j) => {
       j.tracks = {};
       j.repos["acme/app"].environment = "prod";
     });
-    expect(await w.gets()).toEqual({ kind: "refused", why: "the binding of repo acme/app does not count: the signature does not verify over this binding" });
+    expect(await w.gets()).toEqual({ kind: "refused", why: "the binding of repo acme/app does not count: the signature does not verify over this binding", binding: { kind: "repo", target: "acme/app" }, environment: expect.any(String) });
   });
 });
 
@@ -528,7 +528,7 @@ describe("storing", () => {
     await expect(w.store.unbind({ kind: "repo", target: "acme/other" })).rejects.toThrow("repo acme/other is not bound");
     expect(await w.text()).toBe(before);
     await w.store.bindNone(TRACK);
-    expect(await w.gets()).toEqual({ kind: "none" });
+    expect(await w.gets()).toEqual({ kind: "none", binding: { kind: "track", target: "acme/app#1" } });
     await expect(w.store.unbind({ kind: "track", target: "acme/app#1" })).rejects.toThrow("needs your passkey");
     await w.store.unbind({ kind: "repo", target: "acme/app" });
     await w.store.unbind({ kind: "track", target: "acme/app#1" });

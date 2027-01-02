@@ -40,7 +40,7 @@ export interface StoredSecretCheck extends OutgoingCheck {
 }
 
 /** No stored value is shorter (store.ts). */
-const SHORTEST_VALUE = 12;
+export const SHORTEST_VALUE = 12;
 /** How long the values are kept, from the start of their read. */
 const KEEP_MS = 60_000;
 /** What every placeholder starts with. */
