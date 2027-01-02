@@ -336,7 +336,7 @@ flowchart LR
   - `sandbox-bubblewrap.ts`: bubblewrap's arguments.
   - `sandbox-check.ts`: runs inside the sandbox, alone in Node, and makes the check's attempts.
   - `sandbox-holds.ts`: the check.
-  - `sandbox-inner.ts`: runs inside the sandbox, alone in Node, and passes a port to a Unix socket on Linux.
+  - `sandbox-inner.ts`: runs inside the sandbox, alone in Node, and passes the port of each service to its Unix socket on Linux.
   - `sandbox-own-programs.ts`: what the programs inside need.
   - `sandbox-policy.ts`: the policy and its checks.
   - `sandbox-run.ts`: the run.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
 import type { Runner } from "../../exec.js";
 import { type Env, resolvePaths } from "../../paths.js";
-import { sandboxHolds } from "../../platform/process-sandbox.js";
+import { sandboxHolds, type SandboxPolicy } from "../../platform/process-sandbox.js";
 import { Refusal } from "../../refusal.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "../../runtime-command.js";
@@ -219,7 +219,7 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     }
     // The check makes files and ports of its own: only which fields are there, and what is in `execute`, is a run's.
     const folder = join(where.stateDir, "run");
-    const policy = { read: [folder], write: [folder], execute: [process.execPath], service: { port: 1, socket: join(folder, "relay.sock") }, ownPort: 2 };
+    const policy = { read: [folder], write: [folder], execute: [process.execPath], services: [{ port: 1, socket: join(folder, "relay.sock") }], ownPort: 2 } satisfies SandboxPolicy;
     const { ok, detail } = await (parts.sandboxHolds ?? sandboxHolds)(policy, where);
     return { status: ok ? "ok" : "fail", detail };
   }

@@ -349,7 +349,8 @@ describe("askIsolation", () => {
     const { result, sandboxHolds, run } = isolation(true);
     expect(await result).toEqual({ status: "ok", detail: "it holds" });
     const [policy = expect.fail("no policy"), where] = sandboxHolds.mock.calls[0] ?? [];
-    expect(Object.keys(policy).sort()).toEqual(["execute", "ownPort", "read", "service", "write"]);
+    expect(Object.keys(policy).sort()).toEqual(["execute", "ownPort", "read", "services", "write"]);
+    expect(policy.services).toHaveLength(1);
     expect(policy.execute).toEqual([process.execPath]);
     expect(where).toMatchObject({ stateDir: paths.stateDir, configDir: paths.configDir });
     expect(run).not.toHaveBeenCalled();

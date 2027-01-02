@@ -131,7 +131,7 @@ describe("a helper's run", () => {
     expect(parts.sandboxHolds).toHaveBeenCalledTimes(2);
     expect(parts.refuseManaged).toHaveBeenCalledTimes(2);
     for (const [, where] of parts.sandboxHolds.mock.calls) expect(where).toEqual({ stateDir: paths.stateDir, path: SAFE });
-    expect(Object.keys(parts.sandboxHolds.mock.calls[0]?.[0] ?? {}).sort()).toEqual(["execute", "ownPort", "read", "service", "write"]);
+    expect(Object.keys(parts.sandboxHolds.mock.calls[0]?.[0] ?? {}).sort()).toEqual(["execute", "ownPort", "read", "services", "write"]);
   });
 
   it("gives the version call the signal, and the key to nothing but the run", async () => {

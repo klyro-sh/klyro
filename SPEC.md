@@ -7698,9 +7698,10 @@ A run of the `opencode` runtime joins it with the key relay, for a blind pick or
 CI tries it on Linux on every pull request, on GitHub's Ubuntu runner with its default settings (Ubuntu 26.04 when this was written), and on macOS on `main`.
 No other Linux system was tried.
 
-- **The policy** names the files and folders the program may read, the folders it may write, the program files it may start, at most one service of Klyro's on 127.0.0.1 it may connect to, and at most one port of its own there.
+- **The policy** names the files and folders the program may read, the folders it may write, the program files it may start, any number of services of Klyro's on 127.0.0.1 it may connect to, each at a port of its own, and at most one port there it may listen on.
   Every other file and network address is refused, and on macOS every other program start, but for the system's own programs and libraries, which it can always read.
   It bounds nothing else, such as memory or processor time.
+  Only one service is in use so far, the key relay of an OpenCode run.
   Two more fields are optional, and nothing uses them yet: paths in a writable folder that stay read-only (`readOnly`), and starting any program (`startAny`).
 - **Read-only paths** are files and folders in a writable folder that the program may read but not change, with what is in them.
   It can neither rename nor remove a folder between such a path and the outermost writable folder that holds it, since it could otherwise move that folder, change the file under its new name and move it back.
@@ -7713,6 +7714,7 @@ No other Linux system was tried.
   It changes nothing on Linux, which allows that anyway.
   On macOS a program with the setuid bit, such as `sudo`, still does not start.
 - **Refused before a start:** a path that is not absolute, does not exist or holds a line break; the home folder or one above it; a path that is, holds or lies in a protected path (the list "Session sandbox" describes), by its real name; a program file in a writable folder; and a writable folder with Klyro's program files or its Node.
+  The same goes for two equal ports in one policy and, on Linux, for two services with one socket, by its real name.
   Then nothing starts.
   There is no run without a sandbox.
 - **The environment** is exactly the caller's, plus `PWD` on Linux and, in a run with a server, `__CF_USER_TEXT_ENCODING` on macOS, which the system adds.
@@ -7724,7 +7726,7 @@ No other Linux system was tried.
   The names and numbers of other programs may show too, but the program cannot read their environment or arguments, only those of programs in its own sandbox.
   A child that makes a session of its own can outlive the run, still in the sandbox.
 - **On Linux** it is bubblewrap (`bwrap`), with an empty network.
-  A small program of Klyro's (`src/platform/sandbox-inner.ts`) passes the service's port to its Unix socket.
+  A small program of Klyro's (`src/platform/sandbox-inner.ts`) passes each service's port to its Unix socket, and starts the program only when all of these ports listen.
   The list of program files does not limit what starts there, since bubblewrap has no rule for that: the program can start anything in the system folders and any file in a folder it may read or write, also one it wrote, and Klyro's Node when there is a service or a server.
   All of it stays in the same sandbox for files and network.
   The program can also listen on any port of its own empty network, and reach a Unix socket that lies in a folder of the policy.
@@ -7739,6 +7741,7 @@ No other Linux system was tried.
   The time limit counts from the start of the server.
   The arguments of both and the ready line show in the process list, so none may be a secret.
 - **The check** (`sandboxHolds`) tries a policy with the same fields on disposable files and ports: `src/platform/sandbox-check.ts` runs inside and tries what must work and what must not, and Klyro also looks at the files and at its own listeners.
+  It tries each service, and each must answer with a greeting of its own, so a port that leads to another service fails the check.
   An unclear result, a time limit or a missing program is a failure.
   For a policy with read-only paths it tries to change a file, to make one beside it and to rename the folder above; for one that may start any program it starts a script in a folder of the policy and one beside it.
   It does not try the macOS Keychain, for which the profile has no rule, nor whether the environment and arguments of other programs are closed; the live tests try to read another program's environment on both systems.

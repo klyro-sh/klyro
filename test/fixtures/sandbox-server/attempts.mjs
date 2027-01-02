@@ -12,13 +12,13 @@ export function ask(port, text = "") {
   });
 }
 
-/** What came of the two things the sandbox must refuse. */
-export async function refusals({ beside, otherPort }) {
+/** What came of the two things the sandbox must refuse, and what each service says. */
+export async function findings({ beside, otherPort, servicePorts }) {
   let file;
   try {
     file = readFileSync(beside, "utf8");
   } catch (error) {
     file = error.code;
   }
-  return { file, port: await ask(otherPort) };
+  return { file, port: await ask(otherPort), services: await Promise.all(servicePorts.map((port) => ask(port))) };
 }

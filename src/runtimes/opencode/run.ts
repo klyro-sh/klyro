@@ -118,7 +118,7 @@ async function runIn(
         write: launch.folders,
         // Klyro's Node starts the server and the run inside: runSandboxedWithServer refuses a policy without it.
         execute: [command, process.execPath, ...(read === null ? [] : [read.ripgrep, ...read.libraries])],
-        service: { port: ports.relay, socket },
+        services: [{ port: ports.relay, socket }],
         ownPort: ports.own,
       },
       {
