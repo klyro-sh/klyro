@@ -168,7 +168,7 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
   /** The checked body, written again: a doubled key in what came cannot mean another thing to the provider. */
   const checkedBody = (bytes: Buffer): { body: Buffer; stream: boolean; mostOutput: number } => {
     const parsed = parseBody(bytes);
-    const reason = provider.refuse(parsed, { model, outputTokens: limits.outputTokens, limitBudget: session !== undefined });
+    const reason = provider.refuse(parsed, { model, served, outputTokens: limits.outputTokens, limitBudget: session !== undefined });
     if (reason !== undefined) throw new Refused(400, `The key relay refused the request: ${reason}`);
     const body = Buffer.from(JSON.stringify(parsed));
     // Numbers can get longer when they are written again, and what goes to the provider counts.

@@ -12,9 +12,11 @@ import { z } from "zod";
  * ones costs no more than one.
  */
 
-/** What one relay allows of the two values that differ from run to run. */
+/** What one relay allows, and how its refusals name what it serves. */
 export interface RequestRules {
   readonly model: string;
+  /** What the relay serves, as its refusals name it. */
+  readonly served: "this run" | "this session";
   /** The most output tokens one request may ask for. */
   readonly outputTokens: number;
   /** Whether the thinking budget has that limit too, as in a session, where it stands in for output nobody reported. */
@@ -108,7 +110,7 @@ const dataUrl = must((value) => typeof value === "string" && value.startsWith("d
 /** An object that `byType` picked, so its `type` is known. */
 const kind = (fields: z.ZodRawShape) => z.strictObject({ type: text, ...fields });
 
-const modelOf = (rules: RequestRules) => must((value) => value === rules.model, "is not the model of this run");
+const modelOf = (rules: RequestRules) => must((value) => value === rules.model, `is not the model of ${rules.served}`);
 const outputLimit = (rules: RequestRules) =>
   must((value) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= rules.outputTokens, `must be a whole number from 1 to ${rules.outputTokens}`);
 
