@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  addressedId,
   changeIdentity,
   changeShortId,
   changeUrl,
   compareTickets,
   formatChangeRef,
   formatTicketRef,
+  linearIssue,
   parseChangeRef,
   parseRepoText,
   parseTicketRef,
@@ -170,5 +172,54 @@ describe("parseRepoText", () => {
       expect(() => parseRepoText(text), JSON.stringify(text)).toThrow("is not a repository: use owner/repo");
     }
     expect(() => parseRepoText("o/\u001b[31m")).toThrow(new Error('"o/\\u001b[31m" is not a repository: use owner/repo'));
+  });
+});
+
+describe("addressedId", () => {
+  const github = { provider: "github", key: "Octo/App.x#978" };
+  it.each(["", "/", "/files", "?x=1", "#issuecomment-1", "/files?w=1#diff-1"])("reads the address of an issue and of a pull request followed by %j", (rest) => {
+    expect(addressedId(`https://github.com/Octo/App.x/issues/978${rest}`)).toEqual(github);
+    expect(addressedId(`https://github.com/Octo/App.x/pull/978${rest}`)).toEqual(github);
+  });
+
+  it.each(["https://linear.app/acme/issue/APP-123", "https://linear.app/Acme/issue/app-123/move-the-menu", "https://linear.app/acme/issue/APP-123?x=1", "https://linear.app/acme/issue/APP-123/title#comment-1"])("reads %s", (text) => {
+    expect(addressedId(text)).toEqual({ provider: "linear", workspace: "acme", id: "APP-123" });
+  });
+
+  it.each([
+    "",
+    "o/r#978",
+    "https://gitlab.com/o/r/issues/978",
+    "http://github.com/o/r/issues/978",
+    "https://github.com.evil.example/o/r/issues/978",
+    "https://githubxcom/o/r/issues/978",
+    "https://github.com@evil.example/o/r/issues/978",
+    "https://me@github.com/o/r/issues/978",
+    "https://evil.example/https://github.com/o/r/issues/978",
+    " https://github.com/o/r/issues/978",
+    "https://github.com/o/r/issues/0",
+    "https://github.com/o/r/pull/0",
+    "https://github.com/o/r/issues/978x",
+    "https://github.com/o/r/issues/99999999999999999",
+    "https://github.com/../r/issues/978",
+    "https://github.com/-o/r/issues/978",
+    "https://github.com/o/r/commit/0123456789abcdef",
+    "http://linear.app/acme/issue/APP-123",
+    "https://linear.app.evil.example/acme/issue/APP-123",
+    "https://me@linear.app/acme/issue/APP-123",
+    "https://linear.app/123/issue/APP-123",
+    "https://linear.app/acme/issue/APP-0",
+    "https://linear.app/acme/project/APP-123",
+  ])("gives nothing for %j", (text) => {
+    expect(addressedId(text)).toBeUndefined();
+  });
+});
+
+describe("linearIssue", () => {
+  it("gives a Linear ticket's workspace and id as its address does, and nothing for a GitHub ticket", () => {
+    const ticket = parseTicketRef("linear:acme:o/r:app-123");
+    expect(linearIssue(ticket)).toEqual({ workspace: "acme", id: "APP-123" });
+    expect(addressedId(ticketUrl(ticket))).toEqual({ provider: "linear", ...linearIssue(ticket) });
+    expect(linearIssue(parseTicketRef("o/r#123"))).toBeUndefined();
   });
 });

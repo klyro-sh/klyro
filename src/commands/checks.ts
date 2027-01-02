@@ -7,7 +7,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, createTrackService, outgoingCheck, secretStore, signInCodeHosts } from "../context.js";
 import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
-import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFindingProblems, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFindingProblems, followUpProblems, historyProblems, parseFindings, renderBlock, requiredUnread, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { realProveQueue } from "../quality/prove-queue.js";
@@ -205,12 +205,15 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       }
       const required = config.qualityGate.requiredScanners;
       const missing = record.tools.filter((t) => (t.status === "not-installed" || t.status === "error") && (required as readonly string[]).includes(t.tool));
-      const blocking = record.tools.flatMap((t) => t.findings).filter((f) => isBlocking(f) && f.tool !== "secret-store");
+      const found = record.tools.flatMap((t) => t.findings).filter((f) => isBlocking(f) && f.tool !== "secret-store");
+      const unread = found.flatMap((f) => requiredUnread(f, required) ?? []);
+      const blocking = found.filter((f) => requiredUnread(f, required) === undefined);
       const stored = record.tools.flatMap((t) => (t.tool === "secret-store" ? storedSecretHelp(t) : []));
       if (missing.length > 0) print(`BLOCKING: required scanner ${missing.map((t) => `${t.tool} ${t.status}`).join(", ")}; \`klyro doctor\` shows how to install it.`);
+      for (const text of unread) print(`BLOCKING: ${safeText(text)}, so no disposition settles it; change the file until semgrep can read it, or ask the owner.`);
       if (blocking.length > 0) print(`BLOCKING: ${blocking.length} high or critical finding${blocking.length === 1 ? "" : "s"}; fix and scan again, or record each in the security report.`);
       for (const text of stored) print(`BLOCKING: ${safeText(text)}`);
-      if (missing.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
+      if (missing.length > 0 || unread.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
       // Last: the gate's result is saved, printed and set, and nothing of this can change it.
       const [owner = "", repo = ""] = record.repo.split("/");
       const lines = await makeSboms({

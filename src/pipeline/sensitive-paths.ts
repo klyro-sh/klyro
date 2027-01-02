@@ -112,6 +112,7 @@ export const KLYRO_EXTRAS: readonly string[] = [
 export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/pipeline/**",
   "src/decisions/**",
+  "src/one-shot-ask.ts",
   "src/codehost/**",
   "src/github/**",
   "src/identity/**",
@@ -163,6 +164,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/exec.ts",
   "src/bin.ts",
   "src/secrets.ts",
+  "src/recorded-text.ts",
   "src/no-echo.ts",
   "src/fsutil.ts",
   "src/paths.ts",

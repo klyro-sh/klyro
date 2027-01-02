@@ -31,7 +31,7 @@ interface Given {
 let root: string;
 let state: string;
 let command: string;
-let read: { folder: string; ripgrep: string };
+let read: { folder: string; ripgrep: string; libraries: string[] };
 /** What the last run did. */
 let relayOptions: KeyRelayOptions[];
 let given: Given[];
@@ -46,7 +46,7 @@ beforeEach(async () => {
   root = await realpath(await tempDir());
   state = join(root, "state");
   command = join(root, "opencode");
-  read = { folder: join(root, "code"), ripgrep: join(root, "rg") };
+  read = { folder: join(root, "code"), ripgrep: join(root, "rg"), libraries: [] };
   await Promise.all([mkdir(state), mkdir(read.folder), writeFile(command, ""), writeFile(read.ripgrep, "")]);
   [relayOptions, given, closes, now] = [[], [], [], 1_000];
   onRelay = () => undefined;
@@ -192,13 +192,34 @@ describe("runOpenCode", () => {
       config = await readFile(policy.read[0]!, "utf8");
       return ended({});
     };
-    await go({ command: await link(command), read: { folder: await link(read.folder), ripgrep: await link(read.ripgrep) } });
+    await go({ command: await link(command), read: { folder: await link(read.folder), ripgrep: await link(read.ripgrep), libraries: [] } });
     const [{ policy, call, server }] = given as [Given];
     expect(policy.read[1]).toBe(read.folder);
     expect(policy.execute).toEqual([command, process.execPath, read.ripgrep]);
     expect([call.program, server.program, call.env.OPENCODE_RIPGREP_PATH]).toEqual([command, command, read.ripgrep]);
     expect(config).toContain(`"${read.folder}/*"`);
     expect(config).not.toContain("-link");
+  });
+
+  it.each(PLATFORMS)("opens the libraries of rg by their real paths in the sandbox, and names them nowhere else, on %s", async (platform) => {
+    const names = ["libone", "libtwo"];
+    const real = names.map((name) => join(root, "cellar", name));
+    const linked = names.map((name) => join(root, `${name}-link`));
+    await mkdir(join(root, "cellar"));
+    for (const [at, path] of real.entries()) {
+      await writeFile(path, "");
+      await symlink(path, linked[at]!);
+    }
+    let config = "";
+    onSandbox = async ({ policy }) => {
+      config = await readFile(policy.read[0]!, "utf8");
+      return ended({});
+    };
+    await go({ read: { ...read, libraries: linked } }, { platform });
+    const [{ policy, call, server }] = given as [Given];
+    const { execute, ...rest } = policy;
+    expect(execute).toEqual([command, process.execPath, read.ripgrep, ...real]);
+    expect(JSON.stringify([rest, call, server]) + config).not.toMatch(/libone|libtwo/);
   });
 
   it.each(PLATFORMS)("keeps the key from the sandbox and every secret from the arguments on %s", async (platform) => {
@@ -234,6 +255,11 @@ describe("a run that fails", () => {
 
   it.each(["folder", "ripgrep"] as const)("refuses a missing read.%s before anything is made", async (field) => {
     expect(await go({ read: { ...read, [field]: "/missing/one" } })).toEqual(notStarted("/missing/one does not exist or cannot be opened"));
+    await expectNothingMade();
+  });
+
+  it("refuses a missing library of rg before anything is made", async () => {
+    expect(await go({ read: { ...read, libraries: [read.ripgrep, "/missing/library"] } })).toEqual(notStarted("/missing/library does not exist or cannot be opened"));
     await expectNothingMade();
   });
 

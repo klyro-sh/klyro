@@ -37,12 +37,11 @@ export interface WorkerSelf {
 }
 
 /**
- * The session `command` runs in. Refuses, in this order: a session that is not
- * a worker's, one with no worktree on record, a `KLYRO_REF` that names another
- * ticket, and a folder other than the top one of the worktree.
+ * The worker session that `env` names, as its record has it. Refuses, in this
+ * order: a session that is not a worker's, one with no worktree on record, and
+ * a `KLYRO_REF` that names another ticket.
  */
-export async function workerSelf(deps: WorkerSelfDeps, command: string): Promise<WorkerSelf> {
-  const fs = deps.fs ?? nodeSafeFileSystem;
+export async function workerOnRecord(deps: Pick<WorkerSelfDeps, "env" | "stateDir">, command: string): Promise<WorkerSelf> {
   const session = deps.env.KLYRO_SESSION;
   if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") {
     throw new Refusal(`\`${command}\` runs only inside a Klyro worker session`);
@@ -61,12 +60,19 @@ export async function workerSelf(deps: WorkerSelfDeps, command: string): Promise
     }
     if (!same) throw new Refusal(`KLYRO_REF (${claimed}) is not this session's ticket (${formatTicketRef(ref)})`);
   }
+  return { session, ref, ...(record.track !== undefined ? { track: record.track } : {}), worktree };
+}
+
+/** The session `command` runs in. Refuses what `workerOnRecord` refuses, and then a folder other than the top one of the worktree. */
+export async function workerSelf(deps: WorkerSelfDeps, command: string): Promise<WorkerSelf> {
+  const fs = deps.fs ?? nodeSafeFileSystem;
+  const self = await workerOnRecord(deps, command);
   const cwd = deps.cwd ?? process.cwd();
-  const [root, here] = await Promise.all([fs.realpath(worktree.path), fs.realpath(cwd)]);
+  const [root, here] = await Promise.all([fs.realpath(self.worktree.path), fs.realpath(cwd)]);
   // A file is read from the worktree's top folder, so the command must run there too:
   // from a subfolder a plain name would name another file than the worker meant.
   if (root !== here) throw new Refusal(`${command} runs from this worker's worktree, in its top folder`);
-  return { session, ref, ...(record.track !== undefined ? { track: record.track } : {}), worktree };
+  return self;
 }
 
 function inside(root: string, path: string): boolean {

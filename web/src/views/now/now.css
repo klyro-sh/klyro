@@ -6,6 +6,12 @@
 .now > .now-jobs > p { flex: 1 1 20rem; margin: 0; }
 .now-jobs > p { color: var(--muted); font-size: var(--text-sm); }
 .now > .now-jobs > .now-jobs-buttons { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); }
+/* The search, over the blocks and over a phone's picker. The line under the field takes no room while it says nothing. */
+.now-search { margin: 0 0 var(--space-6); }
+.now-search > .k-field { max-width: 24rem; }
+.now-found { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-5); }
+.now-found > p { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+.now-found > p:empty { margin: 0; }
 /* The blocks follow the width the list has, which an open ticket makes smaller. */
 .now-tracks { container-type: inline-size; }
 /* The surface, the edge and the space between two blocks are .track-block in styles.css. */
@@ -83,6 +89,8 @@ a.now-ticket { text-decoration: none; }
 
 @media (max-width: 720px) {
   .now > .view-head:not(:has(+ .now-jobs)) { margin-bottom: 0; }
+  .now-search { margin-bottom: var(--space-5); }
+  .now-search > .k-field { max-width: none; }
   /* The open ticket is a screen of its own. */
   .now-open > .view-head { display: none; }
   .now-actions > li, .now-actions .k-button { width: 100%; }

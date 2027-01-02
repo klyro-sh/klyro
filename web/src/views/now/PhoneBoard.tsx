@@ -6,7 +6,8 @@ import { trackOptions } from "../../track-choices";
 import { useTrackNames } from "../../track-names";
 import { AddTrack } from "./AddTrack";
 import { Jobs } from "./Jobs";
-import { type CardsProps, StageCards, type useExpandedStages } from "./StageCards";
+import { type Found, type FoundStage, placed } from "./search";
+import { type CardsProps, FoundCards, type Paging, StageCards, type useExpandedStages } from "./StageCards";
 import { lastMerged, phoneStagesOf, type Stage, unknownStages } from "./stages";
 import { sameRef } from "./ticket-state";
 import { standstill, TrackButtons } from "./TrackOptions";
@@ -22,10 +23,13 @@ export interface PhoneBoardProps extends Omit<CardsProps, "now"> {
   /** A track's name as the page shows it. */
   readonly nameOn: (ref: string) => string;
   readonly expanded: ReturnType<typeof useExpandedStages>;
+  /** What a search found, over all tracks; undefined while there is none. */
+  readonly found: Found<FoundStage> | undefined;
+  readonly paging: Paging;
 }
 
-/** The Board on a phone: a track picker, then the stages under each other, over all tracks or the picked one. */
-export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards }: PhoneBoardProps) {
+/** The Board on a phone: a track picker, then the stages under each other, over all tracks or the picked one. During a search, only what it found; the pick is kept. */
+export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, found, paging, ...cards }: PhoneBoardProps) {
   const { canAct } = useActions();
   const names = useTrackNames();
   /** The ref of the picked track; undefined is all of them. */
@@ -34,6 +38,24 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
   const picked = pick === undefined ? undefined : tracks.find((t) => sameRef(t.ref, pick));
   // Set while rendering: a track that left the answer is not picked again when it comes back.
   if (pick !== undefined && picked === undefined) setPick(undefined);
+  const now = Date.parse(view.at);
+  const noSessions = view.sessionsError !== undefined && <ErrorState title="Could not list sessions" message={view.sessionsError} />;
+  if (found !== undefined) {
+    const stages = found.groups.map((stage) => {
+      const key = `phone ${stage.id}`;
+      return (
+        <PhoneStage key={stage.id} stage={stage}>
+          <FoundCards id={stage.id} found={stage.cards} trackOf={tracks.length > 1 ? nameOn : undefined} presses={paging.of(key)} onMore={() => paging.more(key)} now={now} {...cards} />
+        </PhoneStage>
+      );
+    });
+    return (
+      <div className="now-phone">
+        {tracks.length > 0 && noSessions !== false && <div className="now-aside">{noSessions}</div>}
+        {placed(stages, <TriageGroup key="triage" triage={view.triage} shown={found.pulls} />, found)}
+      </div>
+    );
+  }
   if (tracks.length === 0) {
     return (
       <div className="now-phone now-aside">
@@ -43,7 +65,6 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
     );
   }
 
-  const now = Date.parse(view.at);
   const shown = picked === undefined ? tracks : [picked];
   const stages = phoneStagesOf(shown, view.needsYou);
   const merged = lastMerged(shipped, ...shown.map((t) => t.ref));
@@ -57,7 +78,7 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
         onChange={(value) => setPick(value === "" ? undefined : value)}
       />
       <div className="now-aside">
-        {view.sessionsError !== undefined && <ErrorState title="Could not list sessions" message={view.sessionsError} />}
+        {noSessions}
         {shown.map((t) => (
           <Unread key={t.ref} board={t} name={picked === undefined ? nameOn(t.ref) : undefined} />
         ))}
@@ -100,7 +121,7 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
   );
 }
 
-function PhoneStage({ stage, children }: { stage: Stage; children: ReactNode }) {
+function PhoneStage({ stage, children }: { stage: Pick<Stage, "name" | "cards">; children: ReactNode }) {
   const id = useId();
   return (
     <section className="now-stage" aria-labelledby={id}>

@@ -358,7 +358,7 @@ function helperRunsLine(groups: TokenCost["helperRuns"]): string[] {
   return line(groups.map(part).join(", "));
 }
 
-const PURPOSES: Readonly<Record<AskRun["purpose"], string>> = { "blind-pick": "blind pick" };
+const PURPOSES: Readonly<Record<AskRun["purpose"], string>> = { "blind-pick": "blind pick", lookout: "lookout" };
 /** The most rows of "One-shot calls", since a session can write lines with any model into the record. */
 const ASK_ROWS = 20;
 

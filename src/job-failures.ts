@@ -6,8 +6,7 @@ import { SignInTimeoutError } from "./codehost/codehost.js";
 import { type FrictionEntry, FrictionLog } from "./friction.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
-import { SECRET_PATTERNS } from "./secrets.js";
-import { cut, LINE_END, redactUrl, safeText, withoutPaths } from "./text.js";
+import { mayHoldSecret, recordedText } from "./recorded-text.js";
 import { isRateLimit } from "./tracker/registry.js";
 
 /**
@@ -26,6 +25,7 @@ export const JOB_STEPS = [
   "daily/release-reminder",
   "daily/memory-digest",
   "daily/sbom",
+  "daily/lookout",
   "runner/run",
   "clerk/run",
   "clerk/janitor",
@@ -53,8 +53,6 @@ export const UNSETTLED_AFTER_DAYS = 3;
 export const UNSETTLED_AFTER_MS = UNSETTLED_AFTER_DAYS * DAY_MS;
 /** How long a run waits, once, for another run's change, which only touches two small files. */
 const LOCK_WAIT_MS = 10_000;
-const MAX_ERROR = 200;
-const SECRET_LEFT_OUT = "(error text left out: it may hold a secret)";
 
 const recordSchema = z.object({
   /** Runs in a row that failed. */
@@ -127,18 +125,6 @@ function passesByItself(error: unknown, now: number, depth = 0): boolean {
   if (depth === MAX_CAUSES) return false;
   if (error instanceof AggregateError && error.errors.some((one) => passesByItself(one, now, depth + 1))) return true;
   return passesByItself(cause, now, depth + 1);
-}
-
-function mayHoldSecret(text: string): boolean {
-  return SECRET_PATTERNS.some((pattern) => text.includes(pattern));
-}
-
-/** What the record keeps of an error's text. */
-function recordedText(error: unknown): string {
-  const text = (error instanceof Error ? error.message : String(error)).trim();
-  if (mayHoldSecret(text)) return SECRET_LEFT_OUT;
-  const line = text.split(LINE_END)[0] ?? "";
-  return line === "" ? "(no error text)" : cut(safeText(withoutPaths(redactUrl(line))), MAX_ERROR);
 }
 
 /** A class name, code or status that is safe to post anywhere; undefined for any other value. */

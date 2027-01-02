@@ -10,7 +10,7 @@ import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, Passkey
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../src/runtimes/default-screen.js";
 import { DecisionStore } from "../src/decisions/store.js";
-import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
+import { ONE_SHOT_TIMEOUT_MS } from "../src/one-shot-ask.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { trackRegistry } from "../src/context.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -152,7 +152,7 @@ describe("blind pick in the inbox", () => {
 
     await store.post(sampleDecision({ id: "b", important: true }));
     expect((await inbox.view("b")).decision.blindPick).toEqual({ state: "pending" });
-    clock.advance(BLIND_TIMEOUT_MS + 61_000);
+    clock.advance(ONE_SHOT_TIMEOUT_MS + 61_000);
     expect((await inbox.view("b")).decision.blindPick).toMatchObject({ state: "failed" });
   });
 });

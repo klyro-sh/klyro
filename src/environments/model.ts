@@ -316,7 +316,7 @@ const PLACES: Readonly<Record<PlaceKind, { readonly fits: (text: string) => bool
 };
 export { PLACE_KINDS };
 
-const isPlaceKind = (kind: string): kind is PlaceKind => Object.hasOwn(PLACES, kind);
+export const isPlaceKind = (kind: string): kind is PlaceKind => Object.hasOwn(PLACES, kind);
 const NO_KIND = `a place is one of the kinds ${PLACE_KINDS.join(", ")}`;
 
 /** Why a worker's text does not fit a place of this kind, or undefined. It repeats nothing of either. */
