@@ -74,6 +74,7 @@ export const UNCHECKED_COMMANDS: Readonly<Record<string, string>> = {
   "worker push": NO_TEXT,
   "worker issue": NO_TEXT,
   "worker secrets": NO_TEXT,
+  "worker run": NO_TEXT,
   "worker artifact": NO_TEXT,
   "worker wait-review": NO_TEXT,
   "worker waiting": NO_TEXT,
