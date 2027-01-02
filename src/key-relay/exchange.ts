@@ -1,5 +1,6 @@
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { finished } from "node:stream/promises";
 import type { After } from "../clock.js";
 import { Refused } from "./body.js";
 import { errorType, type Provider } from "./providers.js";
@@ -43,7 +44,8 @@ type Upstream = "idle" | "asked" | "reached" | "failed" | "ended";
  * way: from `checking`, over `sent` once the provider is asked, to `over`. Only
  * `finish` makes the last step, and only once, so a request is counted at most
  * once. The provider's side (`Upstream`) ends once, in `settle`: together with the
- * program's, but in a session only when the provider's answer has ended.
+ * program's, but in a session a side that is `reached` stays open until the
+ * provider's answer has ended or is closed.
  * `free` is called once: by `leave` or by `settle`, whichever comes last.
  */
 export class Exchange {
@@ -91,18 +93,24 @@ export class Exchange {
     });
   }
 
-  /** Sends the head of an answer that is passed on. */
-  begin(status: number, headers: Record<string, string>): void {
-    this.response.writeHead(status, { ...headers, connection: "close" });
-    this.response.flushHeaders();
+  /**
+   * Passes a 2xx answer on, and rejects when the provider breaks off. Without the
+   * program it goes on only where `readsOn` says so.
+   */
+  async passOn(reply: IncomingMessage, headers: Record<string, string>): Promise<void> {
+    if (this.over && !this.readsOn) return;
+    if (!this.over) {
+      this.response.writeHead(reply.statusCode!, { ...headers, connection: "close" });
+      this.response.flushHeaders();
+    }
+    if (this.metering !== undefined) return await this.passOnCounted(reply, this.metering.usage);
+    // Not a pipeline: when the provider breaks off, that would cut the program before `end` has counted it.
+    reply.pipe(this.response);
+    await finished(reply);
   }
 
-  /**
-   * Passes a 2xx answer on in a session and reads its counts. It reads to the
-   * end also when the program has gone, and rejects when the provider breaks off.
-   */
-  async passOn(reply: IncomingMessage, headers: Record<string, string>, { usage }: Metering): Promise<void> {
-    if (!this.over) this.begin(reply.statusCode!, headers);
+  /** Passes the body on in a session and reads its counts, to its end also when the program has gone. */
+  private async passOnCounted(reply: IncomingMessage, usage: UsageReader): Promise<void> {
     for await (const chunk of reply as AsyncIterable<Buffer>) {
       usage.read(chunk);
       for (let at = 0; at < chunk.length && !this.over; at += PIECE_BYTES) await this.give(chunk.subarray(at, at + PIECE_BYTES));

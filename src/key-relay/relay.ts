@@ -2,7 +2,6 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type ClientRequest, createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Agent, request as httpsRequest, type RequestOptions } from "node:https";
 import type { Socket } from "node:net";
-import { finished } from "node:stream/promises";
 import { type After, realAfter } from "../clock.js";
 import { isSecretValue } from "../secret-store/store.js";
 import { failureOf, KeyFilter } from "./answers.js";
@@ -214,15 +213,9 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
       const reply = await exchange.send(ask, body, metering);
       reply.on("error", () => {});
       const failure = await failureOf(reply, filter);
-      // A session reads a 2xx answer to its end also when the program has gone, since its tokens count.
-      if (metering !== undefined && failure === undefined) return await exchange.passOn(reply, filter.headers(reply.headers), metering);
-      if (exchange.over) return;
-      if (failure === undefined) {
-        exchange.begin(reply.statusCode!, filter.headers(reply.headers));
-        // Not a pipeline: when the provider breaks off, that would cut the program before `exchange.end` has counted it.
-        reply.pipe(response);
-        await finished(reply);
-      } else if (failure.body === undefined) exchange.answerOwn(failure.status, "The provider's answer is not one that the key relay passes on", failure.headers);
+      if (failure === undefined) await exchange.passOn(reply, filter.headers(reply.headers));
+      else if (exchange.over) return;
+      else if (failure.body === undefined) exchange.answerOwn(failure.status, "The provider's answer is not one that the key relay passes on", failure.headers);
       else exchange.answer(failure.status, failure.body, failure.headers);
     } catch (error) {
       // First the tokens of what was sent, then what the program sees.
