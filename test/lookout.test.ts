@@ -155,6 +155,13 @@ describe("when the lookout asks", () => {
     expect((await beside.file()).signals.map((s) => s.ticket)).toEqual(["o/r#2"]);
   });
 
+  it("never asks about the weekly usage of a runtime", async () => {
+    const w = await world([{ kind: "usage-running-out", runtime: "codex", used: 60, count: 120, level: 120, since: NOW - HOUR, raisedAt: NOW - HOUR }]);
+    expect(await w.run()).toBe("lookout: nothing new");
+    expect(w.prompts).toEqual([]);
+    expect(existsSync(lookoutFile(w.stateDir))).toBe(false);
+  });
+
   it("asks once about a state, again only when the signal got worse, and not when its count alone changed", async () => {
     const w = await world();
     expect(await w.run()).toBe("lookout: explained 1 of 1 signal");

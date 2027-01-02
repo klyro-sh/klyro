@@ -497,6 +497,15 @@ describe("Health", () => {
       ]);
     });
 
+    it("show one about a runtime's weekly usage with the runtime, and without a ticket or the percentage as a field", async () => {
+      const s = await serve();
+      const now = s.clock.now();
+      await keep(s, [{ kind: "usage-running-out", runtime: "codex", used: 60, count: 120, level: 120, since: now - HOUR, raisedAt: now - HOUR }]);
+      expect((await read(s)).signals).toEqual([
+        { kind: "usage-running-out", runtime: "codex", count: 120, since: new Date(now - HOUR).toISOString(), text: "Codex CLI has used 60% of its weekly usage; at this pace it runs out before the reset" },
+      ]);
+    });
+
     it("are the 100 with the newest change", async () => {
       const s = await serve();
       const now = s.clock.now();

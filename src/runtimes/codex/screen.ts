@@ -10,6 +10,7 @@
  */
 
 import { INPUT_BOX, plainScreen, printable, styledText } from "../../sessions/screen-redact.js";
+import { SESSION_KIND_NAMES } from "../choices.js";
 import type { EndedTurn, ScreenReader, ScreenState, TrustProblem } from "../types.js";
 import { CODEX_PROJECT_CONFIG } from "./project-config.js";
 
@@ -344,4 +345,4 @@ export const CODEX_SCREEN: ScreenReader = {
 };
 
 /** What owner texts call this kind: its runtime's `displayName`. */
-export const CODEX_NAME = "Codex CLI";
+export const CODEX_NAME = SESSION_KIND_NAMES.codex;

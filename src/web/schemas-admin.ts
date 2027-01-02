@@ -4,7 +4,7 @@ import { mappingSchema } from "../linear/config.js";
 import { CODE_HOST_SIGN_IN_STATES, type CodeHostView, SESSIONS_SIGN_IN, SIGN_IN_SOURCES } from "../codehost/sign-in-row.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import { TRACKER_IDS } from "../refs.js";
-import { RUNTIME_KINDS } from "../runtimes/choices.js";
+import { RUNTIME_KINDS, SESSION_KINDS } from "../runtimes/choices.js";
 import type { RuntimeVerdict } from "../runtimes/verdict.js";
 import type { Mutable } from "./schema-checks.js";
 import { keyLabelProblem, MAX_KEY_LABEL } from "./shared-key-label.js";
@@ -85,10 +85,11 @@ const stallFixRow = z
 const signalRow = z
   .strictObject({
     kind: z.enum(SIGNAL_KINDS),
-    ticket: z.string().optional().meta({ description: "The ticket it is about; none for a signal about the computer Klyro runs on." }),
+    ticket: z.string().optional().meta({ description: "The ticket it is about; none for a signal about the computer Klyro runs on or about an AI runtime's weekly usage." }),
     title: z.string().optional().meta({ description: "The ticket's title, where a kept read of its track has one." }),
     track: z.string().optional().meta({ description: "The registered track the ticket is on; none for a ticket on no track." }),
     pr: z.string().optional(),
+    runtime: z.enum(SESSION_KINDS).optional().meta({ description: "The kind of AI runtime whose weekly usage it is about; only on usage-running-out." }),
     count: z.number().int().min(1),
     since: iso,
     worseAt: iso.optional(),

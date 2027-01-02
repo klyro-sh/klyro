@@ -4,6 +4,8 @@ import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { type ComputerReading, PROCESS_NAME } from "../platform/computer.js";
 import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { SESSION_KIND_NAMES, SESSION_KINDS, type SessionKind } from "../runtimes/choices.js";
+import type { WeeklyUsage } from "../runtimes/types.js";
 import type { Ticket } from "../tickets/model.js";
 import { waitingCounts } from "../tracks/claim-order.js";
 import type { TrackEntry } from "../tracks/registry.js";
@@ -13,9 +15,10 @@ import type { ClerkState } from "./state.js";
 
 /*
  * Signals: what slows work down across all tracks (SPEC.md "Signals"), in
- * signals.json. Plain code over what a clerk run read anyway and a reading of
- * the computer: it calls no model and no GitHub, and tells nobody. Only the
- * clerk writes the file, under clerk.lock; System > Health reads it.
+ * signals.json. Plain code over what a clerk run read anyway and its readings
+ * of the computer and of the AI runtimes' weekly usage: it calls no model and
+ * no GitHub, and tells nobody. Only the clerk writes the file, under
+ * clerk.lock; System > Health reads it.
  */
 
 interface Rule {
@@ -25,9 +28,14 @@ interface Rule {
   readonly step: number;
   /** How long the count must have been at the threshold before the signal is raised. */
   readonly afterMs: number;
+  /** Below this a raised signal ends; the threshold when unset. */
+  readonly endsBelow?: number;
 }
 
 const HOUR_MS = 60 * 60_000;
+const WEEK_MS = 168 * HOUR_MS;
+/** The least of the week that counts as over, so that a busy first day raises nothing. */
+const LEAST_OVER_MS = 48 * HOUR_MS;
 
 /** When each kind is raised, and when it got worse. */
 export const SIGNAL_RULES: Readonly<Record<SignalKind, Rule>> = {
@@ -40,6 +48,8 @@ export const SIGNAL_RULES: Readonly<Record<SignalKind, Rule>> = {
   "low-memory": { threshold: 1, step: 3, afterMs: 0 },
   "low-disk": { threshold: 1, step: 6, afterMs: 0 },
   overloaded: { threshold: 3, step: 6, afterMs: 0 },
+  // Its number is a percentage. It ends lower than it starts, so that it does not come and go with each run.
+  "usage-running-out": { threshold: 100, step: 50, afterMs: 0, endsBelow: 90 },
 };
 
 /** Why an approved pull request did not merge, as the sentence of `approved-not-merged` says it. Only these codes reach the file. */
@@ -67,7 +77,7 @@ export interface NotMerged {
   readonly why: NotMergedCode;
 }
 
-type PullKind = Exclude<SignalKind, "holds-up-many" | "approved-not-merged" | ComputerKind>;
+type PullKind = Exclude<SignalKind, "holds-up-many" | "approved-not-merged" | "usage-running-out" | ComputerKind>;
 
 /** What each kind that counts events about a pull request counts, from the keys of the events the clerk sent. */
 const PULL_COUNTS: Readonly<Record<PullKind, (sent: ClerkState["sent"], pr: string) => number>> = {
@@ -117,7 +127,7 @@ const count = z.number().int().min(0);
 
 const signalFields = z.strictObject({
   kind: z.enum(SIGNAL_KINDS),
-  /** Absent on a signal about the computer, and on no other. */
+  /** Absent on a signal about the computer or about a runtime's usage, and on no other. */
   ticket: ticketText.optional(),
   /** The registered track the ticket is on. */
   track: ticketText.optional(),
@@ -129,6 +139,10 @@ const signalFields = z.strictObject({
   why: z.enum(NOT_MERGED_CODES).optional(),
   /** The process that used the most memory or CPU time on the last run that saw the cause. */
   process: z.string().regex(PROCESS_NAME).optional(),
+  /** The runtime kind whose weekly usage it is about. */
+  runtime: z.enum(SESSION_KINDS).optional(),
+  /** The percentage of that usage that is spent. */
+  used: count.max(100).optional(),
   /** When a run first saw the count at the threshold, or, for a kind that counts hours, the cause. */
   since: time,
   /** Absent while the count has not stood long enough. */
@@ -137,8 +151,12 @@ const signalFields = z.strictObject({
 });
 type SignalFields = z.infer<typeof signalFields>;
 
-/** A kind about a pull request names it and its track, and one that counts events is raised at once; `holds-up-many` names none. Only `approved-not-merged` says why. A kind about the computer names at most a process. */
-function hasFieldsOfItsKind({ kind, ticket, pr, track, raisedAt, why, process }: SignalFields): boolean {
+/** A kind about a pull request names it and its track, and one that counts events is raised at once; `holds-up-many` names none. Only `approved-not-merged` says why. A kind about the computer names at most a process, and `usage-running-out`, raised at once, its runtime and what is used. */
+function hasFieldsOfItsKind({ kind, ticket, pr, track, raisedAt, why, process, runtime, used }: SignalFields): boolean {
+  if (kind === "usage-running-out") {
+    return [ticket, track, pr, why, process].every((field) => field === undefined) && [runtime, used, raisedAt].every((field) => field !== undefined);
+  }
+  if (runtime !== undefined || used !== undefined) return false;
   if (isComputerKind(kind)) return [ticket, track, pr, why].every((field) => field === undefined) && (process === undefined || kind !== "low-disk");
   if (ticket === undefined || process !== undefined) return false;
   if ((why !== undefined) !== (kind === "approved-not-merged")) return false;
@@ -180,7 +198,7 @@ export function isRaised(signal: Signal): signal is RaisedSignal {
   return signal.raisedAt !== undefined;
 }
 
-/** A signal about a ticket, and not about the computer. */
+/** A signal about a ticket, and not about the computer or a runtime's usage. */
 export type TicketSignal<S extends Signal = Signal> = S & { readonly ticket: string };
 
 export function isAboutTicket<S extends Signal>(signal: S): signal is TicketSignal<S> {
@@ -203,7 +221,12 @@ export interface SignalFacts {
   readonly notMerged: ReadonlyMap<string, NotMerged>;
   /** The computer as this run read it; without it, its signals stay as they are. */
   readonly computer?: ComputerReading | undefined;
+  /** The weekly usage of each runtime kind; without it, its signals stay as they are. */
+  readonly usage?: UsageReadings | undefined;
 }
+
+/** What a run read of each runtime kind's weekly usage: undefined when it says nothing, `"unread"` when the reading failed. */
+export type UsageReadings = Readonly<Record<SessionKind, WeeklyUsage | undefined | "unread">>;
 
 /** A ticket as this run read it, on its track. */
 interface Placed extends FreshTrack {
@@ -219,7 +242,7 @@ export function nextSignals(before: readonly Signal[], facts: SignalFacts): Sign
   const ofTickets = before.filter(isAboutTicket);
   const ofPulls = ofTickets.filter((s) => s.kind !== "holds-up-many");
   const ofBlockers = ofTickets.filter((s) => s.kind === "holds-up-many");
-  return [...pullSignals(ofPulls, facts, placed), ...blockerSignals(ofBlockers, facts, placed), ...computerSignals(before, facts)];
+  return [...pullSignals(ofPulls, facts, placed), ...blockerSignals(ofBlockers, facts, placed), ...computerSignals(before, facts), ...usageSignals(before, facts)];
 }
 
 function keyOf(ref: TicketRef): string {
@@ -296,12 +319,33 @@ function computerSignals(before: readonly Signal[], { computer = {}, now }: Sign
   });
 }
 
-/** A signal is one per kind and ticket, and per pull request for the kinds about one; one per kind for those about the computer. */
-export function identity({ kind, ticket = "", pr = "" }: Pick<Signal, "kind" | "ticket" | "pr">): string {
-  return JSON.stringify([kind, ticket.toLowerCase(), pr.toLowerCase()]);
+/** No track, pause or registry entry matters to these either: they end when the pace drops, or when the runtime says nothing any more. */
+function usageSignals(before: readonly Signal[], { usage, now }: SignalFacts): Signal[] {
+  return SESSION_KINDS.flatMap((runtime) => {
+    const about = { kind: "usage-running-out" as const, runtime };
+    const known = before.find((s) => identity(s) === identity(about));
+    const reading = usage === undefined ? "unread" : usage[runtime];
+    if (reading === undefined) return [];
+    if (reading === "unread") return known === undefined ? [] : [known];
+    const used = Math.min(reading.usedPercent, 100);
+    const signal = counted(known, { ...about, used: Math.floor(used) }, usedAtReset(used, reading.resetsAt, now), now);
+    return signal === undefined ? [] : [signal];
+  });
 }
 
-type About = Pick<Signal, "kind" | "ticket" | "track" | "pr" | "why" | "process">;
+/** The percentage of the week's usage that will be used at the reset, if the use goes on at its pace so far. */
+function usedAtReset(used: number, resetsAt: number, now: number): number {
+  // Never more than the week, so that the number is not below what is used.
+  const over = Math.min(Math.max(WEEK_MS - (resetsAt - now), LEAST_OVER_MS), WEEK_MS);
+  return Math.floor((used * WEEK_MS) / over);
+}
+
+/** A signal is one per kind and ticket, and per pull request for the kinds about one; one per kind for those about the computer, and per runtime kind for those about its usage. */
+export function identity({ kind, ticket = "", pr = "", runtime }: Pick<Signal, "kind" | "ticket" | "pr" | "runtime">): string {
+  return JSON.stringify([kind, ticket.toLowerCase(), pr.toLowerCase(), runtime ?? ""]);
+}
+
+type About = Pick<Signal, "kind" | "ticket" | "track" | "pr" | "why" | "process" | "runtime" | "used">;
 
 /** The signal of a cause that stands, with the full hours since it began as its count; on record from the first run that saw it. */
 function waited(before: Signal | undefined, about: About, now: number): Signal {
@@ -311,10 +355,10 @@ function waited(before: Signal | undefined, about: About, now: number): Signal {
   return counted(before, about, hours, now) ?? { ...about, count: hours, since };
 }
 
-/** The signal with this run's count; undefined below the threshold. */
+/** The signal with this run's count; undefined below the threshold, or, once it is raised, below where its kind ends. */
 function counted(before: Signal | undefined, about: About, count: number, now: number): Signal | undefined {
-  const { threshold, step, afterMs } = SIGNAL_RULES[about.kind];
-  if (count < threshold) return undefined;
+  const { threshold, step, afterMs, endsBelow = threshold } = SIGNAL_RULES[about.kind];
+  if (count < (before?.level === undefined ? threshold : endsBelow)) return undefined;
   const since = before?.since ?? now;
   if (before?.level === undefined) return { ...about, count, since, ...(now - since >= afterMs ? { level: count, raisedAt: now } : {}) };
   const { level, raisedAt, worseAt } = before;
@@ -346,12 +390,17 @@ function reviewRounds(sent: ClerkState["sent"], pr: string): number {
 }
 
 /** The signal in one sentence for the owner. */
-export function signalText({ kind, ticket = "", pr = "", count, why, process }: Signal): string {
+export function signalText({ kind, ticket = "", pr = "", count, why, process, runtime, used = 0 }: Signal): string {
   const hours = `at least ${count} hour${count === 1 ? "" : "s"}`;
   const uses = (what: string) => (process === undefined ? "" : `; ${process} uses the most${what}`);
   if (kind === "low-memory") return `This computer has been short of memory for ${hours}${uses("")}`;
   if (kind === "low-disk") return `This computer has had less than 10 GB of free disk space for ${hours}`;
   if (kind === "overloaded") return `This computer has been overloaded for ${hours}${uses(" CPU time")}`;
+  if (kind === "usage-running-out") {
+    const name = runtime === undefined ? "An AI runtime" : SESSION_KIND_NAMES[runtime];
+    if (used === 100) return `${name} has used up its weekly usage`;
+    return `${name} has used ${used}% of its weekly usage; at this pace it ${count >= 100 ? "runs out before" : "only just lasts until"} the reset`;
+  }
   if (kind === "approved-not-merged") return `${pr} has been approved for ${hours} and has not merged${why === undefined ? "" : `: ${NOT_MERGED_WORDS[why]}`}`;
   if (kind === "conflicted-often") return `${pr} had merge conflicts on ${count} different commits`;
   if (kind === "holds-up-many") return `${count} open tickets wait on ${ticket}`;

@@ -310,7 +310,7 @@ function NeedsOwner({ checks, ...does }: Does & { checks: readonly HealthCheck[]
   );
 }
 
-/** What the clerk found slow across all tracks: which ticket, or this computer, why, since when and whether it got worse. */
+/** What the clerk found slow across all tracks: which ticket, or this computer or an AI runtime's usage, why, since when and whether it got worse. */
 function Signals({ signals, unread }: { signals: readonly SignalRow[]; unread: boolean }) {
   return (
     <section aria-labelledby="signals">
@@ -322,9 +322,9 @@ function Signals({ signals, unread }: { signals: readonly SignalRow[]; unread: b
       ) : (
         <ul className="health-list">
           {signals.map((signal) => {
-            const name = signal.title ?? signal.ticket ?? "This computer";
+            const name = signal.title ?? signal.ticket ?? (signal.kind === "usage-running-out" ? "AI usage" : "This computer");
             return (
-              <li key={`${signal.kind} ${signal.ticket ?? ""} ${signal.pr ?? ""}`} className="health-signal">
+              <li key={`${signal.kind} ${signal.ticket ?? ""} ${signal.pr ?? ""} ${signal.runtime ?? ""}`} className="health-signal">
                 <Row
                   button={
                     signal.track !== undefined &&

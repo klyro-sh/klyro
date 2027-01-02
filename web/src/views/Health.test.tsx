@@ -495,6 +495,24 @@ describe("what slows work down", () => {
     errors.mockRestore();
   });
 
+  it("shows the weekly usage of each runtime as AI usage, with no link, beside one about the computer", async () => {
+    const errors = vi.spyOn(console, "error");
+    const since = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+    const disk = "This computer has had less than 10 GB of free disk space for at least 3 hours";
+    const claude = "Claude Code has used 50% of its weekly usage; at this pace it runs out before the reset";
+    const codex = "Codex CLI has used up its weekly usage";
+    await show([
+      { kind: "usage-running-out", runtime: "claude-code", count: 100, since, text: claude },
+      { kind: "low-disk", count: 3, since, text: disk },
+      { kind: "usage-running-out", runtime: "codex", count: 120, since, text: codex },
+    ]);
+    expect(rows().map((r) => r.querySelector("h4")?.textContent)).toEqual(["AI usage", "This computer", "AI usage"]);
+    expect(rows().map((r) => r.querySelector("h4 + p")?.textContent)).toEqual([claude, disk, codex]);
+    for (const row of rows()) expect(row.querySelector("a")).toBeNull();
+    expect(errors.mock.calls.filter(([message]) => String(message).includes("key"))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("stands after the checks that need the owner and before those that pass, and leaves the heading alone", async () => {
     await show([signal()], { checks: [...many("ok", 2), ...many("fail", 1)] });
     expect(tabHeading()).toBe("One check fails, 2 pass");

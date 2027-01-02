@@ -42,7 +42,7 @@ import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
-import { type NotMergedCode, type Signal, signalsFile } from "../src/pipeline/signals.js";
+import { type NotMergedCode, type Signal, signalsFile, type UsageReadings } from "../src/pipeline/signals.js";
 import { type ComputerReading, readComputer } from "../src/platform/computer.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
@@ -147,6 +147,8 @@ async function world(
     gates?: Partial<KlyroConfig["gates"]>;
     /** How the clerk reads the computer; without it, it does not. */
     readComputer?: ClerkDeps["readComputer"];
+    /** How the clerk reads the runtimes' weekly usage; without it, it does not. */
+    weeklyUsage?: ClerkDeps["weeklyUsage"];
   } = {},
 ) {
   const gh = new FakeGitHub();
@@ -325,6 +327,7 @@ async function world(
       ...(options.screens !== undefined ? { screens: options.screens } : {}),
       ...(options.signedIn !== undefined ? { signedIn: options.signedIn } : {}),
       ...(options.readComputer !== undefined ? { readComputer: options.readComputer } : {}),
+      ...(options.weeklyUsage !== undefined ? { weeklyUsage: options.weeklyUsage } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
       budgetGuardPercent: 20,
@@ -8255,6 +8258,84 @@ describe("the clerk's signals", () => {
     expect(await read(w.dir)).toEqual([signal(1)]);
   });
 
+  /** What createClerk needs, on a machine with one empty track. */
+  async function deps() {
+    const gh = new FakeGitHub();
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    gh.addIssue(TRACK, { labels: ["klyro:track"] });
+    await mkdir(paths.configDir, { recursive: true });
+    await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
+    const { run } = fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined));
+    return { env: { GITHUB_TOKEN: "t" }, paths, run, github: { fetch: gh.fetch, throttle: false }, clock };
+  }
+
+  describe("about the weekly usage", () => {
+    const HOUR = 60 * 60_000;
+    const record = (at: number, over: Partial<Signal> = {}): Signal => ({ kind: "usage-running-out", runtime: "claude-code", used: 50, count: 100, level: 100, since: at, raisedAt: at, ...over });
+    const reading = (now: number, usedPercent = 50) => ({ usedPercent, resetsAt: now + 84 * HOUR, at: now });
+    const keep = (dir: string, signals: readonly Signal[]) => writeFile(signalsFile(dir), JSON.stringify({ version: 1, signals }));
+
+    it("are written from this run's reading, asked once with the run's time", async () => {
+      const weeklyUsage = vi.fn(async (now: number): Promise<UsageReadings> => ({ "claude-code": reading(now), codex: undefined }));
+      const w = await world({}, {}, { weeklyUsage });
+      await w.clerk().run();
+      expect(await read(w.dir)).toEqual([record(w.clock.now())]);
+      expect(weeklyUsage.mock.calls).toEqual([[w.clock.now()]]);
+    });
+
+    it("stay for a kind whose reading failed, while the other is updated", async () => {
+      const w = await world({}, {}, { weeklyUsage: async (now) => ({ "claude-code": "unread", codex: reading(now, 60) }) });
+      await keep(w.dir, [record(1), record(1, { runtime: "codex" })]);
+      await w.clerk().run();
+      expect(await read(w.dir)).toEqual([record(1), record(1, { runtime: "codex", used: 60, count: 120 })]);
+    });
+
+    it("stay when the whole reading throws, and the run ends as it does without one", async () => {
+      const both = [record(1), record(1, { runtime: "codex" })];
+      const without = await world();
+      const expected = await without.clerk().run();
+      const throws: Array<NonNullable<ClerkDeps["weeklyUsage"]>> = [
+        () => Promise.reject(new Error("no reading")),
+        () => {
+          throw new Error("no reading");
+        },
+      ];
+      for (const weeklyUsage of throws) {
+        const w = await world({}, {}, { weeklyUsage });
+        await keep(w.dir, both);
+        expect(await w.clerk().run()).toEqual(expected);
+        expect(await read(w.dir)).toEqual(both);
+      }
+    });
+
+    it("cost no reading on a dry run or a run without GitHub", async () => {
+      const weeklyUsage = vi.fn(async (now: number): Promise<UsageReadings> => ({ "claude-code": reading(now), codex: undefined }));
+      const w = await world({}, {}, { weeklyUsage });
+      await w.clerk(true).run();
+      w.setGithubDown(true);
+      await w.clerk().run();
+      expect(weeklyUsage).not.toHaveBeenCalled();
+      expect(existsSync(signalsFile(w.dir))).toBe(false);
+    });
+
+    it("stay as they are for a clerk that does not read it", async () => {
+      const w = await world();
+      await keep(w.dir, [record(1)]);
+      await w.clerk().run();
+      expect(await read(w.dir)).toEqual([record(1)]);
+    });
+
+    it("come from Claude Code's own record of it when createClerk is given no reading", async () => {
+      const given = await deps();
+      const now = given.clock.now();
+      await mkdir(given.paths.stateDir, { recursive: true });
+      await writeFile(join(given.paths.stateDir, "weekly-usage.json"), JSON.stringify({ version: 1, ...reading(now) }));
+      await (await createClerk({ ...given, readComputer: async () => ({}) })).run();
+      expect(await read(given.paths.stateDir)).toEqual([record(now)]);
+    });
+  });
+
   describe("about the computer", () => {
     const short: ComputerReading = { memoryShort: true, memoryProcess: "node", diskShort: false, overloaded: undefined };
     const record = (since: number): Signal => ({ kind: "low-memory", process: "node", count: 0, since });
@@ -8281,18 +8362,6 @@ describe("the clerk's signals", () => {
       await w.clerk().run();
       expect(await read(w.dir)).toEqual([record(1)]);
     });
-
-    /** What createClerk needs, on a machine with one empty track. */
-    async function deps() {
-      const gh = new FakeGitHub();
-      const paths = await tempPaths();
-      const clock = new FakeClock();
-      gh.addIssue(TRACK, { labels: ["klyro:track"] });
-      await mkdir(paths.configDir, { recursive: true });
-      await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
-      const { run } = fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined));
-      return { env: { GITHUB_TOKEN: "t" }, paths, run, github: { fetch: gh.fetch, throttle: false }, clock };
-    }
 
     it("are written by the clerk createClerk builds, from the reading it is given", async () => {
       vi.mocked(readComputer).mockClear();

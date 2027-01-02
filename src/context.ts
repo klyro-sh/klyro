@@ -5,7 +5,7 @@ import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import type { BrokerDeps, BrokerLookupDeps, BrokerParts } from "./broker.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, runtimeEntries, triageMergeRulesReader } from "./config.js";
 import { type AskRun, recordAskRun } from "./ask-runs.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
@@ -44,7 +44,7 @@ import { putLinked } from "./github/linked-cache.js";
 import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import type { LookoutDeps } from "./pipeline/lookout.js";
-import { SignalStore } from "./pipeline/signals.js";
+import { SignalStore, type UsageReadings } from "./pipeline/signals.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import type { PublishedSections } from "./pipeline/section-gate.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -83,6 +83,7 @@ import { type PushNetwork, REAL_PUSH_NETWORK } from "./push/transport.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
+import { SESSION_KINDS, type SessionKind } from "./runtimes/choices.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, sessionScreen } from "./runtimes/index.js";
 import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
@@ -155,6 +156,8 @@ export interface ContextDeps {
   readonly broker?: BrokerParts;
   /** How the clerk reads this computer for its signals; tests pass their own. Defaults to src/platform/computer.ts. */
   readonly readComputer?: NonNullable<ClerkDeps["readComputer"]>;
+  /** How the clerk reads the runtimes' weekly usage for its signals; tests pass their own. Defaults to the configured runtimes' own readings. */
+  readonly weeklyUsage?: NonNullable<ClerkDeps["weeklyUsage"]>;
 }
 
 /** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
@@ -1027,8 +1030,27 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     readComputer: deps.readComputer ?? (() => readComputer({ run: deps.run, env: deps.env, stateDir: deps.paths.stateDir })),
+    weeklyUsage: deps.weeklyUsage ?? weeklyUsageReader(config, deps.paths.stateDir),
     ...(options.dryRun ? { dryRun: true } : {}),
   });
+}
+
+/** Asks the first configured runtime of each kind that runs sessions for its weekly usage: every runtime of a kind reads the same record. */
+function weeklyUsageReader(config: KlyroConfig, stateDir: string): NonNullable<ClerkDeps["weeklyUsage"]> {
+  const entries = Object.entries(runtimeEntries(config));
+  const read = async (kind: SessionKind, now: number) => {
+    const id = entries.find(([, entry]) => entry.kind === kind)?.[0];
+    if (id === undefined) return undefined;
+    try {
+      return await resolveRuntime(config, id).weeklyUsage?.(stateDir, now);
+    } catch {
+      return "unread";
+    }
+  };
+  return async (now) => {
+    const readings = await Promise.all(SESSION_KINDS.map(async (kind) => [kind, await read(kind, now)] as const));
+    return Object.fromEntries(readings) as UsageReadings;
+  };
 }
 
 /** The screen reader and display name of the runtime each session runs on, as the clerk and its stall watchdog read sessions with them. */

@@ -49,7 +49,7 @@ const entrySchema = z.strictObject({
 });
 type Entry = z.infer<typeof entrySchema>;
 
-/** A raised signal the lookout can explain: each of its steps is about a ticket or a track, so none is about the computer. */
+/** A raised signal the lookout can explain: each of its steps is about a ticket or a track, so none is about the computer or a runtime's usage. */
 type Explainable = TicketSignal<RaisedSignal>;
 
 const fileSchema = z.strictObject({ version: z.literal(1), asks: z.array(time), signals: z.array(entrySchema) });

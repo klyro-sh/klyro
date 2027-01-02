@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { FreshTrack } from "../src/pipeline/blocker-events.js";
-import { nextSignals, type NotMergedCode, type Signal, type SignalFacts, SignalStore, signalsFile, signalText } from "../src/pipeline/signals.js";
+import { nextSignals, type NotMergedCode, type Signal, type SignalFacts, SignalStore, signalsFile, signalText, type UsageReadings } from "../src/pipeline/signals.js";
 import type { ComputerReading } from "../src/platform/computer.js";
 import { parseTicketRef } from "../src/refs.js";
 import type { Ticket } from "../src/tickets/model.js";
@@ -382,6 +382,127 @@ describe("the kinds about the computer", () => {
     expect(text("overloaded", 3, "Google Chrome")).toBe("This computer has been overloaded for at least 3 hours; Google Chrome uses the most CPU time");
     expect(text("overloaded", 1)).toBe("This computer has been overloaded for at least 1 hour");
     expect(text("overloaded", 3)).toBe("This computer has been overloaded for at least 3 hours");
+  });
+});
+
+describe("usage-running-out", () => {
+  const NONE: UsageReadings = { "claude-code": undefined, codex: undefined };
+  /** Claude Code's usage, with the reset `left` hours after NOW. */
+  const claude = (usedPercent: number, left: number): UsageReadings => ({ ...NONE, "claude-code": { usedPercent, resetsAt: NOW + left * HOUR, at: NOW } });
+  const run = (usage: UsageReadings | undefined, now = NOW, over: Partial<SignalFacts> = {}) => facts({ now, usage, ...over });
+  const record = (over: Partial<Signal> = {}): Signal => ({ kind: "usage-running-out", runtime: "claude-code", used: 50, count: 100, level: 100, since: NOW, raisedAt: NOW, ...over });
+  const readBack = async (signals: readonly unknown[]) => {
+    const stateDir = await tempDir();
+    await writeFile(signalsFile(stateDir), JSON.stringify({ version: 1, signals }));
+    return new SignalStore({ stateDir }).read();
+  };
+
+  it.each([
+    [50, 84, 100],
+    [49, 84, 98],
+    [28, 158, 98],
+    [29, 158, 101],
+  ])("makes of %i%% used with %i hours left %i", (used, left, count) => {
+    expect(nextSignals([], run(claude(used, left)))).toEqual(count < 100 ? [] : [record({ used, count, level: count })]);
+    // A raised one shows the number below 100 too.
+    expect(nextSignals([record()], run(claude(used, left)))).toMatchObject([{ used, count }]);
+  });
+
+  it("is kept at 90, gone at 89, worse at 150 and at 200, and no worse at 149", () => {
+    const raised = nextSignals([], run(claude(50, 84)));
+    expect(raised).toEqual([record()]);
+    const later = NOW + HOUR;
+    // The reset as seen from `later`.
+    const at = (used: number, left: number) => run(claude(used, left + 1), later);
+    expect(nextSignals(raised, at(45, 84))).toEqual([record({ used: 45, count: 90 })]);
+    expect(nextSignals(raised, at(44.9, 84))).toEqual([]);
+    const almost = nextSignals(raised, at(74.5, 84));
+    expect(almost).toEqual([record({ used: 74, count: 149 })]);
+    const worse = nextSignals(almost, at(75, 84));
+    expect(worse).toEqual([record({ used: 75, count: 150, level: 150, worseAt: later })]);
+    expect(nextSignals(worse, at(99.5, 84))).toEqual([record({ used: 99, count: 199, level: 150, worseAt: later })]);
+    expect(nextSignals(worse, run(claude(100, 84 + 2), NOW + 2 * HOUR))).toEqual([record({ used: 100, count: 200, level: 200, worseAt: NOW + 2 * HOUR })]);
+  });
+
+  it("falls with time while the reading stays the same, and ends below 90", () => {
+    const reading = claude(50, 84);
+    const raised = nextSignals([], run(reading));
+    const again = nextSignals(raised, run(reading, NOW + 2 * HOUR));
+    expect(again).toEqual([record({ count: 97 })]);
+    expect(nextSignals([], run(reading, NOW + 2 * HOUR))).toEqual([]);
+    const last = nextSignals(again, run(reading, NOW + 9 * HOUR));
+    expect(last).toEqual([record({ count: 90 })]);
+    expect(nextSignals(last, run(reading, NOW + 10 * HOUR))).toEqual([]);
+  });
+
+  it("is raised when all is used just before the reset, kept by a failed reading, gone without one, and new in the next week", () => {
+    const raised = nextSignals([], run(claude(100, 1)));
+    expect(raised).toEqual([record({ used: 100 })]);
+    expect(nextSignals(raised, run({ ...NONE, "claude-code": "unread" }, NOW + 2 * HOUR))).toEqual(raised);
+    expect(nextSignals(raised, run(undefined, NOW + 2 * HOUR))).toEqual(raised);
+    expect(nextSignals([], run({ "claude-code": "unread", codex: "unread" }))).toEqual([]);
+    const gone = nextSignals(raised, run(NONE, NOW + 2 * HOUR));
+    expect(gone).toEqual([]);
+    const next = NOW + 50 * HOUR;
+    expect(nextSignals(gone, run(claude(60, 169), next))).toEqual([record({ used: 60, count: 205, level: 205, since: next, raisedAt: next })]);
+  });
+
+  it("takes a percentage above 100 as 100, and is never below 100 once all is used", async () => {
+    const huge = nextSignals([], run(claude(1e308, 84)));
+    expect(huge).toEqual(nextSignals([], run(claude(100, 84))));
+    expect(huge).toEqual([record({ used: 100, count: 200, level: 200 })]);
+    expect(await readBack(huge)).toEqual({ signals: huge, unread: false });
+    // A reset that has passed makes no more than a week of it.
+    expect(nextSignals([], run(claude(100, -50)))).toEqual([record({ used: 100 })]);
+  });
+
+  it("keeps one signal for each runtime kind, where the end of one leaves the other", () => {
+    const codex = { usedPercent: 80, resetsAt: NOW + 84 * HOUR, at: NOW };
+    const both = nextSignals([], run({ ...claude(50, 84), codex }));
+    const [first, second] = [record(), record({ runtime: "codex", used: 80, count: 160, level: 160 })];
+    expect(both).toEqual([first, second]);
+    expect(nextSignals(both, run({ ...NONE, codex }))).toEqual([second]);
+    expect(nextSignals(both, run(claude(50, 84)))).toEqual([first]);
+    expect(nextSignals(both, run({ ...claude(60, 84), codex: "unread" }))).toEqual([record({ used: 60, count: 120 }), second]);
+  });
+
+  it("stays when every track is paused and when none is registered", () => {
+    const before = [record(), record({ runtime: "codex" })];
+    const reading = { usedPercent: 50, resetsAt: NOW + 84 * HOUR, at: NOW };
+    const tracks: Array<Partial<SignalFacts>> = [{ fresh: [track(TRACK, [ticket("o/r#2")], { paused: true })] }, { fresh: [], registered: [] }];
+    for (const over of tracks) {
+      expect(nextSignals(before, run({ "claude-code": reading, codex: reading }, NOW, over))).toEqual(before);
+      expect(nextSignals(before, run(undefined, NOW, over))).toEqual(before);
+    }
+  });
+
+  it("drops a record whose fields do not fit alone, and reads a good one back", async () => {
+    const good = [record(), record({ runtime: "codex", used: 0, count: 90, worseAt: NOW })];
+    const { runtime: _runtime, ...noRuntime } = record();
+    const { used: _used, ...noUsed } = record();
+    const { raisedAt: _raisedAt, ...notRaised } = record();
+    const { raisedAt: _at, level: _level, ...waits } = record();
+    const computer: Signal = { kind: "low-disk", count: 0, since: NOW };
+    const bad: unknown[] = [
+      ...[{ ticket: "o/r#2" }, { track: TRACK }, { pr: "o/r#10" }, { process: "node" }, { why: "blocked" }].map((field) => ({ ...record(), ...field })),
+      ...[-1, 101, 50.5, "50"].map((used) => ({ ...record(), used })),
+      ...["local-pi", "opencode", "other"].map((runtime) => ({ ...record(), runtime })),
+      noRuntime,
+      noUsed,
+      notRaised,
+      waits,
+      ...[conflicted, blocker, computer].flatMap((s) => [{ ...s, runtime: "codex" }, { ...s, used: 50 }]),
+    ];
+    for (const one of bad) expect(await readBack([one, ...good]), JSON.stringify(one)).toEqual({ signals: good, unread: false });
+  });
+
+  it("says in one sentence what is used and whether it lasts", () => {
+    const text = (used: number, count: number, over: Partial<Signal> = {}) => signalText(record({ used, count, ...over }));
+    expect(text(50, 100)).toBe("Claude Code has used 50% of its weekly usage; at this pace it runs out before the reset");
+    expect(text(50, 99)).toBe("Claude Code has used 50% of its weekly usage; at this pace it only just lasts until the reset");
+    expect(text(50, 90)).toBe("Claude Code has used 50% of its weekly usage; at this pace it only just lasts until the reset");
+    expect(text(100, 100)).toBe("Claude Code has used up its weekly usage");
+    expect(text(60, 120, { runtime: "codex" })).toBe("Codex CLI has used 60% of its weekly usage; at this pace it runs out before the reset");
   });
 });
 

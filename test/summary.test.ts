@@ -182,6 +182,22 @@ it.each(["low-memory", "overloaded"] as const)("names no process of a %s signal 
   expect(JSON.stringify(summary)).not.toContain("SomeApp");
 });
 
+it("leaves out the weekly usage of a runtime, which it does not count either, and shows the others", () => {
+  const usage: Signal = { kind: "usage-running-out", runtime: "codex", used: 73, count: 146, level: 146, since: T, raisedAt: T + 50 };
+  const sentence = signalText(usage);
+  expect(sentence).toContain("73%");
+  const beside = summarize(view([board({})]), { signals: [usage, signal(1, T)], unread: false });
+  expect(beside.slow.map((s) => s.ticket?.ref)).toEqual(["o/r#1"]);
+  expect(beside.slowMore).toBe(0);
+  // It takes no place among the 5 either.
+  const many = summarize(view([board({})]), { signals: [usage, ...[1, 2, 3, 4, 5, 6].map((n) => signal(n, T + n))], unread: false });
+  expect([many.slow.length, many.slowMore]).toEqual([5, 1]);
+  for (const summary of [beside, many]) {
+    for (const text of [sentence, "73", "weekly usage", "usage-running-out"]) expect(JSON.stringify(summary)).not.toContain(text);
+    expect(summaryLines(summary, INBOX).join("\n")).not.toContain("weekly usage");
+  }
+});
+
 it("counts a blocker whose ref does not parse as one it cannot read", () => {
   const [group] = groupsOf(view([board({ new: [card(5, { blockers: { open: ["no ref", "o/r#3"], unread: 1 } })] })]));
   expect(group?.tickets[0]?.waitsFor).toEqual({ open: [{ ref: "o/r#3", url: url(3) }], unread: 2 });
