@@ -20,10 +20,12 @@ import { KLYRO_ROOT, nodeLibraries } from "./sandbox-own-programs.js";
  * for that. The program can start anything in the system folders and any file
  * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
  * `service` is set or beside a server. All of it stays in the same sandbox
- * for files and network. `startAny` gives macOS the same rule, for the
- * program folders of the system and those entries. The program can also listen on any port of its own
+ * for files and network. The program can also listen on any port of its own
  * empty network, which nobody outside reaches, and reach a Unix socket that
  * lies in a `read` or `write` folder.
+ *
+ * On macOS `startAny` lets it start, beside `execute`, every program in the
+ * system's program folders and in the `read` and `write` entries.
  */
 export interface SandboxPolicy {
   /** Files and folders the program may read, with what is in them. None may be or lie in a `write` folder. */
