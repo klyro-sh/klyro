@@ -133,7 +133,7 @@ async function world() {
       err: () => {},
       fail: () => {},
       interactive: async () => 0,
-      secretMachine: { stdin: process.stdin, platform: "darwin", home: paths.stateDir, tempRoots: [] },
+      secretMachine: { stdin: process.stdin, platform: "darwin", home: paths.stateDir, tempRoots: [], programFolders: [] },
       ...own,
     });
     for (const c of [program, ...program.commands, ...program.commands.flatMap((c) => c.commands)]) c.exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} });

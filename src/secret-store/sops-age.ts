@@ -1,14 +1,14 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import type { Runner, RunResult } from "../exec.js";
+import { type Runner, type RunResult, TIMED_OUT } from "../exec.js";
 import { flushToDisk, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import type { Env } from "../paths.js";
+import { type Env, resolvePaths } from "../paths.js";
 import { Refusal } from "../refusal.js";
-import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "../runtime-command.js";
-import { AGE_PRIVATE_KEY, cannotTell, type Keychain, KEYCHAIN_TIMEOUT_MS, openKeychain } from "./keychain.js";
+import { DEFAULT_TEMP_ROOTS, PROGRAM_FOLDERS, safeCommand, safePath, sessionWritableRoots } from "../runtime-command.js";
+import { AGE_PRIVATE_KEY, cannotTell, type Keychain, openKeychain } from "./keychain.js";
 import { checkSecretName, checkSecretValue, isSecretValue, type KeyRotation, SECRET_NAME, type SecretStore } from "./store.js";
 
 /**
@@ -31,6 +31,8 @@ export interface SopsAgeDeps {
   /** `sessions.sandbox.writable`. */
   readonly writable: () => Promise<readonly string[]>;
   readonly tempRoots?: readonly string[] | undefined;
+  /** The folders the programs are looked for in before the caller's `PATH`; `PROGRAM_FOLDERS`, unless a test passes its own. */
+  readonly programFolders?: readonly string[] | undefined;
 }
 
 export const STORE_FILE = "secrets.sops.json";
@@ -39,6 +41,8 @@ const CANDIDATE_FILE = ".secrets.next.sops.json";
 const RUN_FOLDER = ".secret-run-";
 /** The first release that encrypts from standard input and has SOPS_AGE_KEY_CMD. */
 const MIN_SOPS = "3.10.0";
+/** The limit of each run of `sops` and `age-keygen`: SOPS asks the keychain for the key, which may ask the owner to unlock it. */
+const PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const LOCK_WAIT_MS = 5 * 60_000;
 
 /** An X25519 recipient, in bech32's own letters: another `1` in it would make SOPS start an age plugin of that name. */
@@ -98,10 +102,26 @@ function holdsValue(text: string, values: Iterable<string>): boolean {
   return [...values].some((value) => [value, JSON.stringify(value).slice(1, -1)].some((form) => texts.some((t) => t.includes(form))));
 }
 
-/** The programs of one command, each in a folder no session can write. */
-interface Tools {
+/** Whether what `sops --version` printed names `MIN_SOPS` or newer. */
+function isRecentSops(stdout: string): boolean {
+  const [, major, minor] = /^sops v?(\d{1,6})\.(\d{1,6})\./.exec(stdout) ?? [];
+  return Number(major) > 3 || (Number(major) === 3 && Number(minor) >= 10);
+}
+
+/** Klyro's own refusal: that of `safeCommand` names a runtime's setting. */
+const notFound = (name: string, install: string): Refusal =>
+  new Refusal(`${name} was not found in the usual system folders or on PATH, outside the folders a session can write. ${install}, and try again; nothing was changed`);
+
+/** Where the programs are looked for. */
+interface Folders {
+  /** The folders in Klyro's order, without those a session can write; also the `PATH` the programs get. */
   readonly path: string;
+  /** The folders a session can write. */
   readonly roots: readonly string[];
+}
+
+/** The programs of one command, each in a folder no session can write. */
+interface Tools extends Folders {
   readonly sops: string;
   readonly keychain: Keychain;
 }
@@ -257,33 +277,65 @@ export class SopsAgeStore implements SecretStore {
   }
 
   private async tools(): Promise<Tools> {
-    const { run, env, home, stateDir, platform, writable, tempRoots = DEFAULT_TEMP_ROOTS } = this.deps;
-    const roots = await sessionWritableRoots({ cwd: stateDir, stateDir, home, tempRoots, writable: await writable() });
-    const path = await safePath(env.PATH, roots);
-    const sops = await this.program("sops", path, roots, `Install SOPS ${MIN_SOPS} or newer, such as with \`brew install sops\``);
-    await this.checkSopsVersion(sops, path);
+    const { run, platform, home } = this.deps;
+    const folders = await this.folders();
+    const sops = await this.recentSops(folders);
     const keychain = await openKeychain({
       run,
       platform,
       home,
-      env: { ...this.baseEnv(path), HOME: home },
-      secretTool: () => this.program("secret-tool", path, roots, "Install it (the package libsecret-tools or libsecret), with a Secret Service such as GNOME Keyring"),
+      env: { ...this.baseEnv(folders.path), HOME: home },
+      secretTool: () => this.program("secret-tool", folders, "Install it (the package libsecret-tools or libsecret), with a Secret Service such as GNOME Keyring"),
     });
-    return { path, roots, sops, keychain };
+    return { ...folders, sops, keychain };
   }
 
-  /** The file to start for a program that gets a value or the key. The refusal is Klyro's own: safeCommand's names a runtime's setting. */
-  private async program(name: string, path: string, roots: readonly string[], install: string): Promise<string> {
-    const found = await safeCommand(name, path, roots, "");
-    if ("reason" in found) throw new Refusal(`${name} was not found on PATH outside the folders a session can write. ${install}, and try again; nothing was changed`);
-    return found.file;
+  /**
+   * Klyro's own list first, then the rest of the caller's `PATH`: a session can
+   * start this process, and must not choose by its order which program gets
+   * the values. It can name another state folder too, so the default one, with
+   * its worktrees, counts as writable whatever the caller says.
+   */
+  private async folders(): Promise<Folders> {
+    const { env, home, stateDir, writable, tempRoots = DEFAULT_TEMP_ROOTS, programFolders = PROGRAM_FOLDERS } = this.deps;
+    const roots = await sessionWritableRoots({ cwd: stateDir, stateDir, home, tempRoots, writable: [resolvePaths({}, home).stateDir, ...(await writable())] });
+    const named = new Set([...programFolders, ...(env.PATH ?? "").split(delimiter)]);
+    return { path: await safePath([...named].join(delimiter), roots), roots };
   }
 
-  private async checkSopsVersion(sops: string, path: string): Promise<void> {
-    const { code, stdout } = await this.isolated(sops, ["--disable-version-check", "--version"], path);
-    const [, major, minor] = /^sops v?(\d{1,6})\.(\d{1,6})\./.exec(stdout) ?? [];
-    const recent = Number(major) > 3 || (Number(major) === 3 && Number(minor) >= 10);
-    if (code !== 0 || !recent) throw new Refusal(`the sops on PATH is older than ${MIN_SOPS}, or does not say its version. Install SOPS ${MIN_SOPS} or newer, such as with \`brew upgrade sops\`, and try again; nothing was changed`);
+  /** The files of that name, in the order of the folders, without one that a session could have planted. */
+  private async *candidates(name: string, { path, roots }: Folders): AsyncGenerator<string> {
+    for (const folder of path.split(delimiter)) {
+      const found = await safeCommand(name, folder, roots, "");
+      if ("file" in found) yield found.file;
+    }
+  }
+
+  /** The file to start for a program that gets a value or the key. */
+  private async program(name: string, folders: Folders, install: string): Promise<string> {
+    for await (const file of this.candidates(name, folders)) return file;
+    throw notFound(name, install);
+  }
+
+  /**
+   * The first `sops` that is recent enough: an old package of the system does
+   * not hide the one the owner installed. One that does not answer in time
+   * ends the search, or a slow machine would move the choice to the caller.
+   */
+  private async recentSops(folders: Folders): Promise<string> {
+    const asked = new Set<string>();
+    let old: string | undefined;
+    for await (const file of this.candidates("sops", folders)) {
+      const real = await realpath(file);
+      if (asked.has(real)) continue;
+      asked.add(real);
+      const { code, stdout } = await this.isolated(file, ["--disable-version-check", "--version"], folders.path);
+      if (code === TIMED_OUT) throw new Refusal(`${file} did not say its version within ${PROGRAM_TIMEOUT_MS / 60_000} minutes. Try again, or install SOPS ${MIN_SOPS} or newer; nothing was changed`);
+      if (code === 0 && isRecentSops(stdout)) return file;
+      old ??= file;
+    }
+    if (old === undefined) throw notFound("sops", `Install SOPS ${MIN_SOPS} or newer, such as with \`brew install sops\``);
+    throw new Refusal(`${old} is older than ${MIN_SOPS}, or does not say its version. Install SOPS ${MIN_SOPS} or newer, such as with \`brew upgrade sops\`, and try again; nothing was changed`);
   }
 
   /** What every program gets of the owner's environment. */
@@ -305,7 +357,7 @@ export class SopsAgeStore implements SecretStore {
       return await this.deps.run(program, args, {
         cwd: folder,
         env: { ...this.baseEnv(path), HOME: folder, XDG_CONFIG_HOME: folder, ...(options.keyCommand !== undefined ? { SOPS_AGE_KEY_CMD: options.keyCommand } : {}) },
-        timeoutMs: KEYCHAIN_TIMEOUT_MS,
+        timeoutMs: PROGRAM_TIMEOUT_MS,
         ...(options.input !== undefined ? { input: options.input } : {}),
       });
     } finally {
@@ -323,8 +375,9 @@ export class SopsAgeStore implements SecretStore {
    * it was read back. With `old`, the recipient in use, the new key replaces
    * that one: it must differ, reach the disk, and not stay after a failure.
    */
-  private async makeKey({ path, roots, keychain }: Tools, old?: string): Promise<string> {
-    const keygen = await this.program("age-keygen", path, roots, "Install age, such as with `brew install age`");
+  private async makeKey(tools: Tools, old?: string): Promise<string> {
+    const { path, keychain } = tools;
+    const keygen = await this.program("age-keygen", tools, "Install age, such as with `brew install age`");
     // Newer releases of age make a post-quantum key unless asked not to; older ones do not know the flag and make an X25519 key.
     const classic = await this.isolated(keygen, ["-pq=false"], path);
     const { code, stdout } = classic.code === 0 ? classic : await this.isolated(keygen, [], path);
