@@ -35,8 +35,8 @@ export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevel
  * permission profile holds (src/runtimes/codex/session-profile.ts) and `sandboxReadiness` tries
  * (src/runtimes/codex/session-readiness.ts). A launch passes that profile, and the session's settings file registers
  * Klyro's hooks (src/runtimes/codex/session-hooks.ts), which `pre-tool-hook` declares. All of it is written from Codex's
- * source at tag `rust-v0.180.0`, and no real Codex has run it. test/codex.test.ts fails when `pre-tool-hook` is declared
- * here while a launch throws or passes no `--profile`.
+ * source at tag `rust-v0.180.0`, and no real Codex has run it, but for `sandboxReadiness`, which passed once (0.180.0,
+ * one Mac). test/codex.test.ts fails when `pre-tool-hook` is declared here while a launch throws or passes no `--profile`.
  */
 export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["pre-tool-hook", "file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
