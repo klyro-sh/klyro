@@ -218,6 +218,12 @@ describe("a request", () => {
     expect(await w.inbox.store.list()).toHaveLength(5);
     expect(await w.ask({ host: "h3.example.com" })).toContain("nothing was posted");
   });
+
+  it("counts toward the same five however the ticket's owner and repo are written", async () => {
+    const w = await world({ ticket: "Acme/App#2" });
+    for (const n of [1, 2, 3, 4, 5]) await w.ask({ host: `h${n}.example.com` });
+    expect(await message(w.ask())).toContain("asked for 5 secrets already");
+  });
 });
 
 describe("a secret that is ready", () => {
@@ -355,6 +361,10 @@ describe("the decision", () => {
     const d = await w.only();
     expect(d.posted.question).toBe(`Give the workers of acme/app the secret openai for ${HOST}?`);
     expect(facts(d).slice(0, 2)).toEqual(["The ticket's workers get the environment prod: repo acme/app is bound to it.", "prod has no entry for openai."]);
+    const effect = added(d);
+    expect(effect).toContain(`2. On the Environments page, add an entry for openai with the host ${HOST} to prod, and sign it.`);
+    expect(effect).not.toContain("binding");
+    expect(effect).not.toContain("3. ");
   });
 
   it("says that a track is bound to none on purpose", async () => {

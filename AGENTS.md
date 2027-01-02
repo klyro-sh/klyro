@@ -177,6 +177,7 @@ flowchart LR
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
   - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
+  - `quoted-fact.ts`: other people's text as an evidence fact, escaped, quoted and cut to fit.
   - `section-question-id.ts`: the id prefix of the question about a changed approved section and the check for such a question; it imports nothing from node, so the web app uses it too.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor-secrets.ts`: Doctor's `environments` check: which workers get no secrets and why, and what is wrong with a bound environment.
@@ -454,7 +455,8 @@ flowchart LR
   - `follow-up.ts`: the issue a worker opens for work it leaves out.
   - `launch-file.ts`: the shape and place of a session's launch record, and `SessionError`; it imports nothing of Klyro.
   - `launched-with.ts`: the runtime, model and effort a session started with, read from its launch record for display only.
-  - `need-secret.ts`: a worker's request to the owner for a secret (`klyro worker need-secret`): what it checks, when a secret is ready, the decision it posts, and what the owner's answer is checked with.
+  - `need-secret-text.ts`: the texts of the decision that `need-secret.ts` posts: its question, its evidence and what each answer does.
+  - `need-secret.ts`: a worker's request to the owner for a secret (`klyro worker need-secret`): what it checks, when a secret is ready, the decision it posts (its texts are in `need-secret-text.ts`), and what the owner's answer is checked with.
   - `new-file.ts`: the write of a new file into a worktree, never over a file or through a symlink.
   - `protected-paths.ts`: the read-protected path list the deny rules and `klyro check report` share.
   - `safe-git.ts`: git that runs outside the sandbox safely.

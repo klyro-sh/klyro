@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import type { FindingComment, FindingThread, FindingThreadsRead, LinkedPull } from "../codehost/codehost.js";
 import type { KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isClerkFindingQuestion, MAX_FACT } from "../decisions/model.js";
+import { type Decision, isClerkFindingQuestion } from "../decisions/model.js";
 import type { NewEvent } from "../events/bus.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, type TicketRef } from "../refs.js";
 import type { SessionService } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
+import { quotedFact } from "../decisions/quoted-fact.js";
 import type { PullHost } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { askedAgainLead, askedWith, askFindingLead, type FindingKey, findingFact, findingOf, GATE_TAKES_BACK, isSigned, lostAskAgain, lostQuestion, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf, takenBackForGate } from "./finding-answers.js";
@@ -408,19 +409,6 @@ function onHead(decision: Decision, pull: Pick<LinkedPull, "ref" | "headSha">): 
 /** The base id of the clerk's question about one finding on one head of a PR. */
 export function findingQuestionId(pr: string, findingId: string, head: string): string {
   return `finding-${findingId}-${findingHeadTag(pr, head)}`;
-}
-
-/**
- * Other people's text for an evidence fact: cut to at most `max`, escaped and
- * JSON-quoted, and cut further while the fact would pass MAX_FACT, so a text
- * of quotes or control characters still posts.
- */
-export function quotedFact(lead: string, text: string, max: number): string {
-  for (let n = max; n > 0; n = Math.floor(n * 0.8)) {
-    const fact = `${lead}${JSON.stringify(safeText(cut(text, n)))}`;
-    if (fact.length <= MAX_FACT) return fact;
-  }
-  return `${lead}""`;
 }
 
 /** The evidence fact of a question asked again with `klyro decision ask-again`: the decision it follows and the reason, as quoted data. */
