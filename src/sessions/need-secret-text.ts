@@ -4,11 +4,10 @@ import { quotedFact } from "../decisions/quoted-fact.js";
 import { parseAllowlist } from "../egress/allowlist.js";
 import { hostProblem } from "../environments/model.js";
 import { describeTarget, type EnvironmentsSnapshot, type TicketEnvironment } from "../environments/store.js";
-import { parseRepoName } from "../github/refs.js";
-import { formatTicketRef, type TicketRef, ticketRepo } from "../refs.js";
+import { formatTicketRef, type TicketRef } from "../refs.js";
 import { cut } from "../text.js";
-import type { SecretReadiness, SecretWanted } from "./need-secret.js";
 import { DEFAULT_ALLOWED_DOMAINS } from "./sandbox.js";
+import { covers, repoOf, type SecretReadiness, type SecretWanted } from "./secret-readiness.js";
 import { reaches } from "./session-secrets.js";
 
 /** The texts of a worker's request for a secret: its question, its evidence and what each answer does. All but the worker's reason are Klyro's own. */
@@ -16,11 +15,6 @@ import { reaches } from "./session-secrets.js";
 const MAX_QUESTION = 300;
 const MAX_EFFECT = 2000;
 const MAX_SOURCE = 500;
-
-/** The repo of a ticket, as a binding names it. */
-export const repoOf = (ticket: TicketRef): string => parseRepoName(ticketRepo(ticket));
-/** Whether an entry's hosts cover a host, by name or by a wildcard. */
-export const covers = (hosts: readonly string[], host: string): boolean => reaches(parseAllowlist(hosts), host);
 
 /** What the evidence is made from. */
 export interface Evidence {

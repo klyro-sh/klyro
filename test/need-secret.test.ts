@@ -474,7 +474,7 @@ describe("the answer", () => {
     out += await w.klyro(["decision", "show", posted.id, "--json"]);
     expect(out + (await w.state())).not.toContain(VALUE);
     expect(w.store.singles).toBe(0);
-    expect(await readFile(new URL("../src/sessions/need-secret.ts", import.meta.url), "utf8")).not.toMatch(/\.read(All)?\(\)|store\.read/);
+    for (const file of ["need-secret", "need-secret-text", "secret-readiness"]) expect(await readFile(new URL(`../src/sessions/${file}.ts`, import.meta.url), "utf8"), file).not.toMatch(/\.read(All)?\(\)|store\.read/);
   });
 });
 

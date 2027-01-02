@@ -456,12 +456,13 @@ flowchart LR
   - `launch-file.ts`: the shape and place of a session's launch record, and `SessionError`; it imports nothing of Klyro.
   - `launched-with.ts`: the runtime, model and effort a session started with, read from its launch record for display only.
   - `need-secret-text.ts`: the texts of the decision that `need-secret.ts` posts: its question, its evidence and what each answer does.
-  - `need-secret.ts`: a worker's request to the owner for a secret (`klyro worker need-secret`): what it checks, when a secret is ready, the decision it posts (its texts are in `need-secret-text.ts`), and what the owner's answer is checked with.
+  - `need-secret.ts`: a worker's request to the owner for a secret (`klyro worker need-secret`): what it checks, the decision it posts (its texts are in `need-secret-text.ts`), and what the owner's answer is checked with.
   - `new-file.ts`: the write of a new file into a worktree, never over a file or through a symlink.
   - `protected-paths.ts`: the read-protected path list the deny rules and `klyro check report` share.
   - `safe-git.ts`: git that runs outside the sandbox safely.
   - `safe-read.ts`: the one-time read of a file a worker named.
   - `sandbox.ts`: the per-session settings file and sandbox.
+  - `secret-readiness.ts`: when a secret is ready for the workers of a ticket, and what is missing, for that command and for the owner's answer.
   - `session-secrets.ts`: which secrets a worker's egress file names, with the notes for the owner, and the rule that no worker outside the proxy runs beside a session with secrets.
   - `sign-in-terminal.ts`: an AI runtime's own sign-in, or GitHub's, on a tmux server of its own, for the localhost page.
   - `triage-change.ts`: the record of the pull requests the triage opened and `klyro triage follow` (`triage-changes.json`), which `klyro check --change` reads too.
