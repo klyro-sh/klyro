@@ -156,6 +156,7 @@ flowchart LR
   - `local-ask.ts`: one prompt to a local model.
   - `mcp.ts`: the MCP server and its write services.
   - `memory.ts`: remember, recall, forget.
+  - `now.ts`: `klyro now`, the summary of how work is going.
   - `outside-commands.ts`: a worker's listed commands, for its runtime.
   - `overlaps.ts`: the overlap check and accepting a pair.
   - `pipeline.ts`: runner, clerk, events.
@@ -534,6 +535,7 @@ flowchart LR
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
   - `shared-terminal-pages.ts`: the pages that show a terminal, which the server gives the looser style policy and the React app loads as pages.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.
+  - `summary.ts`: the summary of how work is going, made from the Now view and the signals, for `GET /now/summary` and `klyro now`.
   - `views.ts`: the views' data.
 - `test/`: Vitest suites, with a soft WebAuthn authenticator and shared helpers.
   - `fake-github.ts`: the fake GitHub.

@@ -2175,7 +2175,7 @@ const APP = "sh.klyro.app:/oauth/callback";
 const API = `${ORIGIN}/api/v1`;
 /** The routes the mobile app's token opens. A new route belongs to this list, to APP_ANSWERS, to APP_PHONE, to CLOSED_TO_APP or to OPEN_ROUTES, and someone decides which. */
 const APP_READS: Readonly<Record<string, string>> = {
-  getNow: "/now", getWaiting: "/now/waiting", getShipped: "/shipped", getShippedDetails: "/shipped/details?pr=o/r%239", getTrackNames: "/tracks/names", getSettings: "/settings", getSettingsHelp: "/settings/help",
+  getNow: "/now", getWaiting: "/now/waiting", getSummary: "/now/summary", getShipped: "/shipped", getShippedDetails: "/shipped/details?pr=o/r%239", getTrackNames: "/tracks/names", getSettings: "/settings", getSettingsHelp: "/settings/help",
   getUpdates: "/updates", getDecisions: "/decisions", getSessions: "/sessions", getSessionScreen: "/sessions/klyro-worker-x/screen", getAway: "/away", getOpenApi: "/openapi.json", getMeta: "/meta",
   getPushItems: `/push/items/${PUSH_ID}`,
 };

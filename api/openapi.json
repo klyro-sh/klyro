@@ -89,6 +89,37 @@
         }
       }
     },
+    "/now/summary": {
+      "get": {
+        "operationId": "getSummary",
+        "summary": "How work is going, made without a model: what needs the owner, what slows work down, and each track's open tickets in groups",
+        "description": "Served over Tailscale.",
+        "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/shipped": {
       "get": {
         "operationId": "getShipped",
@@ -13308,6 +13339,218 @@
           "action",
           "what",
           "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "SummaryGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "needs-you",
+              "stuck",
+              "building",
+              "review",
+              "on-hold",
+              "waits",
+              "cannot-start",
+              "ready",
+              "needs-brief"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "The count in words, such as 2 being built"
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SummaryTicket"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "tickets"
+        ],
+        "additionalProperties": false
+      },
+      "SummaryLink": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "SummarySlow": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/SummaryLink"
+          },
+          "pr": {
+            "$ref": "#/components/schemas/SummaryLink"
+          },
+          "since": {
+            "type": "string",
+            "description": "When the signal was raised"
+          }
+        },
+        "required": [
+          "text",
+          "since"
+        ],
+        "additionalProperties": false
+      },
+      "SummaryTicket": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "pr": {
+            "$ref": "#/components/schemas/SummaryLink"
+          },
+          "waitsFor": {
+            "description": "In the group waits only: its open blockers",
+            "type": "object",
+            "properties": {
+              "open": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SummaryLink"
+                }
+              },
+              "unread": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "How many blockers Klyro cannot read"
+              }
+            },
+            "required": [
+              "open",
+              "unread"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "ref",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "SummaryTrack": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "fetchedAt": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "error": {
+            "description": "Why the track could not be read; the groups are then those of the last good copy, or none",
+            "type": "string"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SummaryGroup"
+            },
+            "description": "Each open ticket is in one of them; a group without tickets is left out"
+          }
+        },
+        "required": [
+          "ref",
+          "name",
+          "url",
+          "paused",
+          "fresh",
+          "groups"
+        ],
+        "additionalProperties": false
+      },
+      "SummaryView": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "needsYou": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedItem"
+            },
+            "description": "The needsYou items of GET /now"
+          },
+          "slow": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SummarySlow"
+            },
+            "description": "The raised signals, the one that was raised or got worse last first; at most 5"
+          },
+          "slowMore": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many raised signals are not in slow"
+          },
+          "slowUnread": {
+            "description": "The record of signals is there and cannot be used",
+            "type": "boolean",
+            "const": true
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SummaryTrack"
+            }
+          },
+          "sessionsError": {
+            "description": "Why the sessions could not be listed; no ticket is then in the group stuck",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "needsYou",
+          "slow",
+          "slowMore",
+          "tracks"
         ],
         "additionalProperties": false
       },

@@ -202,6 +202,7 @@ export const UNRECORDED_GROUPS: readonly string[] = ["worker", "hook"];
 export const UNRECORDED_COMMANDS: readonly string[] = [
   // They only read or print.
   "doctor",
+  "now",
   "config path",
   "config show",
   "config get",
