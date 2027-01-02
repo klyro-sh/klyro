@@ -1,7 +1,7 @@
 import type { spawn } from "node:child_process";
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { After } from "../clock.js";
 import { resolvePaths } from "../paths.js";
 import { isProtectedPath, protectedReadPathsFor } from "../sessions/protected-paths.js";
@@ -171,23 +171,43 @@ export async function checkedServer(server: SandboxedServer, call: SandboxedCall
   return { program, readyLine, readyMs };
 }
 
+/** The parts of a path; a slash at its end, with which the system would follow a link, makes none. */
+const partsOf = (path: string) => path.split("/").filter((part) => part !== "" && part !== ".");
+
+/** Whether the system follows a link that lies in a folder `inside` names, on the way to a path that exists. Takes each link of a chain by itself. */
+async function followsLink(path: string, inside: (folder: string) => boolean): Promise<boolean> {
+  // Always a real path, since each link is followed before the next part.
+  let at = "/";
+  const rest = partsOf(path);
+  for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
+    const next = join(at, part);
+    if (!(await lstat(next)).isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    if (inside(at)) return true;
+    const target = await readlink(next);
+    if (isAbsolute(target)) at = "/";
+    rest.unshift(...partsOf(target));
+  }
+  return false;
+}
+
 /**
  * Why the way to a `readOnly` path, as the caller gave it, does not do; undefined when it does. The program could replace a link in a
  * `write` folder, and the rule would be on what it led to.
  */
-async function unsafeWay(given: string, outermost: string, inside: (path: string) => boolean): Promise<string | undefined> {
-  const parts = given.split("/").filter((part) => part !== "" && part !== ".");
+async function unsafeWay(given: string, outermost: string, writable: (folder: string) => boolean): Promise<string | undefined> {
+  const parts = partsOf(given);
   if (parts.includes("..")) return "holds a `..`";
-  let met = false;
-  // Without the slash at the end, with which the system would follow a link.
+  const reachedByLink = "is a link or is reached through one";
+  if (await followsLink(given, writable)) return reachedByLink;
+  // A link to the outermost folder or above it is fine, such as /tmp on macOS; one that leads into it is not.
   for (let at = `/${parts.join("/")}`; at !== "/"; at = dirname(at)) {
-    const atOutermost = (await realpath(at)) === outermost;
-    const link = (await lstat(at)).isSymbolicLink();
-    // A link to or above the outermost folder is fine, such as /tmp on macOS, unless it lies in a `write` folder itself.
-    if (link && ((!met && !atOutermost) || inside(await realpath(dirname(at))))) return "is a link or is reached through one";
-    met ||= atOutermost;
+    if ((await realpath(at)) === outermost) return undefined;
+    if ((await lstat(at)).isSymbolicLink()) return reachedByLink;
   }
-  return met ? undefined : "is not reached through its write folder";
+  return "is not reached through its write folder";
 }
 
 export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: SandboxDeps): Promise<Checked> {

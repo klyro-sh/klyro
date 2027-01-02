@@ -291,7 +291,8 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     await symlink(w.at("home/project"), w.at("link"));
     await symlink(out, w.at("direct"));
     const plain = (await startedWith(platform, { ...w.policy, readOnly: [join(out, "tool")] })).args;
-    for (const path of [w.at("link/out/tool"), w.at("direct/tool")]) expect((await startedWith(platform, { ...w.policy, readOnly: [path] })).args).toEqual(plain);
+    await symlink("home/other/../../direct", w.at("chain"));
+    for (const path of [w.at("link/out/tool"), w.at("direct/tool"), w.at("chain/tool")]) expect((await startedWith(platform, { ...w.policy, readOnly: [path] })).args).toEqual(plain);
   });
 
   const inOut = (...parts: string[]) => w.at("home/project/out", ...parts);
@@ -326,6 +327,12 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     ["below a link in another write folder that leads to its own", async () => {
       await symlink(inOut(), w.at("home/other/link"));
       return { write: [inOut(), w.at("home/other")], readOnly: [w.at("home/other/link/tool")] };
+    }, /readOnly .* is a link or is reached through one/],
+    ["reached by a link outside that leads through one in another write folder", async () => {
+      await symlink(inOut(), w.at("home/other/link"));
+      // Relative, with a `..` of its own.
+      await symlink("home/project/../other/link", w.at("chain"));
+      return { write: [inOut(), w.at("home/other")], readOnly: [w.at("chain/tool")] };
     }, /readOnly .* is a link or is reached through one/],
     ["in the write folder by a link outside it", async () => {
       await mkdir(inOut("folder"));
