@@ -3,7 +3,7 @@ import type { CommandRow, EnvironmentsView } from "../../../../src/web/shared-en
 import { FactList } from "../../components";
 import { visibleLine } from "../../visible-text";
 import { Arguments, Exact, Variable } from "./Exact";
-import { NoValue, Row, RowButton, Warning } from "./rows";
+import { NoValue, type OnValue, Row, RowButton, Warning } from "./rows";
 import { signedOn } from "./words";
 
 type OnCommand = (event: MouseEvent<HTMLElement>, command: CommandRow) => void;
@@ -14,13 +14,16 @@ export interface CommandsProps {
   readonly stored: EnvironmentsView["stored"];
   /** Nothing can be signed. */
   readonly off: boolean;
+  /** No value can be stored on the page. */
+  readonly valueOff: boolean;
+  readonly onValue: OnValue;
   readonly onEdit: OnCommand;
   readonly onSign: OnCommand;
   readonly onRemove: OnCommand;
 }
 
 /** The broker commands of an environment, each with everything its signature covers. */
-export function Commands({ environment, commands, stored, off, onEdit, onSign, onRemove }: CommandsProps) {
+export function Commands({ environment, commands, stored, off, valueOff, onValue, onEdit, onSign, onRemove }: CommandsProps) {
   const now = new Date();
   return (
     <>
@@ -62,7 +65,7 @@ export function Commands({ environment, commands, stored, off, onEdit, onSign, o
                 ]}
               />
               <p className="muted small">{signedOn(row.at, now)}</p>
-              {stored !== undefined && secrets.filter((secret) => !stored.includes(secret)).map((secret) => <NoValue key={secret} secret={secret} />)}
+              {stored !== undefined && secrets.filter((secret) => !stored.includes(secret)).map((secret) => <NoValue key={secret} secret={secret} about={`${visibleLine(secret)}, for ${about}`} off={valueOff} onValue={onValue} />)}
             </Row>
           );
         })}

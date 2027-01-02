@@ -1,6 +1,8 @@
 import { SECRET_NAME } from "../patterns.js";
 import { InvalidRequest } from "../refusal.js";
 
+// The Environments page checks a name and a value with this file's rules before it asks the passkey, so it imports nothing from node.
+
 /** On purpose: the pattern is in src/patterns.ts for the Settings page, and the server's code takes it from here with the rest of the store's rules. */
 export { SECRET_NAME };
 
@@ -51,6 +53,15 @@ export function checkSecretName(name: string): void {
   if (!SECRET_NAME.test(name)) {
     throw new InvalidRequest("a secret's name is 1 to 63 lowercase letters, digits and hyphens, and starts with a letter; the name given is not, and is not repeated here");
   }
+}
+
+/** Klyro keeps the owner's push keys under the names that start so (src/push/credentials.ts). */
+export const PUSH_PREFIX = "klyro-push-";
+
+/** The same for a name whose value the owner stores on the Environments page, which takes none of Klyro's own. */
+export function checkOwnersSecretName(name: string): void {
+  checkSecretName(name);
+  if (name.startsWith(PUSH_PREFIX)) throw new InvalidRequest(`a name that starts with ${PUSH_PREFIX} is one of Klyro's own, for its push keys, and takes no value here`);
 }
 
 /** Refuses a value that breaks the rule, without its length or any part of it. */

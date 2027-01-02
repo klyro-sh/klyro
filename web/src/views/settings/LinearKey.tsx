@@ -4,7 +4,7 @@ import { linearKeyRemovalStops, type LinearKeyStatus, type LinearKeyView, readLi
 import { useActions } from "../../action-dialog";
 import { api, ApiError } from "../../api";
 import { Button, TextField } from "../../components";
-import { signChange } from "../../signed-config";
+import { canDigest, digestOf, signChange } from "../../signed-config";
 import { ActionRow } from "./ActionRow";
 import type { SettingResult } from "./bar-state";
 import { CHANGE_ON_MAC } from "./on-mac";
@@ -19,12 +19,6 @@ interface LinearKeyAnswer {
   readonly command: string;
   readonly status: LinearKeyStatus;
   readonly warning?: string;
-}
-
-/** The digest the passkey signs in the key's place, in lowercase hex. */
-async function digestOf(key: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function stateLine(status: LinearKeyStatus): Line {
@@ -144,12 +138,12 @@ function LocalKeyRow({ shown, passkey }: LinearKeyRowProps) {
       await send({ id: "linear-key-remove" }, {});
     });
 
-  const canDigest = globalThis.crypto?.subtle !== undefined;
+  const digests = canDigest();
   const lines: Line[] = [
     ...(view !== undefined ? [stateLine(view.status)] : []),
     ...(unread !== undefined ? [{ key: "unread", text: `Could not read whether a key is set: ${unread}`, error: true }] : []),
     ...(!passkey ? [{ key: "how", text: <>A change here needs your passkey; register one under Access first. Or run {SET} or {REMOVE}.</> }] : []),
-    ...(passkey && !canDigest ? [{ key: "how", text: <>This browser cannot sign a key on this page. Run {SET} instead.</> }] : []),
+    ...(passkey && !digests ? [{ key: "how", text: <>This browser cannot sign a key on this page. Run {SET} instead.</> }] : []),
   ];
   const canRemove = passkey && view !== undefined && view.status.state !== "none";
   return (
@@ -158,7 +152,7 @@ function LocalKeyRow({ shown, passkey }: LinearKeyRowProps) {
       lines={lines}
       under={(describedBy) => (
         <>
-          {passkey && canDigest && (
+          {passkey && digests && (
             <>
               <TextField
                 label="New Linear API key"

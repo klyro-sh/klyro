@@ -110,6 +110,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
     { body: { change: { kind: "unbind", target: "track", name: URL_OF(1) } }, subject: "unbind track o/r#1" },
     { body: { change: { kind: "unbind", target: "repo", name: "O/r" } }, subject: "unbind repo o/r" },
   ],
+  postEnvironmentValue: [{ body: { secret: "openai", value: M, replace: true, assertion: ASSERTION }, subject: "value openai" }],
   postLinearKey: [
     { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
     { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },

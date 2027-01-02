@@ -77,7 +77,7 @@ export function SecretForm({ environment, entry, ...form }: FormProps & { enviro
   return (
     <ChangeForm {...form} change={change} title={safeText(entry === undefined ? `Add a secret to ${environment}` : `Edit ${entry.secret} in ${environment}`)}>
       <p className="notice">
-        Never put the key itself here. Store it with <code>{`klyro secret set ${secret === "" || entry === undefined ? "<name>" : safeText(secret)}`}</code> in a terminal.
+        Never put the key itself here: this form does not ask for it. “{form.base.stored?.includes(secret) === true ? "Replace the value" : "Store a value"}” on this page puts it in the secret store.
       </p>
       {entry === undefined ? (
         <TextField {...PLAIN} label="Name" value={name} onChange={(e) => setName(e.target.value)} hint={free.length > 0 ? `Stored and not in this environment yet: ${free.map(safeText).join(", ")}` : "The name the value is stored under"} />

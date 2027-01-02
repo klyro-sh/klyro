@@ -3249,7 +3249,8 @@ These rules hold across the whole section.
   That is stricter than "Signed changes" ("[Web UI](#web-ui)") is today.
   No track switch, gate or setting replaces the signature.
 - Any other removal needs no signature.
-- Storing a value under a name (`klyro secret set`) and replacing one need none either: a new value reaches nobody until an environment holds it, and a replaced one goes only to the hosts already signed.
+- Storing a value under a name and replacing one need none in a terminal (`klyro secret set`): a new value reaches nobody until an environment holds it, and a replaced one goes only to the hosts already signed.
+  On the Environments page both are signed, since any program on the machine can reach its port and could put a key of its own in place of the owner's.
 - No Klyro session, in any role, sets, binds or removes a secret, an environment or a broker command.
 
 **What a signature is worth later**
@@ -3301,7 +3302,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection), built: the texts sessions hand to Klyro's commands, and a session's screen in `klyro session peek` and the web app's peek |
 | klyro-sh/klyro#1198 | [The secret store](#the-secret-store), built: `klyro secret search`, which looks for the stored values in a repository's whole history ("[Quality gate](#quality-gate)", **Stored secrets**) |
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret), built: `klyro worker need-secret`, its decision, the rule on the answer, and the playbooks |
-| klyro-sh/klyro#1206 | [Asking for a secret](#asking-for-a-secret): the value typed on the local page, and a form filled in from the request |
+| klyro-sh/klyro#1334 | [The secret store](#the-secret-store), built: the value typed on the Environments page, signed with the Mac's passkey |
+| klyro-sh/klyro#1206 | [Asking for a secret](#asking-for-a-secret): a form filled in from the request |
 | klyro-sh/klyro#1207 | [Asking for a secret](#asking-for-a-secret): the clerk starts the worker again, tells it, or holds its ticket, without the manager |
 | klyro-sh/klyro#1208 | [Asking for a secret](#asking-for-a-secret): a `klyro worker ask` that asks for a value in words is refused |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
@@ -3325,8 +3327,12 @@ A worker's start and restore read the store once to see that it opens, keep only
 A blind pick, the lookout or a read-only helper on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
 
+- **Storing a value** on the Environments page of the localhost web app, without a terminal (`POST /environments/value`, "[API](#api)").
+  The Mac's passkey signs each one, over the secret's name, the SHA-256 of the value, and whether it replaces a stored one: a signature for one value stores no other, and a value that is there is never replaced unseen.
+  The value goes to the store and nowhere else: no answer, log, event, decision, activity line or browser storage holds it, and its digest is in the signed action alone.
+  The page takes no name that starts with `klyro-push-`.
 - **The commands.**
-  `klyro secret set <name>` stores a value or replaces one, `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them.
+  `klyro secret set <name>` stores a value or replaces one, as the Environments page does (**Storing a value** below), `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them.
   `klyro secret search <owner/repo>` looks for every stored value in the whole history of a GitHub repository (**Stored secrets** in "[Quality gate](#quality-gate)").
   A key can look like `owner/repo`, so what is typed there is compared with the stored values before it goes to GitHub or names a folder, and a refusal does not repeat it.
   `klyro secret misuse` lists the recorded misuses of placeholders, and `klyro secret misuse settle <session>` removes a session's ("Misuse" in [Injection](#injection)); neither reads the store.
@@ -4115,7 +4121,7 @@ Built: `klyro worker need-secret <name> --host <host> --why <text>` (`src/sessio
 - The track's manager acts on the answer: after `added` it has the runner start the worker again in the same worktree, and after `decline` it holds the ticket.
 - The value is never in the decision, the event log or the inbox.
 
-Planned: the owner types the value on the local page, and signs an entry filled in from the request (klyro-sh/klyro#1206); until then they use `klyro secret set` and the Environments page.
+Planned: the owner signs an entry, and stores the value, in a form filled in from the request (klyro-sh/klyro#1206); until then they fill in the forms of the Environments page themselves, or use `klyro secret set` for the value.
 
 ### Audit
 
@@ -4830,7 +4836,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
     Its Runtimes group lists every configured runtime under its id with its kind, `claude-code` first and the others in the config's order, each with a row per setting its kind has: the guard, the permission mode and the command for `claude-code`, the command for `codex`, the server and model for `local-pi`, the command and the provider, model and key's name for `opencode`.
     A `codex` runtime's `localModel` is shown as text, with the command that changes it.
     The key's name is picked from the names of the stored secrets, without those that start with `klyro-`, which `GET /environments` gives the localhost page: read when Safety comes to show and something there needs them, and on a press, never on a timer; when they cannot be read, the owner types the name.
-    No page asks for a key, shows one or sends one: `klyro secret set` in a terminal stores it, and the page refuses a model or a name that starts with `sk-`, which looks like a key.
+    These rows ask for no key, show none and send none: the Environments page or `klyro secret set` in a terminal stores it, and the page refuses a model or a name that starts with `sk-`, which looks like a key.
     The rows of the runtime `claude-code` show the value in use, an old key's included.
     Below them a form adds a runtime of any kind from an id, a kind and what that kind needs, after one question that names the program Klyro may then run and says that Klyro runs it at once to check it, and for `opencode` also names the provider, the model and the secret.
     Under its heading each runtime shows its row of `klyro runtime list`, from `GET /admin/runtimes`: a badge ("Ready", "Not found", "Signed out", "Too old", "Not ready", "Cannot be used" or "Cannot tell", without a warning colour for a runtime nothing uses), the sentence, where to get a missing program, the version, its sign-in, and its sessions' where they have one of their own.
@@ -5055,11 +5061,11 @@ Only what needs the operating system or another tool (installing a scanner, `log
   It reads `GET /environments` when it opens and every minute while visible, and shows the answer of each change at once.
   Each environment is a section with what is bound to it and its secrets: the name, the hosts, how the value is sent with dots in its place, the variable and the day it was signed.
   An entry or a binding that does not count shows the server's reason and Sign again.
-  A secret with no stored value shows the `klyro secret set` command.
+  A secret with no stored value shows Store a value, and one with a value Replace the value; a name of Klyro's own (`klyro-push-`) shows neither.
   An environment with broker commands lists them after its secrets: the program, the arguments as a numbered list, each variable with its secret, and the day it was signed, and says that a worker runs one with `klyro worker run`.
   Each text of a command shows as it is, in quotes when it holds more than plain characters and with each unseen character but the space as a marked escape; what the worker gives for a place stands in words outside it.
   Bindings lists every track, by its short name, and every repo that has a binding, with its environment or "none on purpose".
-  The page has no field for a secret's value and never shows one.
+  The page never shows a secret's value, and only the form that stores one has a field for it.
   With no passkey, or one that cannot be read, it says so and what needs a signature is off.
   - **Signed changes:** a secret's entry (Add a secret, Edit, Sign again), a broker command (Add a broker command, Edit, Sign again), a binding (Bind, Sign again), and the removal of a track's binding while any repo has one.
     Each asks `POST /environments/challenge` with the `version` its form was filled from, then shows every field of the `content` it answers, with what stands now beside each field that changes and the added and removed hosts, and variables with their secrets, marked.
@@ -5070,10 +5076,18 @@ Only what needs the operating system or another tool (installing a scanner, `log
     A refusal shows in the form, the dialog or the status line.
     After a 409 of the challenge or a refused signature, Look again reads the environments and asks for a new challenge, and says when the entry, the command or the binding was removed, added or changed meanwhile; it never signs by itself.
     For a removal it closes the dialog, since the removal may no longer need a signature.
+  - **Storing a value:** Store a value, beside New environment, opens a form with an empty name; the button of an entry, or of a broker command's secret without a value, opens it with the name fixed.
+    It has the name, the value, and Sign and store or Sign and replace, which opens the passkey's prompt at once.
+    For a name that has a value it says that the value of today is lost, and names each environment where an entry or a broker command uses the secret, whether it counts or not.
+    It decides by the stored names as they were when it opened, and after a 409 by those it reads then; the page's own reads do not change it.
+    It checks the name and the value by the store's rules before it asks for a challenge, and shows the rule without what was typed.
+    The field is a password field in no `<form>`, so that no browser offers to save it; the value is in the form's memory alone, emptied once it is sent, whatever the answer, and dropped when the form closes.
+    A cancelled prompt or a refused challenge keeps it.
+    With no passkey, in a browser that cannot work out the digest, or when the store cannot be listed, the buttons are off and the page shows `klyro secret set`.
   - **Unsigned changes:** a new environment, the removal of a secret, a broker command, an environment or any other binding, and No environment for a track.
     Each asks once in a dialog that says what workers lose and shows the `klyro env` command, then sends `POST /environments/change`.
     The dialog for a secret names the broker commands of the environment that use it.
-  - **No clear answer:** after a server error or a lost connection the dialog says that it is not clear whether the change was made, offers only Close, and the page reads again.
+  - **No clear answer:** after a server error or a lost connection the dialog says that it is not clear whether the change was made, offers only Close, and the page reads again; the form of a value says so too, and stays open.
 - **More** (`/more`, on the localhost page and over Tailscale with `remote.full` on or off; in the phone's bar, not in the sidebar): a row to each of Shipped, Memory, Environments (on the localhost page only), System and Settings, the away mode line with its button, and a dark theme switch for this browser only, sent to no server.
   Shipped's row says how many tickets merged in the last 7 days, and System's how many checks failed; it shares the navigation's read of `GET /health`.
   Before the first answer, and after a failed read, a row says what its page holds.
@@ -5416,7 +5430,7 @@ What is signed:
 - **An action** (a settings change, away mode, a ticket's priority, approving a ticket's merge, an update, an admin action or, over Tailscale, a role's prompt): a random nonce followed by `sha256("klyro-action\0" + origin + "\0" + canonical JSON of the action)`, where the action is `{"kind":"settings","change":{…}}` with the exact change, `{"kind":"away","on":true|false}`, `{"kind":"ticket-priority","issue":"owner/repo#n","on":true|false}`, `{"kind":"approve-merge","issue":"owner/repo#n"}` (in both, an issue sent as a URL is turned into its ref before the challenge is made and before it is checked), `{"kind":"update"}`, `{"kind":"admin","action":{"id":…}}`, or `{"kind":"prompt","role":…,"text":…}` with the text as it is stored (line ends normalized, trimmed).
   The device asks for it with `POST /api/v1/sign/challenge`, signs, and sends the assertion with the change.
   A change other than the one signed is refused.
-  The localhost page signs its own changes the same way with the local passkey (`POST /api/v1/admin/sign`): a config key or a track switch as `settings`, the approval of a ticket's merge as `approve-merge`, and an admin action as `{"kind":"admin","action":{"id":…}}` (replacing the passkey, setting up or turning off remote access, an enrollment code, removing a device's passkey, revoking a signed-in device, signing out everywhere).
+  The localhost page signs its own changes the same way with the local passkey (`POST /api/v1/admin/sign`): a config key or a track switch as `settings`, the approval of a ticket's merge as `approve-merge`, and an admin action as `{"kind":"admin","action":{"id":…}}` (replacing the passkey, setting up or turning off remote access, an enrollment code, removing a device's passkey, revoking a signed-in device, signing out everywhere, storing a secret's value).
 - **Several trust decisions at once:** a random nonce followed by `sha256("klyro-answer-batch\0" + canonical JSON of the sorted list of {id, digest, chosen})`.
 - **An owner ruling, or its retirement:** the content "Owner rulings" gives, on either page with that page's own passkey.
   Over Tailscale it needs `remote.full` on and a passkey on the Mac too, or a local process could remove the device's key unsigned, or register its own key as the Mac's, and undo what the device signed.
@@ -5687,7 +5701,7 @@ One route table lists every route with its method, path, zod body and answer sch
   It calls no GitHub and names no path, host or commit.
   Like the other reads it needs a session or the mobile app's token while sign-in is on.
 - Every call needs `X-Klyro: 1`; every POST a JSON body and the page's own Origin, which only a POST the mobile app's token let in may leave out (below).
-- The admin routes (`/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/memory/forget/challenge`, `/memory/ruling/challenge`, `/memory/ruling`, and those under `/admin/`) are local-only, served over Tailscale only with `remote.full` on; `/admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/admin/linear-key`, `/admin/linear-teams`, `/admin/linear-plan`, `/admin/linear-connection`, `/admin/runtime-sign-in`, `/admin/code-host-sign-in` and `/admin/runtime-sign-in/{run}/terminal` are local-always, as are `/roles/prompt/challenge`, `/environments`, `/environments/challenge`, `/environments/sign` and `/environments/change`.
+- The admin routes (`/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/memory/forget/challenge`, `/memory/ruling/challenge`, `/memory/ruling`, and those under `/admin/`) are local-only, served over Tailscale only with `remote.full` on; `/admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/admin/linear-key`, `/admin/linear-teams`, `/admin/linear-plan`, `/admin/linear-connection`, `/admin/runtime-sign-in`, `/admin/code-host-sign-in` and `/admin/runtime-sign-in/{run}/terminal` are local-always, as are `/roles/prompt/challenge`, `/environments`, `/environments/challenge`, `/environments/sign`, `/environments/change` and `/environments/value`.
   Once a passkey is registered, every Safety, Housekeeping and Access change, every change of the runner or the providers in General, and uninstalling the jobs are signed, so a session that reaches the port with another HTTP client cannot make them: with it on the localhost page, with the device's own passkey over Tailscale.
   The guard refuses curl, wget and httpie calls to `/api/health/run` and to anything under `/api/admin/` in every session, and so to the owner's actions: anything under `/api/tracks/`, `/api/tickets/`, `/api/findings/` and `/api/jobs/`, `/api/memory/forget` and anything under it, `/api/memory/ruling` and anything under it, `/api/sessions/start`, `stop`, `send`, `choose` and `peek`, `/api/decisions/<id>/withdraw`, `/api/away`, `/api/environments` and anything under it, reading them included, and anything under `/api/oauth/`, or under `/oauth/` on localhost, a loopback address or a ts.net name, or with a `Host` header that names one.
 - **Environments** (`local-always`, no app scope; "[Environments](#environments)" has the rules):
@@ -5701,8 +5715,12 @@ One route table lists every route with its method, path, zod body and answer sch
   - `POST /environments/change` takes a `change` that needs no signature: `create`, `remove-secret`, `remove-command`, `remove-environment`, `bind-none` or `unbind`.
     Unbinding a track while a repo has an environment answers 409.
     The answer to `remove-secret` does not name the broker commands that still use the secret, as the terminal command does: a page finds them in each command's `variables`, which `GET /environments` and this answer hold, and the Environments page names them before it asks.
-  - Both writes answer what `GET /environments` does.
-    With no passkey on the Mac, or one that cannot be read, the two signing routes answer 409; an environments file that cannot be read answers 409 on all four.
+  - `POST /environments/value` takes `secret` (the name), `value`, `replace` and the `assertion` over the admin action `{"id":"secret-value-set","name":…,"digest":…,"replace":…}`, whose `digest` is the SHA-256 of the value in lowercase hex and whose challenge `POST /admin/sign` gives.
+    In this order, so that no other refusal uses up a challenge, it answers 400 for a body, a name or a value that breaks a rule, 409 when `replace` does not fit the names in the store or they cannot be listed, 409 with no passkey or one that cannot be read, and 403 for a wrong, missing, used or expired signature.
+    No refusal repeats a value.
+    When the store fails while it writes, for a reason that is not one of Klyro's refusals, it answers 500 with a fixed text that says that Klyro cannot tell whether the value was stored, and the log has the error's code or class alone.
+  - The three writes answer what `GET /environments` does.
+    With no passkey on the Mac, or one that cannot be read, the three routes that ask for a signature or take one answer 409; an environments file that cannot be read answers 409 on the other four, and 500 after a value was stored.
     A refusal (400 to 499) means that nothing was written; an error after the write answers 500.
     No refusal repeats a field that breaks a rule, since the owner may have pasted a key there.
 - `GET /admin/settings-history` answers `{entries, more}` from `settings.log`: the newest 1000 lines, newest first, each with `at`, `by`, `command`, `note` and `change` (`setting`, `track`, `before`, `after`) as the log holds them, what is left out there left out here; and whether the log has an older line.
@@ -5806,7 +5824,7 @@ One route table lists every route with its method, path, zod body and answer sch
   | Settling a misuse of a secret: `POST /secrets/misuse/settle` | `local-only` | session token | `act` | none |
   | Roles and prompts: `GET` and `POST /roles`, `POST /roles/prompt` | `local-only` | session token | `admin` | per-action signature on a prompt change once a passkey is registered on the Mac: the local passkey there, the device's own over Tailscale |
   | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/admin/activity`, `/admin/sboms`, `/admin/sboms/document`, `/admin/settings-history`, `/admin/runtimes`, `/admin/code-host`, `/admin/config`, `/admin/remote`, `/admin/action`, `/admin/devices`, `/updates/check`, `/updates/run`, `/updates/release-not-now` | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, over Tailscale with the device's own passkey and not for what stays on the Mac ("Remote signing"), and on an update over Tailscale; step-up (planned) to enroll or rename a device, approve an OAuth client, or turn `remote.full` on |
-  | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge`, `GET` and `POST /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan`, `/admin/linear-connection`, `GET /environments`, `POST /environments/challenge`, `/environments/sign`, `/environments/change`, `POST /admin/runtime-sign-in`, `/admin/code-host-sign-in`, `GET /admin/runtime-sign-in/{run}/terminal` (WebSocket) | `local-always` | session token of the local browser; the WebSocket's in its first message | `admin` | per-action signature (they make or carry one), but for `GET /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan` and `GET /environments`, which are unsigned and change nothing, and `/environments/change`, which only takes access away or gives none; the WebSocket needs the run a signed start answered |
+  | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge`, `GET` and `POST /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan`, `/admin/linear-connection`, `GET /environments`, `POST /environments/challenge`, `/environments/sign`, `/environments/change`, `/environments/value`, `POST /admin/runtime-sign-in`, `/admin/code-host-sign-in`, `GET /admin/runtime-sign-in/{run}/terminal` (WebSocket) | `local-always` | session token of the local browser; the WebSocket's in its first message | `admin` | per-action signature (they make or carry one), but for `GET /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan` and `GET /environments`, which are unsigned and change nothing, and `/environments/change`, which only takes access away or gives none; the WebSocket needs the run a signed start answered |
   | Web terminal: `GET /sessions/{name}/terminal` (WebSocket) | `local-only` | session token, in the first message | `act` | none |
   | Passkey sign-in and registration: `POST /passkey/options`, `/passkey/register`; `GET /identity`, `POST /signin/options`, `/signin`, `/signout` (which ends the token it is sent) | `allowed` | none: the passkey assertion, with a one-time enrollment code for a new passkey or for a passkey that has no active device record | none | registering a new passkey always needs a one-time enrollment code: while no local passkey exists, one from `klyro identity code`; after that, one a signed-in browser made with step-up, or `klyro remote enroll` in a terminal. A code for a passkey with no active device record only creates its record (see "Enrolling and recovery") |
   | MCP HTTP endpoint: `POST /mcp`, outside `/api` (see "MCP server") | not in the route table: always on the loopback listener; on the Tailscale listener while remote access is on | MCP token | `read`, `records` | none |

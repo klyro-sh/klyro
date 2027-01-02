@@ -8,6 +8,8 @@
 .environments-form > :is(h2, p) { margin: 0; }
 .environments-form-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
 
+.environments-terminal > p { margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
+
 .environments-head { max-width: var(--row-width); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); margin-top: var(--space-7); }
 .environments-head > h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .environments-bound { max-width: 72ch; margin: var(--space-2) 0 var(--space-4); overflow-wrap: anywhere; }

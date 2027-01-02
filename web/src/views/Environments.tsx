@@ -10,9 +10,11 @@ import { CommandForm } from "./environments/CommandForm";
 import { Commands } from "./environments/Commands";
 import { ChangeDialog, SignDialog } from "./environments/Dialogs";
 import { BindForm, SecretForm } from "./environments/Forms";
-import { type Act, NoValue, Row, RowButton, Warning } from "./environments/rows";
+import { type Act, NoValue, type OnValue, Row, RowButton, StoreCommand, ValueButton, Warning } from "./environments/rows";
 import { useChallenge } from "./environments/use-challenge";
-import { type Asked, canSign, type Challenge, environmentText, readEnvironments, sentAs, signedOn } from "./environments/words";
+import { ValueForm } from "./environments/ValueForm";
+import { type Asked, canSign, canStore, type Challenge, environmentText, readEnvironments, sentAs, signedOn } from "./environments/words";
+import { canDigest } from "../signed-config";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./environments.css";
 
@@ -21,7 +23,9 @@ type OpenForm = { readonly base: EnvironmentsView; /** Another number each time 
 type FormKind =
   | { readonly kind: "secret"; readonly environment: string; readonly entry?: EntryRow }
   | { readonly kind: "command"; readonly environment: string; readonly entry?: CommandRow }
-  | { readonly kind: "bind" };
+  | { readonly kind: "bind" }
+  /** `secret`: the name, when the button of a secret opened it. */
+  | { readonly kind: "value"; readonly secret?: string };
 type FormWanted = { readonly base: EnvironmentsView } & FormKind;
 type OpenDialog =
   /** `form`: the open form asked for it, and closes once it is signed. */
@@ -31,8 +35,8 @@ type OpenDialog =
 
 /**
  * The environments: which secrets workers may use, and where. The localhost page alone has it. A change that gives
- * workers more is signed with the Mac's passkey over exactly what the server answered; no value of a secret is shown
- * or asked for.
+ * workers more is signed with the Mac's passkey over exactly what the server answered, and so is a
+ * value the owner stores; none is ever shown.
  */
 export function Environments() {
   // An answer of a change shows at once through the same poll, so a read sent before it never replaces it.
@@ -117,6 +121,12 @@ export function Environments() {
   };
 
   const view = polled.data;
+  const valueOff = view === undefined || !canStore(view);
+  const storeValue = view !== undefined && (
+    <Button variant="secondary" disabled={valueOff} onClick={(e) => openForm(e, { kind: "value", base: view })}>
+      Store a value
+    </Button>
+  );
   const error = asking.error ?? (said?.error === true ? said.text : undefined);
   const { again } = asking;
   return (
@@ -125,7 +135,12 @@ export function Environments() {
         <h1 ref={heading} tabIndex={-1}>
           Environments
         </h1>
-        {view !== undefined && view.environments.length > 0 && <Button onClick={create}>New environment</Button>}
+        {view !== undefined && view.environments.length > 0 && (
+          <div className="environments-form-actions">
+            {storeValue}
+            <Button onClick={create}>New environment</Button>
+          </div>
+        )}
       </div>
       <p className="muted environments-intro">Which secrets workers may use, and where. A worker on Claude Code that has a track, and whose network goes through Klyro's egress proxy, can use the secrets of the environment bound to that track or, when the track has no binding, to its repo. The worker sees each secret's name, hosts and header, and a placeholder for its value.</p>
       {polled.error !== undefined && <ErrorState title="Could not load the environments" message={<CommandText text={safeText(polled.error)} />} onRetry={() => void polled.reload()} />}
@@ -137,6 +152,12 @@ export function Environments() {
             <p className="notice">
               The secret store could not be listed, so this page cannot tell whether a value is stored. <code>klyro secret list</code> in a terminal says why.
             </p>
+          )}
+          {valueOff && (
+            <div className="environments-terminal">
+              {canSign(view) && !canDigest() && <p className="small">This browser cannot sign a value on this page.</p>}
+              <StoreCommand />
+            </div>
           )}
           <div className="environments-said">
             <p className={error !== undefined ? "status error" : "status"} role="status">
@@ -158,6 +179,21 @@ export function Environments() {
             />
           )}
           {form?.kind === "command" && <CommandForm key={form.id} base={form.base} environment={form.environment} entry={form.entry} {...formEnds} />}
+          {form?.kind === "value" && (
+            <ValueForm
+              key={form.id}
+              base={form.base}
+              secret={form.secret}
+              readAgain={readAgain}
+              onDone={(next, text, still) => {
+                show(next);
+                setSaid({ text });
+                if (still) setForm(undefined);
+              }}
+              onLate={ends.onLate}
+              onClose={formEnds.onClose}
+            />
+          )}
           {form?.kind === "bind" && (
             <BindForm
               key={form.id}
@@ -167,7 +203,13 @@ export function Environments() {
             />
           )}
           {view.environments.length === 0 && (
-            <EmptyState title="No environments yet" action={<Button onClick={create}>New environment</Button>}>
+            <EmptyState title="No environments yet" action={
+                <div className="environments-form-actions">
+                  <Button onClick={create}>New environment</Button>
+                  {storeValue}
+                </div>
+              }
+            >
               An environment is a named set of secrets, each with the only hosts it may go to. You bind it to a track or a repo, whose workers may then use them.
             </EmptyState>
           )}
@@ -178,6 +220,8 @@ export function Environments() {
               name={name}
               secrets={secrets}
               commands={commands}
+              valueOff={valueOff}
+              onValue={(e, secret) => openForm(e, { kind: "value", secret, base: view })}
               onAdd={(e) => openForm(e, { kind: "secret", environment: name, base: view })}
               onEdit={(e, entry) => openForm(e, { kind: "secret", environment: name, entry, base: view })}
               onSign={(e, { secret, hosts, wildcard, header, prefix, variable }) => sign(e, { base: view, change: { kind: "secret", environment: name, secret, hosts, wildcard, header, prefix, variable } })}
@@ -243,6 +287,9 @@ interface SectionProps {
   readonly name: string;
   readonly secrets: readonly EntryRow[];
   readonly commands: readonly CommandRow[];
+  /** No value can be stored on the page. */
+  readonly valueOff: boolean;
+  readonly onValue: OnValue;
   readonly onAdd: Act;
   readonly onEdit: (event: MouseEvent<HTMLElement>, entry: EntryRow) => void;
   readonly onSign: (event: MouseEvent<HTMLElement>, entry: EntryRow) => void;
@@ -252,7 +299,7 @@ interface SectionProps {
   readonly onChange: OnChange;
 }
 
-function EnvironmentSection({ view, name, secrets, commands, onAdd, onEdit, onSign, onAddCommand, onEditCommand, onSignCommand, onChange }: SectionProps) {
+function EnvironmentSection({ view, name, secrets, commands, valueOff, onValue, onAdd, onEdit, onSign, onAddCommand, onEditCommand, onSignCommand, onChange }: SectionProps) {
   const off = !canSign(view);
   const bound = view.bindings.filter((b) => b.environment === name);
   const now = new Date();
@@ -287,6 +334,7 @@ function EnvironmentSection({ view, name, secrets, commands, onAdd, onEdit, onSi
               actions={
                 <>
                   {entry.why !== undefined && <RowButton label="Sign again" about={`${entry.secret} in ${name}`} disabled={off} onClick={(e) => onSign(e, entry)} />}
+                  {view.stored?.includes(entry.secret) === true && <ValueButton secret={entry.secret} about={`${entry.secret} in ${name}`} stored off={valueOff} onValue={onValue} />}
                   <RowButton label="Edit" about={`${entry.secret} in ${name}`} disabled={off} onClick={(e) => onEdit(e, entry)} />
                   <RowButton label="Remove" about={`${entry.secret} in ${name}`} onClick={(e) => onChange(e, { kind: "remove-secret", environment: name, secret: entry.secret }, usersOf(commands, entry.secret))} />
                 </>
@@ -308,7 +356,7 @@ function EnvironmentSection({ view, name, secrets, commands, onAdd, onEdit, onSi
                 <code>{safeText(entry.variable)}</code>
               </p>
               <p className="muted small">{signedOn(entry.at, now)}</p>
-              {view.stored !== undefined && !view.stored.includes(entry.secret) && <NoValue secret={entry.secret} />}
+              {view.stored !== undefined && !view.stored.includes(entry.secret) && <NoValue secret={entry.secret} about={`${entry.secret} in ${name}`} off={valueOff} onValue={onValue} />}
             </Row>
           ))}
         </ul>
@@ -319,6 +367,8 @@ function EnvironmentSection({ view, name, secrets, commands, onAdd, onEdit, onSi
           commands={commands}
           stored={view.stored}
           off={off}
+          valueOff={valueOff}
+          onValue={onValue}
           onEdit={onEditCommand}
           onSign={onSignCommand}
           onRemove={(e, { command }) => onChange(e, { kind: "remove-command", environment: name, command })}

@@ -143,6 +143,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/drafts/issue-text.ts`: the hash of the approved section of a published ticket.
 - `src/egress/authority.ts`: the key identifier of the egress authority, and the hash its certificates are signed over.
 - `src/egress/proxy.ts`: the hash of the egress proxy's credentials, its token among them, for the comparison in constant time.
+- `src/environments/service.ts`: the digest of a secret's value the owner stores on the page, which the passkey signs in the value's place.
 - `src/environments/store.ts`: the version of the environments file.
 - `src/findings-promote.ts`: the hash of a promoted finding's issue text, by which an issue already opened is found again.
 - `src/github/linked-cache.ts`: the cache key of a ticket's linked pull requests.
@@ -170,7 +171,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/tickets/brief.ts`: the brief review hash, which a review record names.
 - `src/tracks/service.ts`: the hash of a ticket's result comment, which pins the text a question was asked about.
 - `src/verify.ts`: the hash of each file in `dist/`, compared with the manifest that a release published.
-- `web/src/views/settings/LinearKey.tsx`: the signed digest of a Linear API key, worked out in the browser.
+- `web/src/signed-config.ts`: the signed digest of a Linear API key or of a secret's value, worked out in the browser.
 - `web/src/views/settings/SigningKey.tsx`: the fingerprint of a device key, worked out in the browser.
 
 #### CSPRNG

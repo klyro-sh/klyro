@@ -1,6 +1,8 @@
 import { type MouseEvent, type ReactNode, useState } from "react";
+import { PUSH_PREFIX } from "../../../../src/secret-store/store";
 import { commandText, safeText } from "../../../../src/text";
 import { Badge, Button } from "../../components";
+import { visibleLine } from "../../visible-text";
 
 export type Act = (event: MouseEvent<HTMLElement>) => void;
 
@@ -31,13 +33,20 @@ export function Row({ children, actions }: { children: ReactNode; actions: React
   );
 }
 
-/** The secret store has no value under the name: the command that stores one, to copy. */
-export function NoValue({ secret }: { secret: string }) {
+/** The command that stores a value in a terminal, to copy once it names the secret. */
+export function StoreCommand({ name }: { name?: string | undefined }) {
   const [copied, setCopied] = useState(false);
-  const command = commandText(["klyro", "secret", "set", secret]);
+  if (name === undefined) {
+    return (
+      <p className="small">
+        Store a value in a terminal: <code>{"klyro secret set <name>"}</code>
+      </p>
+    );
+  }
+  const command = commandText(["klyro", "secret", "set", name]);
   return (
     <p className="small">
-      No value is stored under this name. Store it in a terminal: <code>{command}</code>{" "}
+      Store it in a terminal: <code>{command}</code>{" "}
       {typeof navigator !== "undefined" && navigator.clipboard !== undefined && (
         <Button
           variant="text"
@@ -53,5 +62,26 @@ export function NoValue({ secret }: { secret: string }) {
         </Button>
       )}
     </p>
+  );
+}
+
+/** What opens the form that stores a secret's value, or replaces it. */
+export type OnValue = (event: MouseEvent<HTMLElement>, secret: string) => void;
+
+/** Opens that form for one secret. One of Klyro's own names has no button: its value is not stored here. */
+export function ValueButton({ secret, about, stored, off, onValue }: { secret: string; about: string; stored: boolean; off: boolean; onValue: OnValue }) {
+  if (secret.startsWith(PUSH_PREFIX)) return null;
+  return <RowButton label={stored ? "Replace the value" : "Store a value"} about={about} disabled={off} onClick={(e) => onValue(e, secret)} />;
+}
+
+/** The secret store has no value under the name: the button that stores one, and the command while the page cannot. */
+export function NoValue({ secret, about, off, onValue }: { secret: string; about: string; off: boolean; onValue: OnValue }) {
+  return (
+    <>
+      <p className="small">
+        No value is stored under {visibleLine(secret)}. <ValueButton secret={secret} about={about} stored={false} off={off} onValue={onValue} />
+      </p>
+      {(off || secret.startsWith(PUSH_PREFIX)) && <StoreCommand name={secret} />}
+    </>
   );
 }

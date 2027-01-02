@@ -1,3 +1,4 @@
+import { SECRET_NAME } from "../patterns.js";
 import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { mappingSchema } from "../linear/config.js";
@@ -425,6 +426,13 @@ const linearKeyActions = [
   z.strictObject({ id: z.literal("linear-key-set"), digest: z.string().regex(/^[0-9a-f]{64}$/, "must be a SHA-256 in lowercase hex").describe("The SHA-256 of the key in lowercase hex, never the key") }),
   z.strictObject({ id: z.literal("linear-key-remove") }),
 ] as const;
+/** Only the localhost page signs it, and `POST /environments/value` alone runs it. The name may be the value typed in its place, so a refusal does not repeat it. */
+const secretValueSetAction = z.strictObject({
+  id: z.literal("secret-value-set"),
+  name: z.string().regex(SECRET_NAME, "must be a secret's name").describe("The name the value is stored under"),
+  digest: z.string().regex(/^[0-9a-f]{64}$/, "must be a SHA-256 in lowercase hex").describe("The SHA-256 of the value in lowercase hex, never the value"),
+  replace: z.boolean().describe("Whether it replaces the value that is stored under the name"),
+});
 const seenProviders = { tracker: z.enum(TRACKER_IDS), linear: mappingSchema.nullable() };
 const signedSeen = z.strictObject({ ...seenProviders, stops: z.array(z.string().max(300)).max(MAX_LINEAR_STOPS).nullable() }).describe("What the owner was shown, as `POST /admin/linear-plan` answered it");
 /** Only the localhost page signs these two, and `POST /admin/linear-connection` alone runs them. */
@@ -450,6 +458,7 @@ export const adminActionSchema = z
     signOutEverywhereAction,
     deviceKeyAddAction,
     ...linearKeyActions,
+    secretValueSetAction,
     ...linearConnectionActions,
     z.strictObject({ id: z.literal("runtime-sign-in"), ...runtimeSignIn }),
     z.strictObject({ id: z.literal("code-host-sign-in"), ...codeHostTarget }),

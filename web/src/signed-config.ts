@@ -11,6 +11,15 @@ export type SignRequest =
   | { readonly kind: "approve-merge"; readonly issue: string }
   | { readonly kind: "prompt"; readonly role: string; readonly text: string };
 
+/** Whether this browser can work out the digest that stands for a key or a value in what the passkey signs. */
+export const canDigest = (): boolean => globalThis.crypto?.subtle !== undefined;
+
+/** The digest the passkey signs in the place of a key or a secret's value: its SHA-256 in lowercase hex. */
+export async function digestOf(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Asks the server for the challenge over one change: the localhost page's own routes, or the one route a phone has. */
 function challenge(request: SignRequest, remote: boolean): Promise<unknown> {
   if (remote) return api("/api/sign/challenge", { action: request.kind === "config" || request.kind === "switch" ? { kind: "settings", change: request } : request });

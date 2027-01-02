@@ -53,6 +53,7 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postRemoteEnroll: "Made a code to enroll a device",
   postEnvironmentSign: "Gave workers more in an environment",
   postEnvironmentChange: "Changed an environment",
+  postEnvironmentValue: "Stored a secret's value",
   postLinearKey: "Changed the Linear API key",
   postLinearConnection: "Connected or disconnected Linear",
   postRuntimeSignIn: "Started a sign-in to an AI runtime",

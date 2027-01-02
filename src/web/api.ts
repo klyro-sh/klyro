@@ -123,7 +123,7 @@ import {
   signedBody,
 } from "./schemas-admin.js";
 import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftSettleBody, draftViewSchema } from "./schemas-drafts.js";
-import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
+import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema, environmentValueBody } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 import { NOT_NOW_DAYS } from "./shared-actions.js";
 import { SBOM_FORMATS } from "./shared-admin.js";
@@ -456,6 +456,16 @@ export const API_ROUTES: readonly ApiRoute[] = [
     summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret or a broker command from one, give a track none on purpose, or remove a binding",
     body: environmentChangeBody,
     bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentValue",
+    method: "POST",
+    path: "/environments/value",
+    summary: "Store a secret's value in the secret store, or replace it, as `klyro secret set` does; needs the Mac's passkey registered first and its signature over the name, the value's SHA-256 and `replace`; answers no value",
+    body: environmentValueBody,
+    bodyRefusal: "the body is not a value to store; nothing was changed",
     response: environmentsSchema,
     remote: "local-always",
   },

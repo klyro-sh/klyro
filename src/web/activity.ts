@@ -10,7 +10,7 @@ import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, setting
 import type { draftApproveBody, draftReturnBody, draftSettleBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
 import type { adminActionBody, codeHostSignInBody, configSetBody, devicesBody, healthActionBody, linearConnectionBody, linearKeyBody, memoryForgetBody, runtimeSignInBody } from "./schemas-admin.js";
-import type { environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
+import type { environmentChangeBody, environmentSignBody, environmentValueBody } from "./schemas-environments.js";
 import { findingIds } from "./shared-actions.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
 
@@ -138,6 +138,7 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postRemoteEnroll: {},
   postEnvironmentSign: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentSignBody>).content) },
   postEnvironmentChange: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentChangeBody>).change) },
+  postEnvironmentValue: { subject: ({ body }) => `value ${(body as z.infer<typeof environmentValueBody>).secret}` },
   postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
   postLinearConnection: { subject: ({ body }) => (body as z.infer<typeof linearConnectionBody>).action.id },
   postRuntimeSignIn: {

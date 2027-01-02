@@ -69,6 +69,15 @@ export const environmentChallengeBody = z
 export const environmentSignBody = z
   .strictObject({ content: signedContent, assertion: z.record(z.string(), z.unknown()).optional() })
   .meta({ id: "EnvironmentSignRequest" });
+/** The store's own rules say what is wrong with the name and the value, and repeat neither. */
+export const environmentValueBody = z
+  .strictObject({
+    secret: text.describe("The name the value is stored under"),
+    value: z.string().describe("The value, stored as it is: one line of 12 to 8192 printable ASCII characters, with no space at either end"),
+    replace: z.boolean().describe("Whether a value is stored under the name already, which this one replaces; 409 when it is not so"),
+    assertion: z.record(z.string(), z.unknown()).optional(),
+  })
+  .meta({ id: "EnvironmentValueRequest" });
 export const environmentChangeBody = z.strictObject({ change: unsignedChange }).meta({ id: "EnvironmentChangeRequest" });
 
 const standing = {
