@@ -534,6 +534,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         ...(deps.secretStore !== undefined ? { secretStore: deps.secretStore } : {}),
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
         ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
+        ...(deps.github !== undefined ? { github: deps.github } : {}),
       }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
@@ -560,6 +561,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       const reminder = await reminderDeps(deps).catch(() => undefined);
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
+    signals: new SignalStore({ stateDir: deps.paths.stateDir }),
     misuses: () => readMisuses(deps.paths.stateDir),
     sectionEdits: () => new DraftStore({ stateDir: deps.paths.stateDir, clock }).openEdits(),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),

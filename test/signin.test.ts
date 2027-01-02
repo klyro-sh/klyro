@@ -10,6 +10,7 @@ import { loadConfig, parseConfig } from "../src/config.js";
 import { IdentityStore } from "../src/identity/store.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
+import { summarySchema } from "../src/web/schemas.js";
 import { MAX_LISTENERS } from "../src/web/feed.js";
 import { type DeviceRow, NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -108,6 +109,16 @@ describe("sign-in on the localhost page: the gate", () => {
     const answer = await s.api("/api/v1/now/waiting", undefined, auth);
     expect([answer.status, answer.body]).toEqual([200, { at: expect.any(String), waiting: expect.any(Number) }]);
     expect((await s.api("/api/v1/now", undefined, auth)).body.needsYou).toHaveLength(answer.body.waiting as number);
+  });
+
+  it("answers the summary of how work is going only with a token", async () => {
+    const s = await gated();
+    const path = "/api/v1/now/summary";
+    expect((await s.api(path)).status).toBe(401);
+    const auth = s.bearer(await s.token());
+    const answer = await s.api(path, undefined, auth);
+    expect(answer.status).toBe(200);
+    expect(summarySchema.parse(answer.body).needsYou).toEqual((await s.api("/api/v1/now", undefined, auth)).body.needsYou);
   });
 
   it("answers the versions on GET /meta to a signed-in browser only, and no other field", async () => {

@@ -110,6 +110,7 @@ export const CRYPTO_INVENTORY = [
     primitive: "drbg",
     quantumSafe: true,
     usedIn: [
+      "src/broker.ts", // The id that joins the two lines of a run in the log of used secrets.
       "src/decisions/passkey.ts",
       "src/decisions/remote-keys.ts",
       "src/doctor.ts",

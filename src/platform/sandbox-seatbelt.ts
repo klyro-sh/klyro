@@ -25,7 +25,7 @@ export function seatbeltArgs(policy: Checked, command: readonly string[], own: O
   };
   const subpath = (path: string) => `(subpath ${param(path)})`;
   const literal = (path: string) => `(literal ${param(path)})`;
-  const { service, ownPort } = policy;
+  const { services, ownPort } = policy;
   const readable = policy.read.map(({ path, folder }) => (folder ? subpath(path) : literal(path)));
   const writable = policy.write.map(param);
   const profile = [
@@ -65,7 +65,7 @@ export function seatbeltArgs(policy: Checked, command: readonly string[], own: O
     }),
     ...(own === undefined ? [] : [own.node, own.file, own.manifest].map((path) => `(allow file-read* ${literal(path)})`)),
     ...(own?.libraries ?? []).flatMap(({ name, real }) => [...new Set([name, real])]).map((path) => `(allow file-read* file-map-executable ${literal(path)})`),
-    ...[service?.port, ownPort].filter((port) => port !== undefined).map((port) => `(allow network-outbound (remote ip "localhost:${port}"))`),
+    ...[...services.map((one) => one.port), ownPort].filter((port) => port !== undefined).map((port) => `(allow network-outbound (remote ip "localhost:${port}"))`),
     ...(ownPort === undefined ? [] : [`(allow network-bind network-inbound (local ip "localhost:${ownPort}"))`]),
   ].join("\n");
   return ["-p", profile, ...values.flatMap((value, index) => ["-D", `P${index}=${value}`]), ...command];

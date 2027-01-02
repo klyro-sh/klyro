@@ -19,6 +19,7 @@ import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
 import { registerFindingCommands } from "./commands/findings.js";
 import { registerMemoryCommands } from "./commands/memory.js";
+import { registerNowCommand } from "./commands/now.js";
 import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
@@ -183,6 +184,8 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
       deps.out(`${options.json ? JSON.stringify(results, null, 2) : formatReport(results)}\n`);
       if (results.some((r) => r.status === "fail")) deps.fail();
     });
+
+  registerNowCommand(program, deps, { out: deps.out, fail: deps.fail });
 
   const config = program.command("config").description("Read and change Klyro's settings");
 

@@ -175,6 +175,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 
 #### CSPRNG
 
+- `src/broker.ts`: the id that joins the two lines of a run in the log of used secrets.
 - `src/decisions/passkey.ts`: the nonces of passkey challenges.
 - `src/decisions/remote-keys.ts`: enrollment codes.
 - `src/doctor.ts`: the temporary file name of the check that the state folder is writable.

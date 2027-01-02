@@ -5,7 +5,8 @@ import { afterAll, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
-import { ONE_SHOT_CASES, type RuntimeWorld, runtimeContract } from "./runtime-contract.js";
+import { casesNamed, ONE_SHOT_CASES, type RuntimeWorld, runtimeContract } from "./runtime-contract.js";
+import { BUSY, DIALOG, EMPTY, PERMISSION, TYPED } from "./fixtures/opencode/screens-2.6.7.js";
 import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 // The contract watches these functions and refuses to run without them (`isolate`).
@@ -25,7 +26,7 @@ afterAll(() => rmSync(stateDir, { recursive: true, force: true }));
 
 const output = (stdout: string, stderr = "") => ({ code: 0, stdout, stderr });
 
-/** `opencode` answers asks and runs read-only helpers, and no sessions. Its ask is in test/opencode-runtime.test.ts, its helper in test/opencode-helper.test.ts. */
+/** `opencode` answers asks and runs read-only helpers, and no sessions; its screen reader is there for the sessions to come. Its ask is in test/opencode-runtime.test.ts, its helper in test/opencode-helper.test.ts. */
 runtimeContract("opencode", () => {
   const config = parseConfig({ runtimes: { oc: MINIMAL_ENTRIES.opencode } });
   const marker = "klyromarker7f3a";
@@ -52,11 +53,11 @@ runtimeContract("opencode", () => {
     id: "oc",
     promptOf: () => undefined,
     hooks: { samples: [], guardHooks: [], denied: () => undefined },
-    screens: { typed: "", empty: "", menu: { screen: "", options: [] }, boxMenu: "", running: "", hidden: null, trust: null },
+    screens: { typed: TYPED, empty: EMPTY, menu: { screen: PERMISSION, options: [] }, boxMenu: DIALOG, running: BUSY, hidden: null, trust: null },
     answer: () => output(""),
     helperAnswer: () => output("opencode v2.6.7\n"),
     sandboxedHelper: { set: (next) => void (scene = next), runs },
     probe: { ready: async () => output("opencode v2.6.7\n"), signedOut: null, garbage: { run: async () => output(marker, marker), marker } },
     security: { denies: () => false, sandbox: () => null },
   };
-}, ONE_SHOT_CASES);
+}, [...ONE_SHOT_CASES, ...casesNamed(["screen"])]);

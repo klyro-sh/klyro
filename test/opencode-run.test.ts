@@ -132,7 +132,7 @@ describe("runOpenCode", () => {
       read: [join(folder, "opencode.json"), ...(reads ? [read.folder] : [])],
       write: folders,
       execute: [command, process.execPath, ...(reads ? [read.ripgrep] : [])],
-      service: { port: relayPort, socket },
+      services: [{ port: relayPort, socket }],
       ownPort,
     });
     expect(config).toContain(`"http://127.0.0.1:${relayPort}/${TOKEN}/v1"`);

@@ -158,6 +158,7 @@ flowchart LR
   - `local-ask.ts`: one prompt to a local model.
   - `mcp.ts`: the MCP server and its write services.
   - `memory.ts`: remember, recall, forget.
+  - `now.ts`: `klyro now`, the summary of how work is going.
   - `outside-commands.ts`: a worker's listed commands, for its runtime.
   - `overlaps.ts`: the overlap check and accepting a pair.
   - `pipeline.ts`: runner, clerk, events.
@@ -214,6 +215,7 @@ flowchart LR
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
+  - `audit.ts`: the log of used secrets, `secrets-audit.jsonl`: its lines, its one read, its cut to a size, and the lines of a broker run, which `src/broker.ts` writes and `klyro secret audit` prints.
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder, and doctor's read of one.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, and what doctor finds wrong with its certificate; the only importer of `@peculiar/x509` and the packages it needs.
   - `bounded-read.ts`: what the reads of a session's egress file and of its certificate share: what a failed open means, and a read up to a limit.
@@ -338,7 +340,7 @@ flowchart LR
   - `sandbox-bubblewrap.ts`: bubblewrap's arguments.
   - `sandbox-check.ts`: runs inside the sandbox, alone in Node, and makes the check's attempts.
   - `sandbox-holds.ts`: the check.
-  - `sandbox-inner.ts`: runs inside the sandbox, alone in Node, and passes a port to a Unix socket on Linux.
+  - `sandbox-inner.ts`: runs inside the sandbox, alone in Node, and passes the port of each service to its Unix socket on Linux.
   - `sandbox-own-programs.ts`: what the programs inside need.
   - `sandbox-policy.ts`: the policy and its checks.
   - `sandbox-run.ts`: the run.
@@ -443,6 +445,7 @@ flowchart LR
     - `ripgrep.ts`: finds an `rg` that starts in Klyro's sandbox, with the libraries it needs, for a helper's run.
     - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
     - `sandbox-missing.ts`: the text of a run whose sandbox program is missing, for `run.ts` and `ripgrep.ts`; it imports nothing.
+    - `screen.ts`: reads the screen of an OpenCode session, and takes an input box for empty only when the screen shows its whole layout; no real OpenCode has drawn one for it.
     - `session-client.ts`: the calls to OpenCode's server for a worker's session, which nothing uses yet and no real OpenCode has answered.
     - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
   - `probes.ts`: the probes and their cache.
@@ -558,6 +561,7 @@ flowchart LR
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
   - `shared-terminal-pages.ts`: the pages that show a terminal, which the server gives the looser style policy and the React app loads as pages.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.
+  - `summary.ts`: the summary of how work is going, made from the Now view and the signals, for `GET /now/summary` and `klyro now`.
   - `views.ts`: the views' data.
 - `test/`: Vitest suites, with a soft WebAuthn authenticator and shared helpers.
   - `fake-github.ts`: the fake GitHub.

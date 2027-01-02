@@ -289,6 +289,65 @@ export interface NowView {
   };
 }
 
+/** The groups of a track's open tickets in the summary, in their order. */
+export const SUMMARY_GROUPS = ["needs-you", "stuck", "building", "review", "on-hold", "waits", "cannot-start", "ready", "needs-brief"] as const;
+export type SummaryGroupId = (typeof SUMMARY_GROUPS)[number];
+
+/** A ticket or a pull request the summary names. */
+export interface SummaryLink {
+  readonly ref: string;
+  readonly url: string;
+}
+
+export interface SummaryTicket extends SummaryLink {
+  readonly pr?: SummaryLink;
+  /** In the group `waits` only: its open blockers, and how many Klyro cannot read. */
+  readonly waitsFor?: { readonly open: readonly SummaryLink[]; readonly unread: number };
+}
+
+export interface SummaryGroup {
+  readonly id: SummaryGroupId;
+  /** The count in words, such as "2 being built". */
+  readonly text: string;
+  /** Never empty. */
+  readonly tickets: readonly SummaryTicket[];
+}
+
+export interface SummaryTrack {
+  readonly ref: string;
+  readonly name: string;
+  readonly url: string;
+  readonly paused: boolean;
+  /** False when this is the last good copy, or when there is none. */
+  readonly fresh: boolean;
+  readonly fetchedAt?: string;
+  readonly error?: string;
+  /** Each open ticket is in one of them. */
+  readonly groups: readonly SummaryGroup[];
+}
+
+/** A raised signal: what slows work down, in one sentence. */
+export interface SummarySlow {
+  readonly text: string;
+  readonly ticket?: SummaryLink;
+  readonly pr?: SummaryLink;
+  /** When it was raised. */
+  readonly since: string;
+}
+
+/** How work is going, made by code alone (src/web/summary.ts). */
+export interface SummaryView {
+  readonly at: string;
+  readonly needsYou: readonly NeedItem[];
+  readonly slow: readonly SummarySlow[];
+  /** How many raised signals are not in `slow`. */
+  readonly slowMore: number;
+  /** The record of signals is there and cannot be used. */
+  readonly slowUnread?: true;
+  readonly tracks: readonly SummaryTrack[];
+  readonly sessionsError?: string;
+}
+
 export interface ShippedItem {
   readonly track: string;
   readonly ticket?: string;

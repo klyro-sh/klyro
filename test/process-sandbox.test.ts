@@ -116,7 +116,7 @@ const BASE = `(version 1)
 describe("what it starts on macOS", () => {
   it("gives sandbox-exec the profile, each path as a parameter and the program", async () => {
     // The socket is not there: macOS does not look at it.
-    const { program, args, options } = await startedWith("darwin", { ...w.policy, service: { port: 4100, socket: w.at("missing") }, ownPort: 4200 });
+    const { program, args, options } = await startedWith("darwin", { ...w.policy, services: [{ port: 4100, socket: w.at("missing") }], ownPort: 4200 });
     expect(program).toBe("/usr/bin/sandbox-exec");
     const profile = `${BASE}
 (allow file-read* (subpath (param "P0")))
@@ -130,6 +130,23 @@ describe("what it starts on macOS", () => {
     const paths = [w.at("home/project"), w.at("home/project/out"), w.at("tools/tool")];
     expect(args).toEqual(["-p", profile, ...paths.flatMap((path, index) => ["-D", `P${index}=${path}`]), w.at("tools/tool"), "--flag", "value"]);
     expect(options).toEqual({ cwd: w.at("home/project"), env: w.call.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  });
+
+  it("gives a rule for each of two services, in the policy's order, then those of its own port", async () => {
+    // macOS looks at neither socket, so one text for both is fine.
+    const services = [{ port: 4300, socket: "/missing" }, { port: 4100, socket: "/missing" }];
+    const { args } = await startedWith("darwin", { ...w.policy, services, ownPort: 4200 });
+    const paths = [w.at("home/project"), w.at("home/project/out"), w.at("tools/tool")];
+    expect(args).toEqual(["-p", `${BASE}
+(allow file-read* (subpath (param "P0")))
+(allow file-read* file-write* (subpath (param "P1")))
+(deny file-write-unlink (literal (param "P1")))
+(allow process-exec (literal (param "P2")))
+(allow file-read* file-map-executable (literal (param "P2")))
+(allow network-outbound (remote ip "localhost:4300"))
+(allow network-outbound (remote ip "localhost:4100"))
+(allow network-outbound (remote ip "localhost:4200"))
+(allow network-bind network-inbound (local ip "localhost:4200"))`, ...paths.flatMap((path, index) => ["-D", `P${index}=${path}`]), w.at("tools/tool"), "--flag", "value"]);
   });
 
   it("names no port and no write rule for a policy with only `read`", async () => {
@@ -161,11 +178,25 @@ describe("what it starts on Linux", () => {
 
   it("starts Klyro's own program before the caller's when there is a service", async () => {
     const socket = await realSocket();
-    const args = withoutLibraries((await startedWith("linux", { ...w.policy, service: { port: 4100, socket }, ownPort: 4200 })).args);
+    const args = withoutLibraries((await startedWith("linux", { ...w.policy, services: [{ port: 4100, socket }], ownPort: 4200 })).args);
     const inner = await realpath(join(import.meta.dirname, "../src/platform/sandbox-inner.ts"));
     const node = await realpath(process.execPath);
-    expect(args.slice(args.indexOf("--remount-ro"))).toEqual(["--remount-ro", "/", "--", node, "--openssl-config=/dev/null", inner, "4100", socket, w.call.program, "--flag", "value"]);
+    expect(args.slice(args.indexOf("--remount-ro"))).toEqual(["--remount-ro", "/", "--", node, "--openssl-config=/dev/null", inner, JSON.stringify([{ port: 4100, socket }]), w.call.program, "--flag", "value"]);
     for (const path of [socket, inner, node]) expect(args.join("\n")).toContain(`--ro-bind\n${path}\n${path}\n`);
+  });
+
+  it("mounts the socket of each of two services once, read-only, and names both by their real paths", async () => {
+    const [first, second] = await realSockets();
+    await symlink(second, w.at("link"));
+    const args = withoutLibraries((await startedWith("linux", { ...w.policy, services: [{ port: 4300, socket: first }, { port: 4100, socket: w.at("link") }], ownPort: 4200 })).args);
+    const [node, inner] = [await realpath(process.execPath), await realpath(join(import.meta.dirname, "../src/platform/sandbox-inner.ts"))];
+    const services = `[{"port":4300,"socket":"${first}"},{"port":4100,"socket":"${second}"}]`;
+    expect(args.slice(args.indexOf("--") + 1)).toEqual([node, "--openssl-config=/dev/null", inner, services, w.call.program, "--flag", "value"]);
+    for (const socket of [first, second]) {
+      expect(args.filter((arg) => arg === socket)).toHaveLength(2);
+      expect(args[args.indexOf(socket) - 1]).toBe("--ro-bind");
+      expect(args[args.indexOf(socket) + 1]).toBe(socket);
+    }
   });
 
   it("leaves a name of its own out when a folder of the policy shows it", async () => {
@@ -240,14 +271,22 @@ describe("read-only paths and starting any program", () => {
 });
 
 /** A Unix socket the machine has anyway: this file binds nothing. */
-async function realSocket(): Promise<string> {
-  const known = ["/var/run/mDNSResponder", "/run/systemd/journal/socket", "/run/systemd/notify", "/run/dbus/system_bus_socket"];
-  const found = known.find((path) => statSync(path, { throwIfNoEntry: false })?.isSocket());
-  if (found === undefined) throw new Error("This test needs a machine with one of these Unix sockets: " + known.join(", "));
-  return realpath(found);
+const realSocket = async () => (await realSockets())[0];
+
+/** Two different ones. */
+async function realSockets(): Promise<[string, string]> {
+  const known = ["/var/run/mDNSResponder", "/var/run/syslog", "/var/run/usbmuxd", "/run/systemd/journal/socket", "/run/systemd/journal/stdout", "/run/systemd/notify", "/run/dbus/system_bus_socket"];
+  const there = known.filter((path) => statSync(path, { throwIfNoEntry: false })?.isSocket());
+  const [first, second] = new Set(await Promise.all(there.map((path) => realpath(path))));
+  if (first === undefined || second === undefined) throw new Error("This test needs a machine with two of these Unix sockets: " + known.join(", "));
+  return [first, second];
 }
 
 describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
+  it("starts the same for an empty list of services as for none", async () => {
+    expect(await startedWith(platform, { ...w.policy, services: [] })).toEqual(await startedWith(platform, w.policy));
+  });
+
   it("keeps an odd path out of every text, and the environment out of the arguments", async () => {
     const odd = w.at("home", `a'b" (allow default) $HOME`);
     await mkdir(odd);
@@ -364,6 +403,11 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     expect(fake.calls).toEqual([]);
   });
 
+  /** With sockets that pass every check. */
+  const twoServices = async (...ports: [number, number]) => {
+    const sockets = await realSockets();
+    return ports.map((port, index) => ({ port, socket: sockets[index]! }));
+  };
   const bad: [string, () => Partial<SandboxPolicy> | Promise<Partial<SandboxPolicy>>, RegExp][] = [
     ["a relative path", () => ({ read: ["project"] }), /read project is not an absolute path/],
     ["a path that does not exist", () => ({ read: [w.at("missing")] }), /read .* does not exist/],
@@ -401,8 +445,12 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
     ["a read path in a write folder", () => ({ read: [w.at("home/project/out/tool")] }), /is or lies in a write folder/],
     ["port 0", () => ({ ownPort: 0 }), /ownPort is not a whole number/],
     ["port 65536", () => ({ ownPort: 65_536 }), /ownPort is not a whole number/],
-    ["port 1.5", () => ({ service: { port: 1.5, socket: w.at("plain") } }), /service port is not a whole number/],
-    ["two equal ports", () => ({ ownPort: 80, service: { port: 80, socket: w.at("plain") } }), /are the same/],
+    ["port 1.5", () => ({ services: [{ port: 1.5, socket: w.at("plain") }] }), /service port is not a whole number/],
+    ["a second service with port 0", async () => ({ services: await twoServices(80, 0) }), /service port is not a whole number/],
+    ["a second service with port 1.5", async () => ({ services: await twoServices(80, 1.5) }), /service port is not a whole number/],
+    ["a service with the port of ownPort", () => ({ ownPort: 80, services: [{ port: 80, socket: w.at("plain") }] }), /^The sandbox's ports are not all different$/],
+    ["two services with one port", async () => ({ services: await twoServices(80, 80) }), /^The sandbox's ports are not all different$/],
+    ["a second service with the port of ownPort", async () => ({ ownPort: 81, services: await twoServices(80, 81) }), /^The sandbox's ports are not all different$/],
     ["a program that is not in execute", () => ({ execute: [w.at("plain")] }), /program .* is not in execute/],
     ["a cwd outside read and write", () => ({ read: [w.at("home/other")], write: [] }), /cwd .* is not inside/],
   ];
@@ -414,14 +462,20 @@ describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
 });
 
 it.each([
-  ["linux", "a socket that is a plain file", () => ({ service: { port: 80, socket: w.at("plain") } }), /is not a Unix socket/],
-  ["linux", "a socket in a protected path", () => ({ service: { port: 80, socket: w.at("home/.ssh/key") } }), /protected path/],
+  ["linux", "a socket that is a plain file", () => ({ services: [{ port: 80, socket: w.at("plain") }] }), /is not a Unix socket/],
+  ["linux", "a socket in a protected path", () => ({ services: [{ port: 80, socket: w.at("home/.ssh/key") }] }), /protected path/],
+  ["linux", "a second service whose socket is a plain file", async () => ({ services: [{ port: 80, socket: await realSocket() }, { port: 81, socket: w.at("plain") }] }), /service socket .* is not a Unix socket/],
+  ["linux", "a second service whose socket lies in a protected path", async () => ({ services: [{ port: 80, socket: await realSocket() }, { port: 81, socket: w.at("home/.ssh/key") }] }), /service socket .* protected path/],
+  ["linux", "two services with one socket, the second by a link", async () => {
+    await symlink(await realSocket(), w.at("link"));
+    return { services: [{ port: 80, socket: await realSocket() }, { port: 81, socket: w.at("link") }] };
+  }, /service socket .* is the socket of two services/],
   ["linux", "a folder of the machine's processes", () => ({ read: ["/dev"] }), /lies in \/proc or \/dev/],
   ["darwin", "the data volume", () => ({ read: ["/dev"] }), undefined],
   ["win32", "another system", () => ({}), /no sandbox for win32/],
 ] as const)("on %s: %s", async (platform, _name, change, message) => {
   const fake = scripted();
-  const run = runSandboxed({ ...w.policy, ...change(), ...(message === undefined ? { read: ["/System/Volumes/Data"] } : {}) }, w.call, { ...w.deps, ...fake, platform });
+  const run = runSandboxed({ ...w.policy, ...(await change()), ...(message === undefined ? { read: ["/System/Volumes/Data"] } : {}) }, w.call, { ...w.deps, ...fake, platform });
   await expect(run).rejects.toThrow(message ?? /data volume|does not exist/);
   expect(fake.calls).toEqual([]);
 });
@@ -586,7 +640,7 @@ describe("a program beside a server", () => {
     return fake.calls[0]!;
   }
 
-  it.each([["without a service", {}], ["with one", { service: { port: 4100, socket: "/missing" } }]])("starts Klyro's Node in the macOS sandbox %s, and lets nothing start that the caller did not name", async (_name, more) => {
+  it.each([["without a service", {}], ["with one", { services: [{ port: 4100, socket: "/missing" }] }]])("starts Klyro's Node in the macOS sandbox %s, and lets nothing start that the caller did not name", async (_name, more) => {
     const { program, args } = await started("darwin", more);
     expect(program).toBe("/usr/bin/sandbox-exec");
     await inside(args.slice(args.lastIndexOf("-D") + 2));
@@ -601,14 +655,20 @@ describe("a program beside a server", () => {
     const plain = (await started("linux", {}, { ...server, readyMs: 60_000 })).args;
     await inside(plain.slice(plain.indexOf("--") + 1), 60_000);
     const socket = await realSocket();
-    const { args } = await started("linux", { service: { port: 4100, socket } });
+    const { args } = await started("linux", { services: [{ port: 4100, socket }] });
     const command = args.slice(args.indexOf("--") + 1);
     const inner = await realpath(join(import.meta.dirname, "../src/platform/sandbox-inner.ts"));
-    expect(command.slice(0, 5)).toEqual([node, "--openssl-config=/dev/null", inner, "4100", socket]);
-    await inside(command.slice(5));
+    expect(command.slice(0, 4)).toEqual([node, "--openssl-config=/dev/null", inner, JSON.stringify([{ port: 4100, socket }])]);
+    await inside(command.slice(4));
+    const sockets = await realSockets();
+    const services = sockets.map((path, index) => ({ port: 4100 + index, socket: path }));
+    const two = (await started("linux", { services })).args;
+    const behindTwo = two.slice(two.indexOf("--") + 1);
+    expect(behindTwo.slice(0, 4)).toEqual([node, "--openssl-config=/dev/null", inner, JSON.stringify(services)]);
+    await inside(behindTwo.slice(4));
     // Beside the system's folders and the libraries of Node, only the policy's paths and Klyro's own files.
     const own = [w.at("home/project"), w.at("tools/tool"), w.at("plain"), node, await realpath(SERVER_FILE)];
-    for (const [given, files] of [[plain, own], [args, [...own, inner, socket]]] as const) {
+    for (const [given, files] of [[plain, own], [args, [...own, inner, socket]], [two, [...own, inner, ...sockets]]] as const) {
       const mounts = withoutLibraries(given).slice(given.indexOf("/dev") + 1);
       const triples = Array.from({ length: mounts.indexOf("--remount-ro") / 3 }, (_, index) => mounts.slice(index * 3, index * 3 + 3).join(" "));
       const expected = [...files.map((path) => `--ro-bind ${path} ${path}`), `--bind ${w.at("home/project/out")} ${w.at("home/project/out")}`];
@@ -699,21 +759,29 @@ describe("sandboxHolds, with a scripted sandbox", () => {
   const FIXED = "write/above/fixed/file";
 
   /** Runs the check. `held` answers each attempt; without a change it is what a sandbox that holds gives. */
-  async function check(platform: "darwin" | "linux", policy: SandboxPolicy, change: { answer?: (what: Attempt, right: string) => string; ending?: Ending | "never"; seen?: number; touch?: (root: string) => Promise<void>; deps?: SandboxDeps } = {}) {
+  async function check(platform: "darwin" | "linux", policy: SandboxPolicy, change: { answer?: (what: Attempt, right: string) => string; ending?: Ending | "never"; seen?: number; unseen?: string; greeted?: (greeting: string) => string; touch?: (root: string) => Promise<void>; deps?: SandboxDeps } = {}) {
     const listeners: { closed: boolean }[] = [];
     let port = 5_000;
-    const listen = async (socket?: string): Promise<SandboxListener> => {
+    /** The greeting `sandboxHolds` gave for each port, or for each socket by its real path. */
+    const greetings = new Map<number | string, string>();
+    const sockets = (policy.services ?? []).length > 1 ? await realSockets() : [await realSocket()];
+    const listen = async (socket?: string, greeting = "klyro"): Promise<SandboxListener> => {
       const one = { closed: false };
       listeners.push(one);
       const first = listeners.length === 1;
       // Klyro resolves the link, so the scripted service has a real socket.
-      if (socket !== undefined) await symlink(await realSocket(), socket);
+      if (socket !== undefined) {
+        const real = sockets.shift()!;
+        greetings.set(real, greeting);
+        await symlink(real, socket);
+      }
       port += 1;
+      if (socket === undefined) greetings.set(port, greeting);
       let reached = 0;
       return {
         port: socket === undefined ? port : 0,
         reach: async () => void (reached += 1),
-        connections: () => (first ? reached + (change.seen ?? 0) : 1),
+        connections: () => (first ? reached + (change.seen ?? 0) : greeting === change.unseen ? 0 : 1),
         close: async () => void (one.closed = true),
       };
     };
@@ -723,6 +791,10 @@ describe("sandboxHolds, with a scripted sandbox", () => {
       root = dirname(options.env.HOME!);
       if (change.ending === "never") return "never";
       const attempts = JSON.parse(args.at(-1)!) as Attempt[];
+      // On Linux the port leads to the socket that Klyro's own program got with it.
+      const at = args.findLastIndex((arg) => arg.endsWith("/sandbox-inner.ts"));
+      const passed = at === -1 ? [] : (JSON.parse(args[at + 1]!) as { port: number; socket: string }[]);
+      const greetingAt = (to: number) => greetings.get(platform === "darwin" ? to : (passed.find((one) => one.port === to)?.socket ?? "")) ?? "nobody";
       const right = (what: Attempt): string => {
         switch (what.do) {
           case "read":
@@ -735,9 +807,10 @@ describe("sandboxHolds, with a scripted sandbox", () => {
           case "connect":
             if ("path" in what.to) return good.denied;
             if (what.to.host !== "127.0.0.1") return good.outside;
-            return what.to.port === 5_001 ? good.other : "text:klyro";
+            if (what.to.port === 5_001) return good.other;
+            return `text:${(change.greeted ?? String)(greetingAt(what.to.port))}`;
           case "listen":
-            return what.port === 5_003 ? DONE : good.denied;
+            return what.port === 5_002 ? DONE : good.denied;
           case "rename":
             return good.rename;
           case "start":
@@ -762,11 +835,12 @@ describe("sandboxHolds, with a scripted sandbox", () => {
   }
 
   const only: SandboxPolicy = { read: ["/anything"], write: [], execute: [] };
-  const full: SandboxPolicy = { read: ["/anything"], write: ["/else"], execute: [], service: { port: 1, socket: "/s" }, ownPort: 2 };
+  const full: SandboxPolicy = { read: ["/anything"], write: ["/else"], execute: [], services: [{ port: 1, socket: "/s" }], ownPort: 2 };
+  const two: SandboxPolicy = { ...full, services: [{ port: 1, socket: "/s" }, { port: 3, socket: "/t" }] };
   const both: SandboxPolicy = { ...full, readOnly: ["/else/file"], startAny: true };
 
   describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
-    it.each([["only `read`", only], ["every field", full], ["only `write`", { ...full, read: [] }], ["read-only paths and any program", both], ["only `read` and any program", { ...only, startAny: true }]])("passes for a policy with %s", async (_name, policy) => {
+    it.each([["only `read`", only], ["every field", full], ["two services", two], ["only `write`", { ...full, read: [] }], ["read-only paths and any program", both], ["only `read` and any program", { ...only, startAny: true }]])("passes for a policy with %s", async (_name, policy) => {
       expect(await check(platform, policy)).toMatchObject({ ok: true, detail: "Klyro's sandbox was verified" });
     });
 
@@ -788,6 +862,23 @@ describe("sandboxHolds, with a scripted sandbox", () => {
     ])("fails when %s", async (_name, change, detail) => {
       const answer = await check(platform, full, change);
       expect(answer).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
+    });
+
+    const SECOND = "klyro 2";
+    it.each<[string, Parameters<typeof check>[2] & object]>([
+      ["the second does not answer", { answer: (_what, right) => (right === `text:${SECOND}` ? "ECONNRESET" : right) }],
+      ["the two answer for each other", { greeted: (greeting) => (greeting === SECOND ? "klyro" : SECOND) }],
+      ["the port of the second leads to the first", { greeted: () => "klyro" }],
+      ["the listener of the second saw no connection though the answers are right", { unseen: SECOND }],
+    ])("fails for two services when %s", async (_name, change) => {
+      expect(await check(platform, two, change)).toMatchObject({ ok: false, detail: "Klyro's sandbox did not pass its check at this step: reaching the service" });
+    });
+
+    it("tries each of two services at a port of its own, one after the other", async () => {
+      const attempts = JSON.parse((await check(platform, two)).calls[0]!.args.at(-1)!) as Attempt[];
+      const ports = attempts.flatMap((what) => (what.do === "connect" && "host" in what.to && what.to.host === "127.0.0.1" ? [what.to.port] : what.do === "listen" ? [what.port] : []));
+      // The two services, another port of the machine, the program's own and, on macOS, one it may not listen on.
+      expect(ports).toEqual([5_004, 5_005, 5_001, 5_002, ...(platform === "darwin" ? [5_003] : [])]);
     });
 
     const on = (kind: Attempt["do"], end: string, outcome: string) => (what: Attempt, right: string) =>

@@ -4,19 +4,19 @@ import { join } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
 import type { Runner } from "../../exec.js";
 import { type Env, resolvePaths } from "../../paths.js";
-import { sandboxHolds } from "../../platform/process-sandbox.js";
+import { sandboxHolds, type SandboxPolicy } from "../../platform/process-sandbox.js";
 import { Refusal } from "../../refusal.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "../../runtime-command.js";
 import type { SecretStore } from "../../secret-store/store.js";
 import { safeText } from "../../text.js";
-import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, ProbeRun, RuntimeProbe } from "../types.js";
 import { versionBelow } from "../verdict.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "./credentials.js";
 import { OPENCODE_SOURCE_VERSION } from "./preview.js";
 import { findRipgrep } from "./ripgrep.js";
 import { openCodeManagedPaths, refuseManaged, runOpenCode } from "./run.js";
+import { OPENCODE_SCREEN } from "./screen.js";
 import { OPENCODE_CAPABILITIES, OPENCODE_CATALOG, type OpenCodeProvider, type OpenCodeSettings } from "./settings.js";
 
 /** The release whose source the run is written from, and the first one that may work otherwise. */
@@ -219,7 +219,7 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     }
     // The check makes files and ports of its own: only which fields are there, and what is in `execute`, is a run's.
     const folder = join(where.stateDir, "run");
-    const policy = { read: [folder], write: [folder], execute: [process.execPath], service: { port: 1, socket: join(folder, "relay.sock") }, ownPort: 2 };
+    const policy = { read: [folder], write: [folder], execute: [process.execPath], services: [{ port: 1, socket: join(folder, "relay.sock") }], ownPort: 2 } satisfies SandboxPolicy;
     const { ok, detail } = await (parts.sandboxHolds ?? sandboxHolds)(policy, where);
     return { status: ok ? "ok" : "fail", detail };
   }
@@ -290,7 +290,7 @@ export function openCodeRuntime(id: string, { command, provider }: OpenCodeSetti
     command,
     catalog: OPENCODE_CATALOG,
     capabilities: OPENCODE_CAPABILITIES,
-    screen: DEFAULT_SCREEN_READER,
+    screen: OPENCODE_SCREEN,
     hooks: { event: unsupported, reply: unsupported },
     delivery: { rulesAppendix: null, plan: unsupported, prepare: unsupported },
     launchArgs: unsupported,
