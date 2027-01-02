@@ -3,7 +3,7 @@ import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON 
 import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
-import { checkOwnersSecretName, checkSecretValue, type SecretStore } from "../secret-store/store.js";
+import { checkOwnersSecretName, checkReplace, checkSecretValue, type SecretStore } from "../secret-store/store.js";
 import { type BindingRow, type ChallengeAnswer, type CommandRow, commandSays, type EntryRow, type EnvironmentsView, saysOf, type SignedChange, type SignedContent, type Standing, type UnsignedChange } from "../web/shared-environments.js";
 import { type BindingTarget, normalHosts, normalVariables, targetOf, trackOf } from "./model.js";
 import {
@@ -176,14 +176,13 @@ export class EnvironmentsService {
   async storeValue({ secret, value, replace }: TypedValue, signed: (digest: string) => Promise<void>): Promise<EnvironmentsView> {
     checkOwnersSecretName(secret);
     checkSecretValue(value);
-    const there = (await this.storedNames()).includes(secret);
-    if (there && !replace) throw new Refusal(`a value is stored under ${secret} already`);
-    if (!there && replace) throw new Refusal(`no value is stored under ${secret}`);
+    checkReplace(secret, (await this.storedNames()).includes(secret), replace);
     await this.needPasskey();
     // Worked out here, from the value that is stored: a signature for one value stores no other.
     await signed(createHash("sha256").update(value).digest("hex"));
     try {
-      await this.deps.secrets.write(secret, value);
+      // The store checks `replace` again as it writes: a terminal may have stored a value since.
+      await this.deps.secrets.write(secret, value, replace);
     } catch (error) {
       if (isRefusal(error)) throw error;
       this.deps.log?.(`Klyro cannot tell whether a secret's value was stored: ${reasonOf(error)}`);

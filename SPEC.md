@@ -3329,6 +3329,7 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
 
 - **Storing a value** on the Environments page of the localhost web app, without a terminal (`POST /environments/value`, "[API](#api)").
   The Mac's passkey signs each one, over the secret's name, the SHA-256 of the value, and whether it replaces a stored one: a signature for one value stores no other, and a value that is there is never replaced unseen.
+  The store checks the last again in the same step as the write, for a value that a terminal stored in between.
   The value goes to the store and nowhere else: no answer, log, event, decision, activity line or browser storage holds it, and its digest is in the signed action alone.
   The page takes no name that starts with `klyro-push-`.
 - **The commands.**

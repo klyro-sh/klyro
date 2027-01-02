@@ -1,4 +1,3 @@
-import { SECRET_NAME } from "../patterns.js";
 import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { mappingSchema } from "../linear/config.js";
@@ -43,6 +42,7 @@ import {
 } from "./shared-admin.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
 import { PUSH_PLATFORMS } from "./shared-push.js";
+import { SECRET_NAME } from "../patterns.js";
 import { SIGNAL_KINDS } from "../pipeline/signal-kinds.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 

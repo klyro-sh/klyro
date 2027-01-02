@@ -108,6 +108,14 @@ describe("storing a value", () => {
     expect((await w.send(SECOND, { replace: true, assertion: second })).status).toBe(200);
   });
 
+  it("replaces no value that was stored after its names were read", async () => {
+    const w = await world();
+    vi.spyOn(w.secrets, "list").mockResolvedValueOnce([]);
+    w.values.set("openai", SECOND);
+    expect(await w.store(FIRST)).toEqual({ status: 409, body: { error: "a value is stored under openai already" } });
+    expect([...w.values]).toEqual([["openai", SECOND]]);
+  });
+
   it("stores nothing without the signature of exactly this change", async () => {
     const w = await world();
     const cases: Array<[string, unknown]> = [

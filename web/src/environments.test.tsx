@@ -1209,6 +1209,13 @@ describe("a secret's value", () => {
     expect(posts().filter(([path]) => path === VALUE)).toEqual([]);
   });
 
+  it("names the command in the form of a secret while the page can store no value", async () => {
+    const { stored: _stored, ...unlisted } = VIEW;
+    await show(unlisted);
+    await press(button("Add a secret to prod"));
+    expect(screen.getByRole("form", { name: "Add a secret to prod" }).textContent).toContain("this form does not ask for it. Store it with klyro secret set <name> in a terminal.");
+  });
+
   it("has no button for a name of Klyro's own", async () => {
     await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...openai, secret: "klyro-push-google" }, { ...openai, secret: "klyro-push-zz" }], commands: [] }], stored: ["klyro-push-google"] });
     expect(screen.queryByRole("button", { name: /value: klyro-push-/ })).toBeNull();
