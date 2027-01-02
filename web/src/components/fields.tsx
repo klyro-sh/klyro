@@ -1,4 +1,4 @@
-import { type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useId } from "react";
+import { type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes, useId } from "react";
 import { classes } from "./classes";
 
 /** What a field takes when the page says something about it outside the field. */
@@ -42,7 +42,7 @@ export function FieldNotes({ id, hint, error }: { id: string; hint: string | und
 }
 
 export type TextFieldProps =
-  | (FieldText & Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & { multiline?: false | undefined })
+  | (FieldText & Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & { multiline?: false | undefined; ref?: Ref<HTMLInputElement> | undefined })
   | (FieldText & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> & { multiline: true });
 
 /** A labelled text input, or a textarea with `multiline`. Its id comes from useId. */

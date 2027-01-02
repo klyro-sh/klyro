@@ -7,6 +7,8 @@ import { pullNumbers } from "./ticket-state";
 export interface TriageProps {
   /** Undefined where the triage has no pull request, and then nothing shows. */
   readonly triage: NowView["triage"];
+  /** The pull requests to show, in this order; all of them when left out. */
+  readonly shown?: readonly TriagePull[] | undefined;
 }
 
 const NAME = "Triage";
@@ -31,7 +33,7 @@ const wordsOf = (standing: string | undefined, unread: boolean): string => {
 };
 
 /** The triage's pull requests on a wide window: a block of their own under the tracks'. */
-export function TriageBlock({ triage }: TriageProps) {
+export function TriageBlock({ triage, shown }: TriageProps) {
   const id = useId();
   if (triage === undefined) return null;
   return (
@@ -41,24 +43,24 @@ export function TriageBlock({ triage }: TriageProps) {
         <About triage={triage} />
       </header>
       <div className="now-stages now-triage">
-        <Pulls triage={triage} />
+        <Pulls triage={triage} shown={shown} />
       </div>
     </article>
   );
 }
 
 /** The same on a phone: a group after the stages. */
-export function TriageGroup({ triage }: TriageProps) {
+export function TriageGroup({ triage, shown }: TriageProps) {
   const id = useId();
   if (triage === undefined) return null;
   return (
     <section className="now-stage now-triage" aria-labelledby={id}>
       <h2 id={id}>
         {NAME}
-        {triage.error === undefined && <> <span className="now-number">{triage.pulls.length}</span></>}
+        {triage.error === undefined && <> <span className="now-number">{(shown ?? triage.pulls).length}</span></>}
       </h2>
       <About triage={triage} />
-      <Pulls triage={triage} />
+      <Pulls triage={triage} shown={shown} />
     </section>
   );
 }
@@ -73,10 +75,12 @@ function About({ triage }: { readonly triage: NonNullable<NowView["triage"]> }) 
   );
 }
 
-function Pulls({ triage }: { readonly triage: NonNullable<NowView["triage"]> }): ReactNode {
+function Pulls({ triage, shown = triage.pulls }: { readonly triage: NonNullable<NowView["triage"]>; readonly shown: TriageProps["shown"] }): ReactNode {
   if (triage.error !== undefined) return <ErrorState title="Could not list the pull requests" message={triage.error} />;
-  const numbers = pullNumbers(triage.pulls);
-  return triage.pulls.map((pull, i) => <Pull key={pull.ref} pull={pull} number={numbers[i]} unread={triage.standingError !== undefined} />);
+  // Over all of them, so that a search does not change what a card says.
+  const all = pullNumbers(triage.pulls);
+  const numbers = new Map(triage.pulls.map((pull, i) => [pull.ref, all[i]]));
+  return shown.map((pull) => <Pull key={pull.ref} pull={pull} number={numbers.get(pull.ref)} unread={triage.standingError !== undefined} />);
 }
 
 /** A pull request's card: its title, where it stands and its number, a link to it on GitHub. */
