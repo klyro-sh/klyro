@@ -39,6 +39,7 @@ Run `klyro <command> --help` for each command's options.
 | Wait for a track's events | `klyro events wait <track>`, then `klyro events ack <track> <id>` |
 | See what the runner would claim | `klyro runner --peek` |
 | See what the clerk would do | `klyro clerk --dry-run` |
+| See how work is going: what needs the owner, what slows work down, and each track in one line | `klyro now [--json]` |
 | Check the setup | `klyro doctor` |
 | Say whether the owner is away | `klyro away status` |
 | Log what failed or slowed you down | `klyro friction add --what '<text>' [--workaround ...] [--cause ...]` |

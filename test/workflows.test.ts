@@ -537,7 +537,7 @@ describe("the repository's workflows", () => {
     expect(scalarValue(check?.entries.get("timeout-minutes"))).toBe("20");
     expect(scalarValue(macos?.entries.get("name"))).toBe("Full check (macos-latest)");
     expect(scalarValue(macos?.entries.get("runs-on"))).toBe("macos-latest");
-    expect(scalarValue(macos?.entries.get("timeout-minutes"))).toBe("20");
+    expect(scalarValue(macos?.entries.get("timeout-minutes"))).toBe("30");
     const needs = macos?.entries.get("needs");
     const needed =
       needs?.kind === "seq" ? needs.items.map(scalarValue) : needs === undefined ? [] : [scalarValue(needs)];
